@@ -1,8 +1,9 @@
-// Kiradock — Phase 1.4: the bar reserves the bottom edge, moves the real taskbar aside, and
+// Kiradock — Phase 1.5: tracks open app windows. The bar reserves the bottom edge, moves the real taskbar aside, and
 // a panic hook + watchdog process put the taskbar back even if the dock crashes.
 //
 // Flags:  --hide-taskbar     hide the real taskbar completely (default: Windows auto-hide)
 //         --restore-taskbar  undo a previous run that died without restoring, then exit
+//         --debug-windows    show the tracked-window list (overlay + console)
 //         --watchdog <pid>   (internal) the crash watchdog; started by the dock itself
 //         --test-panic       (debug builds only) panic inside the window procedure after 2 s
 //
@@ -11,9 +12,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appbar; // src/appbar.rs
+mod debug_overlay; // src/debug_overlay.rs
 mod edge_guard; // src/edge_guard.rs
 mod render; // src/render.rs
 mod taskbar; // src/taskbar.rs
+mod tracker; // src/tracker.rs
 mod watchdog; // src/watchdog.rs
 
 use std::cell::{Cell, RefCell};
@@ -21,6 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::time::Duration;
 
 use render::Renderer;
+use tracker::Tracker;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -42,6 +46,7 @@ const GAP: i32 = 4;
 // `RefCell`/`Cell` allow changing them at runtime (borrowing is checked by Rust).
 thread_local! {
     static RENDERER: RefCell<Option<Renderer>> = const { RefCell::new(None) };
+    static TRACKER: RefCell<Option<Tracker>> = const { RefCell::new(None) };
     /// Guards against re-entering layout: talking to the shell can deliver messages to us
     /// while we're still in the middle of positioning.
     static IN_LAYOUT: Cell<bool> = const { Cell::new(false) };
@@ -57,6 +62,8 @@ static CLEANED_UP: AtomicBool = AtomicBool::new(false);
 /// ID of the "TaskbarCreated" message, which Explorer broadcasts when it (re)starts.
 /// Registered messages get their number at runtime, so it can't be a `const`.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+/// ID of the "SHELLHOOK" message: a window was created/destroyed/activated/retitled...
+static SHELL_HOOK: AtomicU32 = AtomicU32::new(0);
 
 /// Timer ID for `--test-panic`.
 #[cfg(debug_assertions)]
@@ -179,6 +186,18 @@ fn main() -> Result<()> {
         RENDERER.with(|r| *r.borrow_mut() = Some(renderer));
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+
+        // Start following app windows. The overlay is a dev tool, so failing to create it
+        // shouldn't stop the dock.
+        SHELL_HOOK.store(tracker::shell_hook_msg(), Ordering::SeqCst);
+        let tracker = Tracker::new(hwnd);
+        if args.iter().any(|a| a == "--debug-windows") {
+            match debug_overlay::create() {
+                Ok(()) => debug_overlay::update(&tracker),
+                Err(e) => eprintln!("debug overlay failed: {e}"),
+            }
+        }
+        TRACKER.with(|t| *t.borrow_mut() = Some(tracker));
         #[cfg(debug_assertions)]
         if args.iter().any(|a| a == "--test-panic") {
             SetTimer(Some(hwnd), TEST_PANIC_TIMER, 2000, None);
@@ -284,6 +303,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_ACTIVATE => {
                 appbar::notify_activated(hwnd);
                 DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            // A window was created/destroyed/activated/retitled: re-scan, redraw if changed.
+            m if m != 0 && m == SHELL_HOOK.load(Ordering::SeqCst) => {
+                TRACKER.with(|t| {
+                    if let Some(tracker) = t.borrow_mut().as_mut()
+                        && tracker.sync()
+                    {
+                        debug_overlay::update(tracker);
+                    }
+                });
+                LRESULT(0)
             }
             // `--test-panic`: crash on purpose to test the restore paths (debug builds only;
             // `#[cfg]` removes this match arm from release builds entirely).

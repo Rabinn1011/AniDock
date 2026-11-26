@@ -107,7 +107,7 @@ kiradock-settings.exe     (only runs while the settings window is open)
 | Hide completely (optional mode) | auto-hide + `ShowWindow(SW_HIDE)` on `Shell_TrayWnd` + `Shell_SecondaryTrayWnd`; Explorer re-shows it on its own, so an out-of-context `SetWinEventHook(EVENT_OBJECT_SHOW)` on Explorer's PID re-hides it; restore paths mandatory |
 | Explorer restarted | on `RegisterWindowMessage("TaskbarCreated")`: re-apply auto-hide/hide, re-hook (new PID), re-register our AppBar (Explorer forgets all appbars) |
 | Window lifecycle events | `RegisterShellHookWindow` (`HSHELL_WINDOWCREATED/DESTROYED/ACTIVATED/FLASH`) |
-| Filter "real" app windows | visible, unowned, not tool windows, not DWM-cloaked (`DWMWA_CLOAKED`) |
+| Filter "real" app windows | visible, not DWM-cloaked (`DWMWA_CLOAKED`), unowned / not tool / not no-activate unless `WS_EX_APPWINDOW`, titled, not `Progman`; each shell-hook event triggers a full `EnumWindows` re-scan; titles via `InternalGetWindowText` (no messages to hung apps) |
 | Group windows per app | `SHGetPropertyStoreForWindow` → `PKEY_AppUserModel_ID`, fallback exe path |
 | Icons (Win32 + Store apps) | `IShellItemImageFactory` (high-res), fallback `WM_GETICON` |
 | Pinned apps | our own list in config; first run imports `%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\*.lnk` |

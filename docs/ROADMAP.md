@@ -25,7 +25,7 @@ in the phase's "Budget check" line.
   after Explorer restart (`TaskbarCreated`). Test auto-hide's edge-reveal vs our bottom dock.
 - ✅ 1.4 Crash safety: panic hook + `--watchdog` companion process restores the taskbar (and the user's
   original auto-hide setting) if the dock dies
-- ☐ 1.5 Track open windows (shell hook + `EnumWindows`, filtering rules); debug list overlay
+- ✅ 1.5 Track open windows (shell hook + `EnumWindows`, filtering rules); debug list overlay
 - ☐ 1.6 Group by AppUserModelID; fetch high-res icons; draw icons in the bar
 - ☐ 1.7 Click icon → focus / minimize / cycle windows; Windows-style indicator under each icon:
   short dim pill = running in background, longer accent pill = focused (foreground)
@@ -149,3 +149,11 @@ Repo stays **private** until this milestone is done.
   without that, a panic in `wndproc` aborts and Windows Error Reporting holds the frozen bar on screen
   for several seconds. Debug-only `--test-panic` flag. Not covered: "End process tree" (kills both;
   next start or `--restore-taskbar` fixes it). Budget: 15.6 + 0.9 MB, 0% CPU/GPU. Next: 1.5.
+- 2026-11-26 — 1.5 done (`src/tracker.rs`, `src/debug_overlay.rs`): `RegisterShellHookWindow` events
+  trigger a full `EnumWindows` re-scan (sub-ms; can't drift out of sync), list kept in first-seen order,
+  focused window mapped through `GA_ROOTOWNER` (dialogs count for their app). Filters: visible, not
+  cloaked, unowned / not tool / not no-activate unless `WS_EX_APPWINDOW`, titled, not `Progman`. Titles
+  via `InternalGetWindowText` (never messages a frozen app). Matches the real taskbar's running list;
+  live test with Notepad, Calculator (Store app: shows as ApplicationFrameHost.exe → AUMID grouping in
+  1.6), Explorer folder. `--debug-windows` overlay: click-through via WS_EX_LAYERED+TRANSPARENT works
+  with DirectComposition (useful data for 1.9). Idle: 0 redraws / 10 s. Budget 15.7 + 1.0 MB. Next: 1.6.

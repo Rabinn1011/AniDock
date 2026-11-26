@@ -149,11 +149,7 @@ impl Renderer {
 
     /// Draw one frame: a rounded, translucent dock bar. Called only when something changed.
     pub fn draw(&self) -> Result<()> {
-        unsafe {
-            let size = self.dc.GetSize(); // in logical pixels
-            self.dc.BeginDraw();
-            self.dc.Clear(Some(&rgba(0x000000, 0.0))); // fully transparent
-
+        self.draw_with(|dc, size| unsafe {
             let inset = 0.5; // keeps the 1px outline inside the surface, crisp
             let bar = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
@@ -165,12 +161,32 @@ impl Renderer {
                 radiusX: 18.0,
                 radiusY: 18.0,
             };
-            let fill = self.dc.CreateSolidColorBrush(&rgba(0x1E1E2A, 0.80), None)?;
-            let outline = self.dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.16), None)?;
-            self.dc.FillRoundedRectangle(&bar, &fill);
-            self.dc.DrawRoundedRectangle(&bar, &outline, 1.0, None);
+            let fill = dc.CreateSolidColorBrush(&rgba(0x1E1E2A, 0.80), None)?;
+            let outline = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.16), None)?;
+            dc.FillRoundedRectangle(&bar, &fill);
+            dc.DrawRoundedRectangle(&bar, &outline, 1.0, None);
+            Ok(())
+        })
+    }
 
-            self.dc.EndDraw(None, None)?;
+    /// Draw one frame with `paint`, which gets the Direct2D context and the surface size in
+    /// logical pixels. The surface starts fully transparent.
+    ///
+    /// `impl FnOnce(...)` = "any closure with this signature"; a closure is an inline function
+    /// that can use variables from where it was written.
+    pub fn draw_with(
+        &self,
+        paint: impl FnOnce(&ID2D1DeviceContext, D2D_SIZE_F) -> Result<()>,
+    ) -> Result<()> {
+        unsafe {
+            let size = self.dc.GetSize();
+            self.dc.BeginDraw();
+            self.dc.Clear(Some(&rgba(0x000000, 0.0)));
+            let painted = paint(&self.dc, size);
+            // Always end the frame, even if painting failed, then report the first error.
+            let ended = self.dc.EndDraw(None, None);
+            painted?;
+            ended?;
             // Show the frame. `1` = wait for the monitor's next refresh (no tearing).
             self.swap_chain.Present(1, DXGI_PRESENT(0)).ok()?;
         }
@@ -201,7 +217,7 @@ fn create_d3d_device(
 }
 
 /// Colour from 0xRRGGBB plus alpha (0.0 = invisible, 1.0 = solid).
-fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
+pub fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: ((hex >> 16) & 0xFF) as f32 / 255.0,
         g: ((hex >> 8) & 0xFF) as f32 / 255.0,

@@ -27,6 +27,9 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_Accessibility",
     # Crash watchdog: wait for the dock process to exit (Phase 1.4)
     "Win32_System_Threading",
+    # Window tracking: cloaked check (Phase 1.5); debug overlay text
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_DirectWrite",
 ] }
 
 # Release builds: smallest + fastest binary. Lightweight is the project's top priority.
