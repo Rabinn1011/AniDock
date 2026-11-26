@@ -13,8 +13,9 @@ in the phase's "Budget check" line.
 ## Phase 0 — Setup
 - ✅ 0.1 Install Rust (`rustup`, stable MSVC toolchain) and VS Build Tools (C++ workload + Windows SDK)
 - ✅ 0.2 `git init`, Cargo project, `.gitignore`, README
-- ☐ 0.3 Hello-window: blank Win32 window via the `windows` crate, per-monitor-v2 DPI aware
-- ☐ 0.4 Measure baseline RAM/CPU of the blank window (sets our floor)
+- ✅ 0.3 Hello-window: blank Win32 window via the `windows` crate, per-monitor-v2 DPI aware
+- ✅ 0.4 Measure baseline RAM/CPU of the blank window (sets our floor) — `tools/measure.ps1`
+- Budget check: blank window (release) = **1.15 MB** private working set, 0% idle CPU, 0.12 MB exe ✅
 
 ## Phase 1 — Core dock shell
 - ☐ 1.1 Transparent render surface: DXGI swap chain + DirectComposition + Direct2D, draw a rounded translucent bar
@@ -115,3 +116,6 @@ Repo stays **private** until this milestone is done.
 - 2026-11-26 — Taskbar strategy: default to Windows auto-hide (safe if we crash), restore user's
   original setting on exit; "hide completely" optional.
 - 2026-11-26 — 0.2 done: git + Cargo project, private GitHub repo. Next: 0.3 (branch `phase-0-setup`).
+- 2026-11-26 — 0.3 + 0.4 done: Win32 window (`windows` 0.62.2), DPI-aware (dev laptop = 125%).
+  Baseline 1.15 MB private WS / 12.7 MB total WS (mostly shared system DLLs) / 0% CPU / 120 KB exe.
+  Expect the next jump at 1.1 when Direct3D/Direct2D/DComp load (GPU driver). Next: Phase 1.
