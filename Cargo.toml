@@ -5,6 +5,8 @@ edition = "2024"
 description = "A featherweight, customizable taskbar replacement for Windows"
 
 [dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
 # Only the Windows API areas we actually use are compiled in (keeps builds fast, binary small).
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
@@ -39,6 +41,9 @@ windows = { version = "0.62.2", features = [
     "Win32_Storage_Packaging_Appx",
     # Mouse leave tracking for hover (Phase 1.7)
     "Win32_UI_Input_KeyboardAndMouse",
+    # Pinned apps: read the taskbar order from the registry (Phase 1.8)
+    "Win32_System_Registry",
+    "Win32_Storage_FileSystem", # reading .lnk shortcuts
 ] }
 
 # Release builds: smallest + fastest binary. Lightweight is the project's top priority.

@@ -237,9 +237,14 @@ fn app_id(hwnd: HWND, exe_path: &str) -> String {
 }
 
 fn window_aumid(hwnd: HWND) -> Option<String> {
+    // A property store is the shell's key → value bag; this one is attached to the window.
+    let store: IPropertyStore = unsafe { SHGetPropertyStoreForWindow(hwnd) }.ok()?;
+    aumid_property(&store)
+}
+
+/// Read the AppUserModelID from a property store (a window's, or a shortcut's).
+pub fn aumid_property(store: &IPropertyStore) -> Option<String> {
     unsafe {
-        // A property store is the shell's key → value bag; this one is attached to the window.
-        let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd).ok()?;
         let mut value = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
         // PROPVARIANT is a raw C "any type" value with no automatic cleanup: convert it to a
         // string, then free both the string and the value ourselves.
@@ -251,6 +256,11 @@ fn window_aumid(hwnd: HWND) -> Option<String> {
         let _ = PropVariantClear(&mut value);
         id.filter(|id| !id.is_empty())
     }
+}
+
+/// True if an app ID is just an exe path (the window had no real AppUserModelID).
+pub fn is_path_id(app_id: &str) -> bool {
+    app_id.contains('\\')
 }
 
 fn process_aumid(hwnd: HWND) -> Option<String> {

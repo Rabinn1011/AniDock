@@ -8,9 +8,31 @@
 //! respond, so a frozen app would freeze the dock. The async one just posts the request.
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsIconic, SW_MINIMIZE, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
+    ASFW_ANY, AllowSetForegroundWindow, IsIconic, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
+    SetForegroundWindow, ShowWindowAsync,
 };
+use windows::core::{HSTRING, PCWSTR, w};
+
+/// Something a click asks us to do. The dock decides *what* while it looks at its state;
+/// `perform` does it afterwards. Keeping the two apart matters: some of these calls (launching)
+/// run a message loop inside, which can deliver new messages to the dock mid-call — so they
+/// must never run while the dock's state is borrowed.
+#[derive(Debug)]
+pub enum Action {
+    Activate(HWND),
+    Minimize(HWND),
+    Launch { target: String, args: String },
+}
+
+pub fn perform(action: Action) {
+    match action {
+        Action::Activate(hwnd) => activate(hwnd),
+        Action::Minimize(hwnd) => minimize(hwnd),
+        Action::Launch { target, args } => launch(&target, &args),
+    }
+}
 
 /// Bring `hwnd` to the front, restoring it first if it's minimized.
 pub fn activate(hwnd: HWND) {
@@ -28,5 +50,28 @@ pub fn activate(hwnd: HWND) {
 pub fn minimize(hwnd: HWND) {
     unsafe {
         let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
+    }
+}
+
+/// Start a program, shortcut, or `shell:AppsFolder\<AppUserModelID>` — whatever Explorer's
+/// "open" would do with it.
+pub fn launch(target: &str, args: &str) {
+    unsafe {
+        // We just got the click, so we may hand focus on: let the new app's window come to
+        // the front instead of opening behind the current one.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let args = (!args.is_empty()).then(|| HSTRING::from(args));
+        let result = ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(target),
+            args.as_ref().map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr())),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        );
+        // ShellExecute's odd convention: values above 32 mean success.
+        if result.0 as usize <= 32 {
+            eprintln!("launch failed ({}) for {target}", result.0 as usize);
+        }
     }
 }

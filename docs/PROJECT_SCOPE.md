@@ -110,7 +110,7 @@ kiradock-settings.exe     (only runs while the settings window is open)
 | Filter "real" app windows | visible, not DWM-cloaked (`DWMWA_CLOAKED`), unowned / not tool / not no-activate unless `WS_EX_APPWINDOW`, titled, not `Progman`; each shell-hook event triggers a full `EnumWindows` re-scan; titles via `InternalGetWindowText` (no messages to hung apps) |
 | Group windows per app | `SHGetPropertyStoreForWindow` → `PKEY_AppUserModel_ID`, then `GetApplicationUserModelId` (packaged process), fallback lowercased exe path; re-checked each sync (apps may set it late) |
 | Icons (Win32 + Store apps) | `IShellItemImageFactory::GetImage(SIIGBF_ICONONLY)` on the Apps-folder item (`FOLDERID_AppsFolder` + AUMID), else the exe; fallback `WM_GETICON` via `SendMessageTimeout(SMTO_ABORTIFHUNG)`; alpha normalised to premultiplied |
-| Pinned apps | our own list in config; first run imports `%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\*.lnk` |
+| Pinned apps | our own list in `%APPDATA%\Kiradock\config.toml`; first run imports `%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\*.lnk` (copied to `Kiradock\pins`), ordered by each name's position in the `Explorer\Taskband\Favorites` registry blob; window↔pin by AUMID, or exe when the window has none |
 | Media | `GlobalSystemMediaTransportControlsSessionManager` (WinRT) |
 | Volume | Core Audio `IAudioEndpointVolume` |
 | CPU / RAM / net / disk / battery | `GetSystemTimes`, `GlobalMemoryStatusEx`, `GetIfTable2`, `GetDiskFreeSpaceExW`, `GetSystemPowerStatus` |

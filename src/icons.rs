@@ -1,6 +1,7 @@
 //! App icons as premultiplied BGRA pixels, ready to upload to Direct2D.
 //!
 //! Sources, best first:
+//!  0. A pinned app's shortcut (.lnk), which carries the icon the user picked in Windows.
 //!  1. The app's entry in the shell's Apps folder, looked up by AppUserModelID. That's where
 //!     Store apps keep their logos, and where Start-menu shortcuts live for desktop apps.
 //!  2. The exe file's own icon. The shell picks the largest one inside (often 256 px).
@@ -17,6 +18,8 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::HSTRING;
 
+use crate::tracker::is_path_id;
+
 pub struct Pixels {
     pub width: u32,
     pub height: u32,
@@ -24,13 +27,29 @@ pub struct Pixels {
     pub bgra: Vec<u8>,
 }
 
+/// Where an app's icon can come from. Any of these may be empty.
+pub struct Source<'a> {
+    /// A shortcut (.lnk) — pinned apps keep one, and it carries the icon the user sees in
+    /// Windows (including custom icons).
+    pub shortcut: &'a str,
+    pub app_id: &'a str,
+    pub exe_path: &'a str,
+    /// One of the app's windows, if it's running.
+    pub window: Option<HWND>,
+}
+
 /// Best available icon, roughly `size` × `size` physical pixels.
-pub fn load(app_id: &str, exe_path: &str, hwnd: HWND, size: i32) -> Option<Pixels> {
+pub fn load(src: &Source, size: i32) -> Option<Pixels> {
     // An app ID that is just the exe path (no real AUMID) isn't in the Apps folder.
-    let has_aumid = !app_id.contains('\\');
-    (has_aumid.then(|| from_apps_folder(app_id, size)).flatten())
-        .or_else(|| from_file(exe_path, size))
-        .or_else(|| from_window(hwnd))
+    let has_aumid = !src.app_id.is_empty() && !is_path_id(src.app_id);
+    from_file(src.shortcut, size)
+        .or_else(|| {
+            has_aumid
+                .then(|| from_apps_folder(src.app_id, size))
+                .flatten()
+        })
+        .or_else(|| from_file(src.exe_path, size))
+        .or_else(|| src.window.and_then(from_window))
 }
 
 fn from_apps_folder(app_id: &str, size: i32) -> Option<Pixels> {

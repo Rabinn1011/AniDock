@@ -1,4 +1,4 @@
-// Kiradock — Phase 1.7: an icon per open app; click to focus / minimize / cycle. The bar reserves the bottom edge, moves the real taskbar aside, and
+// Kiradock — Phase 1.8: pinned + running apps; click to launch / focus / minimize / cycle. The bar reserves the bottom edge, moves the real taskbar aside, and
 // a panic hook + watchdog process put the taskbar back even if the dock crashes.
 //
 // Flags:  --hide-taskbar     hide the real taskbar completely (default: Windows auto-hide)
@@ -12,10 +12,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appbar; // src/appbar.rs
+mod config; // src/config.rs
 mod debug_overlay; // src/debug_overlay.rs
 mod dock; // src/dock.rs
 mod edge_guard; // src/edge_guard.rs
 mod icons; // src/icons.rs
+mod pins; // src/pins.rs
 mod render; // src/render.rs
 mod taskbar; // src/taskbar.rs
 mod tracker; // src/tracker.rs
@@ -65,6 +67,11 @@ thread_local! {
     static TRACKING_MOUSE: Cell<bool> = const { Cell::new(false) };
     /// Icon the left button went down on; the click only counts if it comes up on the same one.
     static PRESSED: Cell<Option<usize>> = const { Cell::new(None) };
+    /// Bar width (logical px) for the current icons, kept outside DOCK so layout never needs
+    /// to borrow it.
+    static DOCK_WIDTH: Cell<f32> = const { Cell::new(0.0) };
+    /// A "redraw later" message is already queued.
+    static REDRAW_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Our window handle, readable from the Ctrl+C handler (which runs on another thread).
@@ -84,6 +91,15 @@ static SHELL_HOOK: AtomicU32 = AtomicU32::new(0);
 /// windows crate's UI::Controls module, which we don't otherwise need, so spelled out here.
 /// (Careful in `match`: an unknown name there silently becomes a catch-all variable.)
 const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// Mouse-message wparam flag: Shift was held (from the SystemServices module, not otherwise
+/// needed).
+const MK_SHIFT: usize = 0x0004;
+
+/// Posted to ourselves to redraw once whatever is running now has finished (see `redraw`).
+const REDRAW_LATER_MSG: u32 = WM_APP + 2;
+/// Same for a re-layout that couldn't resize the surface because it was mid-paint.
+const RELAYOUT_LATER_MSG: u32 = WM_APP + 3;
 
 /// Timer ID for `--test-panic`.
 #[cfg(debug_assertions)]
@@ -202,10 +218,16 @@ fn main() -> Result<()> {
             return Err(windows::core::Error::from_thread());
         }
 
-        // Find the open apps first: the bar's width depends on how many there are.
+        // Pins and open apps first: the bar's width depends on how many there are.
+        let config = config::load_or_create();
         SHELL_HOOK.store(tracker::shell_hook_msg(), Ordering::SeqCst);
         let tracker = Tracker::new(hwnd);
-        DOCK.with(|d| d.borrow_mut().update(&tracker));
+        DOCK.with(|d| {
+            let mut dock = d.borrow_mut();
+            dock.set_pins(config.pinned);
+            dock.update(&tracker);
+            DOCK_WIDTH.set(dock.width());
+        });
 
         // Reserve the edge, place the bar, then create the renderer and draw once.
         let dpi = GetDpiForWindow(hwnd);
@@ -246,7 +268,7 @@ fn main() -> Result<()> {
 /// Returns the bar's size in physical pixels, and whether its placement changed.
 fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
     let scale = |v: i32| v * dpi as i32 / 96;
-    let bar_width = DOCK.with(|d| d.borrow().width()).round() as i32;
+    let bar_width = DOCK_WIDTH.get().round() as i32;
     let (width, height) = (scale(bar_width), scale(BAR_HEIGHT));
 
     let strip = appbar::reserve_bottom(hwnd, height + 2 * scale(GAP));
@@ -288,15 +310,28 @@ fn relayout(hwnd: HWND, dpi: u32) -> bool {
         Ok((_, _, false)) => false, // same place, same size: nothing to do
         Ok((width, height, true)) => {
             // Borrow the renderer only after layout is done (it can trigger nested messages).
-            RENDERER.with(|r| {
-                if let Some(renderer) = r.borrow_mut().as_mut()
+            // If it's busy (we were re-entered mid-paint), forget the placement and retry
+            // once the paint is over.
+            let resized = RENDERER.with(|r| {
+                let Ok(mut r) = r.try_borrow_mut() else {
+                    return false;
+                };
+                if let Some(renderer) = r.as_mut()
                     && let Err(e) = renderer.resize(width as u32, height as u32, dpi as f32)
                 {
                     eprintln!("resize failed: {e}");
                 }
+                true
             });
-            redraw();
-            true
+            if resized {
+                redraw();
+            } else {
+                LAST_PLACEMENT.set((0, 0, 0, 0, 0));
+                unsafe {
+                    let _ = PostMessageW(Some(hwnd), RELAYOUT_LATER_MSG, WPARAM(0), LPARAM(0));
+                }
+            }
+            resized
         }
         Err(e) => {
             eprintln!("layout failed: {e}");
@@ -313,29 +348,47 @@ fn icon_at(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
     let x_physical = (lparam.0 & 0xFFFF) as i16 as f32;
     let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
     let x = x_physical * 96.0 / dpi;
-    DOCK.with(|d| d.borrow().hit_test(x))
+    // `try_borrow`: if we got here re-entrantly while the dock is busy, just say "nothing".
+    DOCK.with(|d| d.try_borrow().ok()?.hit_test(x))
 }
 
 /// Update the hover highlight; redraw only if it moved to a different icon.
 fn set_hover(_hwnd: HWND, hovered: Option<usize>) {
-    if DOCK.with(|d| d.borrow_mut().set_hovered(hovered)) {
+    let changed = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.set_hovered(hovered)));
+    if changed {
         redraw();
     }
 }
 
 /// Draw the bar with its current icons.
+///
+/// Re-entrancy: painting can call into the shell (icon loading), and some Windows calls run
+/// a message loop inside — so this can be reached while RENDERER or DOCK is already borrowed
+/// further up the stack. `try_borrow` instead of `borrow` turns that from a panic into "busy":
+/// we then post ourselves a message and redraw once the current work has finished.
 fn redraw() {
-    RENDERER.with(|r| {
-        if let Some(renderer) = r.borrow().as_ref() {
-            let drawn = DOCK.with(|d| {
-                let mut dock = d.borrow_mut();
-                renderer.draw_with(|dc, size| dock.paint(dc, size))
-            });
-            if let Err(e) = drawn {
-                eprintln!("redraw failed: {e}");
+    let drawn = RENDERER.with(|r| {
+        let r = r.try_borrow().ok()?;
+        let Some(renderer) = r.as_ref() else {
+            return Some(Ok(())); // not created yet (startup): the first draw comes later
+        };
+        DOCK.with(|d| {
+            let mut dock = d.try_borrow_mut().ok()?;
+            Some(renderer.draw_with(|dc, size| dock.paint(dc, size)))
+        })
+    });
+    match drawn {
+        Some(Ok(())) => {}
+        Some(Err(e)) => eprintln!("redraw failed: {e}"),
+        None => {
+            if !REDRAW_PENDING.replace(true) {
+                let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+                unsafe {
+                    let _ = PostMessageW(Some(hwnd), REDRAW_LATER_MSG, WPARAM(0), LPARAM(0));
+                }
             }
         }
-    });
+    }
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -378,6 +431,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // A window was created/destroyed/activated/retitled: re-scan, redraw if changed.
             m if m != 0 && m == SHELL_HOOK.load(Ordering::SeqCst) => {
+                // Busy further up the stack (we were re-entered)? Handle this event again
+                // once that's done, rather than panicking on a double borrow.
+                let busy = TRACKER.with(|t| t.try_borrow_mut().is_err())
+                    || DOCK.with(|d| d.try_borrow_mut().is_err());
+                if busy {
+                    let _ = PostMessageW(Some(hwnd), msg, wparam, lparam);
+                    return LRESULT(0);
+                }
                 let change = TRACKER.with(|t| {
                     let mut t = t.borrow_mut();
                     let Some(tracker) = t.as_mut() else {
@@ -387,7 +448,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         return Change::None;
                     }
                     debug_overlay::update(tracker);
-                    DOCK.with(|d| d.borrow_mut().update(tracker))
+                    DOCK.with(|d| {
+                        let mut dock = d.borrow_mut();
+                        let change = dock.update(tracker);
+                        DOCK_WIDTH.set(dock.width());
+                        change
+                    })
                 });
                 match change {
                     Change::None => {}
@@ -439,8 +505,23 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if let Some(i) = at
                     && PRESSED.take() == Some(i)
                 {
-                    DOCK.with(|d| d.borrow().click(i));
+                    // Shift+click = new instance, as on the Windows taskbar.
+                    let shift = wparam.0 & MK_SHIFT != 0;
+                    // Decide while borrowing the dock, act after the borrow ends.
+                    let action = DOCK.with(|d| d.try_borrow().ok()?.click(i, shift));
+                    if let Some(action) = action {
+                        winops::perform(action);
+                    }
                 }
+                LRESULT(0)
+            }
+            RELAYOUT_LATER_MSG => {
+                relayout(hwnd, GetDpiForWindow(hwnd));
+                LRESULT(0)
+            }
+            REDRAW_LATER_MSG => {
+                REDRAW_PENDING.set(false);
+                redraw();
                 LRESULT(0)
             }
             // Temporary way to quit until we have a menu.
@@ -459,7 +540,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_DESTROY => {
                 appbar::unregister(hwnd); // give the screen edge back first
                 taskbar::restore(); // then the user's own taskbar setting
-                RENDERER.with(|r| r.borrow_mut().take()); // then release GPU objects
+                // Then release GPU objects (if busy, they're freed when the thread ends).
+                RENDERER.with(|r| r.try_borrow_mut().map(|mut r| r.take()).ok());
                 CLEANED_UP.store(true, Ordering::SeqCst);
                 PostQuitMessage(0);
                 LRESULT(0)

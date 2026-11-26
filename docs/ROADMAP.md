@@ -29,7 +29,7 @@ in the phase's "Budget check" line.
 - ✅ 1.6 Group by AppUserModelID; fetch high-res icons; draw icons in the bar
 - ✅ 1.7 Click icon → focus / minimize / cycle windows; Windows-style indicator under each icon:
   short dim pill = running in background, longer accent pill = focused (foreground)
-- ☐ 1.8 Pinned apps: config file, first-run import from Windows pins, launch on click
+- ✅ 1.8 Pinned apps: config file, first-run import from Windows pins, launch on click
 - ☐ 1.9 Spikes: magnification overflow window strategy + click-through (Scope §6 open questions);
   keep the bottom gap covered by the edge guard (above the taskbar) whatever the strategy
 - Budget check: —
@@ -175,3 +175,15 @@ Repo stays **private** until this milestone is done.
   WindowsAndMessaging; an unknown name in a `match` arm became a catch-all binding (compiler warned
   "unreachable pattern"). Real-click test: all 7 steps correct. Budget 16.6–17.0 + 1.1 MB, ≤0.04% CPU.
   Next: 1.8.
+- 2026-11-27 — 1.8 done (`src/config.rs`, `src/pins.rs`): `%APPDATA%\Kiradock\config.toml` (serde +
+  toml; exe 0.29 → 0.58 MB). First run imports Windows pins: .lnk files copied to `Kiradock\pins`,
+  order recovered from the `Taskband\Favorites` registry blob (UTF-16 file-name offsets; matched the
+  real taskbar). A broken config is reported (line/column) and never overwritten. Pins first, then
+  other running apps; windows match a pin by AUMID, or by exe when the window has no AUMID (VS Code,
+  Explorer). Click a closed pin = launch (ShellExecute on the .lnk, `AllowSetForegroundWindow` so it
+  comes to the front); Shift+click = new instance (`shell:AppsFolder\<AUMID>` for Store apps).
+  **Bug found + fixed:** ShellExecute runs a message loop inside → our wndproc re-entered while DOCK
+  was borrowed → "RefCell already borrowed" panic (hook restored the taskbar). Rule now: decide under
+  borrow, act after (`winops::Action`); handlers use `try_borrow` and re-post work when busy.
+  Note: Win11 Explorer opens Shift+click as a new *tab*. Unverified: Discord/Firefox window↔pin
+  matching (not launched in tests). Budget 18.3–18.8 + 1.1 MB, ≤0.02% CPU. Next: 1.9.

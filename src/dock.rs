@@ -1,8 +1,10 @@
-//! The dock's contents: one icon per app, apps in first-seen order.
+//! The dock's contents: pinned apps first (config order), then other running apps in
+//! first-seen order — one icon per app.
 //!
 //! Windows are grouped by app ID (see `tracker::app_id`), so three Explorer windows are one
-//! icon. Icons are loaded the first time an app is drawn and kept on the GPU for as long as
-//! the app has windows open.
+//! icon. A window belongs to a pin if their app IDs match or — for windows without a real
+//! AppUserModelID — if the pin's exe is the window's exe. Icons are loaded the first time an app is drawn and kept on the GPU for as long as
+//! the app is in the dock.
 //!
 //! Under each icon, a Windows-style indicator pill: short and dim = running, longer and
 //! accent-coloured = focused.
@@ -13,9 +15,11 @@ use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::core::Result;
 
+use crate::config::Pin;
+use crate::icons;
 use crate::render::rgba;
-use crate::tracker::Tracker;
-use crate::{icons, winops};
+use crate::tracker::{AppWindow, Tracker, is_path_id};
+use crate::winops::Action;
 
 // Sizes in logical pixels. The bar is `BAR_HEIGHT` (main.rs) = 56 tall.
 const ICON: f32 = 32.0; // Windows 11's taskbar uses 24 in a 48 bar
@@ -37,8 +41,11 @@ const PILL_FOCUSED: (u32, f32) = (0x8AB4FF, 1.0);
 const HOVER: (u32, f32) = (0xFFFFFF, 0.10);
 
 struct AppGroup {
+    /// Identity: the pin's app ID (or exe) for pins, the windows' app ID otherwise.
     app_id: String,
     exe_path: String,
+    /// Set for pinned apps; they stay in the dock with no windows open.
+    pin: Option<Pin>,
     /// The app's windows, in first-seen order (the click-cycle order).
     windows: Vec<HWND>,
     /// The app's window that was focused most recently: a click brings this one back.
@@ -58,8 +65,56 @@ pub enum Change {
     Relayout,
 }
 
+impl AppGroup {
+    fn new(app_id: String, exe_path: String, pin: Option<Pin>) -> Self {
+        Self {
+            app_id,
+            exe_path,
+            pin,
+            windows: Vec::new(),
+            last_active: None,
+            icon: None,
+            icon_tried: false,
+        }
+    }
+
+    /// Does this window belong to this icon?
+    fn owns(&self, win: &AppWindow) -> bool {
+        if self.app_id == win.app_id {
+            return true;
+        }
+        // Windows without a real AppUserModelID (app ID = exe path) still match a pin for
+        // the same program — e.g. VS Code and File Explorer windows don't advertise one.
+        // Windows *with* one only match by ID, so a web app running on a browser's exe
+        // doesn't get folded into the browser's pin.
+        self.pin.is_some()
+            && is_path_id(&win.app_id)
+            && !self.exe_path.is_empty()
+            && self.exe_path.to_lowercase() == win.app_id
+    }
+
+    /// What to run for a launch click: the pin's shortcut, else its exe, else (running,
+    /// unpinned apps) the Store app ID or the exe of its windows.
+    fn launch_target(&self) -> Option<(String, String)> {
+        if let Some(pin) = &self.pin {
+            if let Some(shortcut) = pin.shortcut_path().filter(|p| p.exists()) {
+                return Some((shortcut.to_string_lossy().into_owned(), String::new()));
+            }
+            if !pin.exe.is_empty() {
+                return Some((pin.exe.clone(), pin.args.clone()));
+            }
+        }
+        if !self.app_id.is_empty() && !is_path_id(&self.app_id) {
+            // Starts an app by its AppUserModelID, Store apps included.
+            return Some((format!(r"shell:AppsFolder\{}", self.app_id), String::new()));
+        }
+        (!self.exe_path.is_empty()).then(|| (self.exe_path.clone(), String::new()))
+    }
+}
+
 #[derive(Default)]
 pub struct Dock {
+    pins: Vec<Pin>,
     groups: Vec<AppGroup>,
     /// Index of the group that has the focused window, if any.
     focused: Option<usize>,
@@ -68,35 +123,51 @@ pub struct Dock {
 }
 
 impl Dock {
-    /// Regroup the tracker's windows and note which app has focus.
+    pub fn set_pins(&mut self, pins: Vec<Pin>) {
+        self.pins = pins;
+    }
+
+    /// Rebuild the icon list (pins, then running apps) and note which app has focus.
     pub fn update(&mut self, tracker: &Tracker) -> Change {
-        let before: Vec<String> = self.groups.iter().map(|g| g.app_id.clone()).collect();
+        // (app, running?) per icon, to tell what kind of change happened.
+        let snapshot = |groups: &[AppGroup]| -> Vec<(String, bool)> {
+            groups
+                .iter()
+                .map(|g| (g.app_id.clone(), !g.windows.is_empty()))
+                .collect()
+        };
+        let before = snapshot(&self.groups);
         // `mem::take` moves the groups out (leaving an empty Vec) so we can rebuild the list
-        // while still reusing the old entries.
+        // while still reusing the old entries (and their loaded icons).
         let mut old = std::mem::take(&mut self.groups);
+        let mut reuse = |app_id: &str| -> Option<AppGroup> {
+            let i = old.iter().position(|g| g.app_id == app_id)?;
+            let mut g = old.swap_remove(i);
+            g.windows.clear();
+            Some(g)
+        };
+
+        for pin in &self.pins {
+            let app_id = if pin.app_id.is_empty() {
+                pin.exe.to_lowercase()
+            } else {
+                pin.app_id.clone()
+            };
+            let mut group =
+                reuse(&app_id).unwrap_or_else(|| AppGroup::new(app_id, pin.exe.clone(), None));
+            group.pin = Some(pin.clone());
+            self.groups.push(group);
+        }
         for win in &tracker.windows {
-            if let Some(group) = self.groups.iter_mut().find(|g| g.app_id == win.app_id) {
+            if let Some(group) = self.groups.iter_mut().find(|g| g.owns(win)) {
                 group.windows.push(win.hwnd);
                 continue;
             }
-            // Reuse the old group (and its loaded icon) if this app was already shown.
-            let group = match old.iter().position(|g| g.app_id == win.app_id) {
-                Some(i) => {
-                    let mut g = old.swap_remove(i);
-                    g.windows.clear();
-                    g
-                }
-                None => AppGroup {
-                    app_id: win.app_id.clone(),
-                    exe_path: win.exe_path.clone(),
-                    windows: Vec::new(),
-                    last_active: None,
-                    icon: None,
-                    icon_tried: false,
-                },
-            };
+            let mut group = reuse(&win.app_id)
+                .unwrap_or_else(|| AppGroup::new(win.app_id.clone(), win.exe_path.clone(), None));
+            group.pin = None;
+            group.windows.push(win.hwnd);
             self.groups.push(group);
-            self.groups.last_mut().unwrap().windows.push(win.hwnd);
         }
         // Whatever is left in `old` belongs to apps that closed; their GPU icons are freed
         // when `old` goes out of scope here. (Rust frees things automatically when their
@@ -109,10 +180,15 @@ impl Dock {
             Some(i)
         });
 
-        if self.groups.iter().map(|g| &g.app_id).ne(before.iter()) {
+        let after = snapshot(&self.groups);
+        let same_icons = after
+            .iter()
+            .map(|(id, _)| id)
+            .eq(before.iter().map(|(id, _)| id));
+        if !same_icons {
             self.hovered = None; // icons moved under the mouse; the next mouse move fixes it
             Change::Relayout
-        } else if self.focused != focused_before {
+        } else if after != before || self.focused != focused_before {
             Change::Repaint
         } else {
             Change::None
@@ -139,30 +215,36 @@ impl Dock {
     }
 
     /// The icon at `index` was clicked. Behaves like the Windows taskbar:
-    ///  - app not focused         → bring back its most recently used window
-    ///  - focused, one window     → minimize it
+    ///  - not running, or `new_instance` (Shift+click) → launch it
+    ///  - app not focused          → bring back its most recently used window
+    ///  - focused, one window      → minimize it
     ///  - focused, several windows → focus the next one (cycle)
-    pub fn click(&self, index: usize) {
-        let Some(group) = self.groups.get(index) else {
-            return;
-        };
-        let Some(&first) = group.windows.first() else {
-            return;
+    ///
+    /// Only decides; the caller performs the returned action (see `winops::Action`).
+    pub fn click(&self, index: usize, new_instance: bool) -> Option<Action> {
+        let group = self.groups.get(index)?;
+        let first = match group.windows.first() {
+            Some(&first) if !new_instance => first,
+            _ => {
+                let (target, args) = group.launch_target()?;
+                return Some(Action::Launch { target, args });
+            }
         };
         if self.focused != Some(index) {
-            winops::activate(group.last_active.unwrap_or(first));
-            return;
+            return Some(Action::Activate(group.last_active.unwrap_or(first)));
         }
         let current = group.last_active.unwrap_or(first);
         if group.windows.len() == 1 {
-            winops::minimize(current);
+            Some(Action::Minimize(current))
         } else {
             let at = group
                 .windows
                 .iter()
                 .position(|&w| w == current)
                 .unwrap_or(0);
-            winops::activate(group.windows[(at + 1) % group.windows.len()]);
+            Some(Action::Activate(
+                group.windows[(at + 1) % group.windows.len()],
+            ))
         }
     }
 
@@ -210,9 +292,15 @@ impl Dock {
 
                 if !group.icon_tried {
                     group.icon_tried = true;
-                    let first = group.windows.first().copied().unwrap_or_default();
-                    group.icon = icons::load(&group.app_id, &group.exe_path, first, fetch_px)
-                        .and_then(|px| upload(dc, &px).ok());
+                    let shortcut = group.pin.as_ref().and_then(Pin::shortcut_path);
+                    let shortcut = shortcut.as_deref().and_then(|p| p.to_str()).unwrap_or("");
+                    let source = icons::Source {
+                        shortcut,
+                        app_id: &group.app_id,
+                        exe_path: &group.exe_path,
+                        window: group.windows.first().copied(),
+                    };
+                    group.icon = icons::load(&source, fetch_px).and_then(|px| upload(dc, &px).ok());
                 }
                 let dest = D2D_RECT_F {
                     left: x,
@@ -241,8 +329,11 @@ impl Dock {
                     }
                 }
 
-                // Indicator pill. Every icon is a running app for now; pinned-but-closed
-                // apps (1.8) will have no pill.
+                // Indicator pill, only for running apps (a pinned app that's closed has none).
+                if group.windows.is_empty() {
+                    x += ICON + SPACING;
+                    continue;
+                }
                 let focused = self.focused == Some(i);
                 let (width, (color, alpha)) = if focused {
                     (PILL_FOCUSED_WIDTH, PILL_FOCUSED)
