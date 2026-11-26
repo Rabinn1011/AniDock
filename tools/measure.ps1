@@ -35,15 +35,22 @@ try {
     # "Private working set" = the "Memory" column in Task Manager. This is the budgeted number.
     $perf = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess = $($p.Id)"
     $privateWsMB = $perf.WorkingSetPrivate / 1MB
+    # The crash watchdog is a child kiradock.exe; it counts toward our total footprint.
+    $dog = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id) AND Name = 'kiradock.exe'"
+    $dogMB = if ($dog) {
+        (Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess = $($dog.ProcessId)").WorkingSetPrivate / 1MB
+    } else { $null }
+    $totalMB = $privateWsMB + [double]$dogMB
 
     [pscustomobject]@{
         'Exe size (MB)'                 = [math]::Round((Get-Item $Exe).Length / 1MB, 2)
         'Private working set (MB)'      = [math]::Round($privateWsMB, 2)
+        'Watchdog private WS (MB)'      = if ($null -ne $dogMB) { [math]::Round($dogMB, 2) } else { 'NOT RUNNING' }
         'Total working set (MB)'        = [math]::Round($p.WorkingSet64 / 1MB, 2)
         'Private bytes / commit (MB)'   = [math]::Round($p.PrivateMemorySize64 / 1MB, 2)
         "Idle CPU over ${Seconds}s (%)" = [math]::Round($cpuPct, 3)
         "Idle GPU avg / max (%)"        = if ($gpuPerSample.Count) { "{0:N2} / {1:N2} ({2} samples)" -f $gpuAvg, $gpuMax, $gpuPerSample.Count } else { 'n/a (GPU counter not found)' }
-        'Budget: RAM <= 40 MB'          = if ($privateWsMB -le 40) { 'PASS' } else { 'FAIL' }
+        'Budget: RAM <= 40 MB (both)'   = if ($totalMB -le 40) { 'PASS' } else { 'FAIL' }
         'Budget: idle CPU ~0%'          = if ($cpuPct -lt 0.1) { 'PASS' } else { 'FAIL' }
         'Budget: idle GPU ~0%'          = if ($gpuAvg -lt 0.1) { 'PASS' } else { 'FAIL' }
     } | Format-List

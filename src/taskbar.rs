@@ -107,14 +107,20 @@ pub fn restore() {
 /// Returns false if there was nothing saved (taskbar windows are re-shown either way).
 pub fn restore_saved() -> bool {
     show_taskbars(SW_SHOWNA);
-    match read_saved() {
-        Some(saved) => {
-            set_state(saved);
-            let _ = std::fs::remove_file(state_file_path().unwrap_or_default());
-            true
-        }
-        None => false,
-    }
+    restore_leftover()
+}
+
+/// Used by the watchdog once the dock has exited: a saved-setting file still on disk means the
+/// dock died without restoring (a clean exit deletes it), so restore from it. Returns whether
+/// there was anything to do.
+pub fn restore_leftover() -> bool {
+    let Some(saved) = read_saved() else {
+        return false;
+    };
+    show_taskbars(SW_SHOWNA); // in case it died in hide-completely mode
+    set_state(saved);
+    let _ = std::fs::remove_file(state_file_path().unwrap_or_default());
+    true
 }
 
 // --- Windows calls -------------------------------------------------------------------------

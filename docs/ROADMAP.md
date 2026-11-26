@@ -23,7 +23,7 @@ in the phase's "Budget check" line.
 - ✅ 1.3 Get the real taskbar out of the way: **default = Windows auto-hide** (save user's original
   setting first, restore it on exit — lumabar forgot this), optional "hide completely" mode; re-apply
   after Explorer restart (`TaskbarCreated`). Test auto-hide's edge-reveal vs our bottom dock.
-- ☐ 1.4 Crash safety: panic hook + `--watchdog` companion process restores the taskbar (and the user's
+- ✅ 1.4 Crash safety: panic hook + `--watchdog` companion process restores the taskbar (and the user's
   original auto-hide setting) if the dock dies
 - ☐ 1.5 Track open windows (shell hook + `EnumWindows`, filtering rules); debug list overlay
 - ☐ 1.6 Group by AppUserModelID; fetch high-res icons; draw icons in the bar
@@ -142,3 +142,10 @@ Repo stays **private** until this milestone is done.
   ~300 ms after the auto-hide switch → WinEvent hook re-hides it. Force-killed Explorer forgets
   auto-hide; TaskbarCreated re-applies it ~4 s later. All tests pass. RAM 15.7 MB private WS, but the
   unchanged 1.2 build also measures 15.4 MB today (environment, not code; 1.3 adds ~0.4 MB). Next: 1.4.
+- 2026-11-26 — 1.4 done (`src/watchdog.rs` + panic hook in `main.rs`): the dock starts
+  `kiradock.exe --watchdog <pid>`, which blocks in `WaitForSingleObject` (0% CPU, 0.9 MB) and restores
+  from the saved-setting file if the dock exits without deleting it. Tested: force-kill in auto-hide and
+  hide modes → restored within 1.5 s. Panic hook restores, frees the AppBar, then `TerminateProcess` —
+  without that, a panic in `wndproc` aborts and Windows Error Reporting holds the frozen bar on screen
+  for several seconds. Debug-only `--test-panic` flag. Not covered: "End process tree" (kills both;
+  next start or `--restore-taskbar` fixes it). Budget: 15.6 + 0.9 MB, 0% CPU/GPU. Next: 1.5.

@@ -1,7 +1,10 @@
-// Kiradock — Phase 1.3: the bar reserves the bottom edge and moves the real taskbar aside.
+// Kiradock — Phase 1.4: the bar reserves the bottom edge, moves the real taskbar aside, and
+// a panic hook + watchdog process put the taskbar back even if the dock crashes.
 //
 // Flags:  --hide-taskbar     hide the real taskbar completely (default: Windows auto-hide)
 //         --restore-taskbar  undo a previous run that died without restoring, then exit
+//         --watchdog <pid>   (internal) the crash watchdog; started by the dock itself
+//         --test-panic       (debug builds only) panic inside the window procedure after 2 s
 //
 // In debug builds we keep the console window so `println!` logs are visible.
 // In release builds the "windows" subsystem means no console pops up.
@@ -11,6 +14,7 @@ mod appbar; // src/appbar.rs
 mod edge_guard; // src/edge_guard.rs
 mod render; // src/render.rs
 mod taskbar; // src/taskbar.rs
+mod watchdog; // src/watchdog.rs
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
@@ -20,6 +24,7 @@ use render::Renderer;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
@@ -53,6 +58,10 @@ static CLEANED_UP: AtomicBool = AtomicBool::new(false);
 /// Registered messages get their number at runtime, so it can't be a `const`.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
+/// Timer ID for `--test-panic`.
+#[cfg(debug_assertions)]
+const TEST_PANIC_TIMER: usize = 1;
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--restore-taskbar") {
@@ -63,11 +72,40 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
+    if let Some(i) = args.iter().position(|a| a == "--watchdog") {
+        if let Some(pid) = args.get(i + 1).and_then(|p| p.parse().ok()) {
+            watchdog::run(pid);
+        }
+        return Ok(());
+    }
     let mode = if args.iter().any(|a| a == "--hide-taskbar") {
         taskbar::Mode::Hidden
     } else {
         taskbar::Mode::AutoHide
     };
+
+    // If any Rust code panics (on any thread): put the taskbar back, release our screen edge,
+    // let the default hook print the error (`take_hook` hands it to us), then end the process.
+    //
+    // Why end it ourselves: a panic inside `wndproc` can't unwind into Windows, so Rust would
+    // abort — and an aborted process is held frozen by Windows Error Reporting for several
+    // seconds (dead bar stuck on screen). `TerminateProcess` exits at once and skips DLL
+    // shutdown code, which can't hang. 101 is Rust's usual "panicked" exit code.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        taskbar::restore();
+        let raw = MAIN_HWND.load(Ordering::SeqCst);
+        if raw != 0 {
+            appbar::unregister(HWND(raw as *mut _));
+        }
+        default_hook(info);
+        unsafe {
+            let _ = TerminateProcess(GetCurrentProcess(), 101);
+        }
+    }));
+    // Safety net for crashes a panic hook can't see (killed, access violation...). Started
+    // before we touch the taskbar, so there's no window where we've changed it unguarded.
+    watchdog::spawn();
 
     unsafe {
         // Handle DPI scaling ourselves, per monitor (otherwise Windows blurs us on high-DPI).
@@ -141,6 +179,10 @@ fn main() -> Result<()> {
         RENDERER.with(|r| *r.borrow_mut() = Some(renderer));
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        #[cfg(debug_assertions)]
+        if args.iter().any(|a| a == "--test-panic") {
+            SetTimer(Some(hwnd), TEST_PANIC_TIMER, 2000, None);
+        }
         println!(
             "Kiradock bar up: {width}x{height}px at DPI {dpi}, taskbar {mode:?}. Right-click or Ctrl+C to quit."
         );
@@ -243,6 +285,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 appbar::notify_activated(hwnd);
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
+            // `--test-panic`: crash on purpose to test the restore paths (debug builds only;
+            // `#[cfg]` removes this match arm from release builds entirely).
+            #[cfg(debug_assertions)]
+            WM_TIMER if wparam.0 == TEST_PANIC_TIMER => panic!("--test-panic"),
             // Temporary way to quit until we have a menu.
             WM_RBUTTONUP => {
                 let _ = DestroyWindow(hwnd);
