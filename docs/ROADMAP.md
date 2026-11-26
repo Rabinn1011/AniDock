@@ -27,7 +27,7 @@ in the phase's "Budget check" line.
   original auto-hide setting) if the dock dies
 - ✅ 1.5 Track open windows (shell hook + `EnumWindows`, filtering rules); debug list overlay
 - ✅ 1.6 Group by AppUserModelID; fetch high-res icons; draw icons in the bar
-- ☐ 1.7 Click icon → focus / minimize / cycle windows; Windows-style indicator under each icon:
+- ✅ 1.7 Click icon → focus / minimize / cycle windows; Windows-style indicator under each icon:
   short dim pill = running in background, longer accent pill = focused (foreground)
 - ☐ 1.8 Pinned apps: config file, first-run import from Windows pins, launch on click
 - ☐ 1.9 Spikes: magnification overflow window strategy + click-through (Scope §6 open questions);
@@ -166,3 +166,12 @@ Repo stays **private** until this milestone is done.
   into auto-hide and we redrew for each → `relayout` now skips unchanged placements; `measure.ps1`
   settle 3 → 6 s. Budget: 19.3 MB (+~3.5 MB: shell icon code) + 1.1 MB watchdog, 0.02–0.04% CPU,
   0% GPU. Next: 1.7.
+- 2026-11-27 — 1.7 done (`src/winops.rs`, click/hover/pill in `dock.rs`): click = focus the app's
+  most recently used window → minimize if it's the only one and focused → cycle if several. Acts on
+  button-up; `SetForegroundWindow` is allowed because our thread got the click (no refusals in tests);
+  `ShowWindowAsync` so frozen apps can't hang us. Indicator pill (6 px dim = running, 16 px accent =
+  focused), hover highlight via `TrackMouseEvent`. **Sizes changed on user feedback** (icons felt big and
+  cramped): icon 40 → 32, spacing 8 → 14, side padding 8 → 12. Gotcha: `WM_MOUSELEAVE` isn't in
+  WindowsAndMessaging; an unknown name in a `match` arm became a catch-all binding (compiler warned
+  "unreachable pattern"). Real-click test: all 7 steps correct. Budget 16.6–17.0 + 1.1 MB, ≤0.04% CPU.
+  Next: 1.8.

@@ -1,4 +1,4 @@
-// Kiradock — Phase 1.6: shows an icon per open app. The bar reserves the bottom edge, moves the real taskbar aside, and
+// Kiradock — Phase 1.7: an icon per open app; click to focus / minimize / cycle. The bar reserves the bottom edge, moves the real taskbar aside, and
 // a panic hook + watchdog process put the taskbar back even if the dock crashes.
 //
 // Flags:  --hide-taskbar     hide the real taskbar completely (default: Windows auto-hide)
@@ -20,12 +20,13 @@ mod render; // src/render.rs
 mod taskbar; // src/taskbar.rs
 mod tracker; // src/tracker.rs
 mod watchdog; // src/watchdog.rs
+mod winops; // src/winops.rs
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::time::Duration;
 
-use dock::Dock;
+use dock::{Change, Dock};
 use render::Renderer;
 use tracker::Tracker;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -38,6 +39,7 @@ use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::Shell::ABN_POSCHANGED;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Result, w};
@@ -59,6 +61,10 @@ thread_local! {
     static IN_LAYOUT: Cell<bool> = const { Cell::new(false) };
     /// Where the bar was last placed (x, y, width, height, dpi), to skip no-op relayouts.
     static LAST_PLACEMENT: Cell<(i32, i32, i32, i32, u32)> = const { Cell::new((0, 0, 0, 0, 0)) };
+    /// We asked Windows for a WM_MOUSELEAVE (it's one-shot: re-ask after each one).
+    static TRACKING_MOUSE: Cell<bool> = const { Cell::new(false) };
+    /// Icon the left button went down on; the click only counts if it comes up on the same one.
+    static PRESSED: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 /// Our window handle, readable from the Ctrl+C handler (which runs on another thread).
@@ -73,6 +79,11 @@ static CLEANED_UP: AtomicBool = AtomicBool::new(false);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 /// ID of the "SHELLHOOK" message: a window was created/destroyed/activated/retitled...
 static SHELL_HOOK: AtomicU32 = AtomicU32::new(0);
+
+/// "The mouse left the window" (asked for with `TrackMouseEvent`). It's defined in the
+/// windows crate's UI::Controls module, which we don't otherwise need, so spelled out here.
+/// (Careful in `match`: an unknown name there silently becomes a catch-all variable.)
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 /// Timer ID for `--test-panic`.
 #[cfg(debug_assertions)]
@@ -296,6 +307,22 @@ fn relayout(hwnd: HWND, dpi: u32) -> bool {
     redrawn
 }
 
+/// Which icon is under the mouse? `lparam` of a mouse message holds the position in physical
+/// pixels relative to our window: x in the low 16 bits, y in the high 16 (signed).
+fn icon_at(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
+    let x_physical = (lparam.0 & 0xFFFF) as i16 as f32;
+    let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
+    let x = x_physical * 96.0 / dpi;
+    DOCK.with(|d| d.borrow().hit_test(x))
+}
+
+/// Update the hover highlight; redraw only if it moved to a different icon.
+fn set_hover(_hwnd: HWND, hovered: Option<usize>) {
+    if DOCK.with(|d| d.borrow_mut().set_hovered(hovered)) {
+        redraw();
+    }
+}
+
 /// Draw the bar with its current icons.
 fn redraw() {
     RENDERER.with(|r| {
@@ -351,22 +378,28 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // A window was created/destroyed/activated/retitled: re-scan, redraw if changed.
             m if m != 0 && m == SHELL_HOOK.load(Ordering::SeqCst) => {
-                let icons_changed = TRACKER.with(|t| {
+                let change = TRACKER.with(|t| {
                     let mut t = t.borrow_mut();
                     let Some(tracker) = t.as_mut() else {
-                        return false;
+                        return Change::None;
                     };
                     if !tracker.sync() {
-                        return false;
+                        return Change::None;
                     }
                     debug_overlay::update(tracker);
                     DOCK.with(|d| d.borrow_mut().update(tracker))
                 });
-                // Different apps usually means a different bar width: re-layout, which
-                // redraws if the size changed. Same width (one app swapped for another):
-                // just redraw.
-                if icons_changed && !relayout(hwnd, GetDpiForWindow(hwnd)) {
-                    redraw();
+                match change {
+                    Change::None => {}
+                    Change::Repaint => redraw(),
+                    // Different apps usually means a different bar width: re-layout, which
+                    // redraws if the size changed. Same width (one app swapped for
+                    // another): just redraw.
+                    Change::Relayout => {
+                        if !relayout(hwnd, GetDpiForWindow(hwnd)) {
+                            redraw();
+                        }
+                    }
                 }
                 LRESULT(0)
             }
@@ -374,6 +407,42 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // `#[cfg]` removes this match arm from release builds entirely).
             #[cfg(debug_assertions)]
             WM_TIMER if wparam.0 == TEST_PANIC_TIMER => panic!("--test-panic"),
+            // Mouse over the bar: highlight the icon under it.
+            WM_MOUSEMOVE => {
+                if !TRACKING_MOUSE.get() {
+                    // Ask for one WM_MOUSELEAVE when the mouse leaves our window.
+                    let mut tme = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    TRACKING_MOUSE.set(TrackMouseEvent(&mut tme).is_ok());
+                }
+                set_hover(hwnd, icon_at(hwnd, lparam));
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                TRACKING_MOUSE.set(false);
+                PRESSED.set(None);
+                set_hover(hwnd, None);
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                PRESSED.set(icon_at(hwnd, lparam));
+                LRESULT(0)
+            }
+            // Act on release, like the Windows taskbar (lets you change your mind by
+            // dragging off the icon before letting go).
+            WM_LBUTTONUP => {
+                let at = icon_at(hwnd, lparam);
+                if let Some(i) = at
+                    && PRESSED.take() == Some(i)
+                {
+                    DOCK.with(|d| d.borrow().click(i));
+                }
+                LRESULT(0)
+            }
             // Temporary way to quit until we have a menu.
             WM_RBUTTONUP => {
                 let _ = DestroyWindow(hwnd);
