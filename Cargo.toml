@@ -1,0 +1,13 @@
+[package]
+name = "kiradock"
+version = "0.1.0"
+edition = "2024"
+description = "A featherweight, customizable taskbar replacement for Windows"
+
+[dependencies]
+
+# Release builds: smallest + fastest binary. Lightweight is the project's top priority.
+[profile.release]
+lto = true          # optimize across all crates as one unit
+codegen-units = 1   # slower compile, better optimization
+strip = true        # drop debug symbols from the .exe

@@ -1,0 +1,117 @@
+# Kiradock — Roadmap
+
+Source of truth for **what's next**. Build one increment per sitting; each one should end in
+something you can run and see. The "why" lives in [PROJECT_SCOPE.md](PROJECT_SCOPE.md).
+
+Status: ☐ not started · ◐ in progress · ✅ done
+
+At the end of every phase: check the performance budgets (PROJECT_SCOPE §4) and note results
+in the phase's "Budget check" line.
+
+---
+
+## Phase 0 — Setup
+- ✅ 0.1 Install Rust (`rustup`, stable MSVC toolchain) and VS Build Tools (C++ workload + Windows SDK)
+- ✅ 0.2 `git init`, Cargo project, `.gitignore`, README
+- ☐ 0.3 Hello-window: blank Win32 window via the `windows` crate, per-monitor-v2 DPI aware
+- ☐ 0.4 Measure baseline RAM/CPU of the blank window (sets our floor)
+
+## Phase 1 — Core dock shell
+- ☐ 1.1 Transparent render surface: DXGI swap chain + DirectComposition + Direct2D, draw a rounded translucent bar
+- ☐ 1.2 Register as AppBar on the bottom edge; maximized windows stop above it
+- ☐ 1.3 Get the real taskbar out of the way: **default = Windows auto-hide** (save user's original
+  setting first, restore it on exit — lumabar forgot this), optional "hide completely" mode; re-apply
+  after Explorer restart (`TaskbarCreated`). Test auto-hide's edge-reveal vs our bottom dock.
+- ☐ 1.4 Crash safety: panic hook + `--watchdog` companion process restores the taskbar (and the user's
+  original auto-hide setting) if the dock dies
+- ☐ 1.5 Track open windows (shell hook + `EnumWindows`, filtering rules); debug list overlay
+- ☐ 1.6 Group by AppUserModelID; fetch high-res icons; draw icons in the bar
+- ☐ 1.7 Click icon → focus / minimize / cycle windows; running indicator dots
+- ☐ 1.8 Pinned apps: config file, first-run import from Windows pins, launch on click
+- ☐ 1.9 Spikes: magnification overflow window strategy + click-through (Scope §6 open questions)
+- Budget check: —
+
+## Phase 2 — Dock feel
+- ☐ 2.1 Spring + tween animation core; on-demand frame loop (zero frames when idle)
+- ☐ 2.2 macOS-style magnification (distance falloff, neighbours spread smoothly)
+- ☐ 2.3 Hover labels (app name tooltip)
+- ☐ 2.4 Launch bounce, window open/close icon animations (theme-neutral)
+- ☐ 2.5 Drag to reorder pinned icons; drag off to unpin
+- ☐ 2.6 Right-click menu per icon: pin/unpin, close window(s), new window
+- Budget check: —
+
+## Phase 3 — Taskbar basics (→ v0.1 daily driver)
+- ☐ 3.1 Start button (opens Start menu), show-desktop corner
+- ☐ 3.2 Clock + date (click opens Windows calendar flyout)
+- ☐ 3.3 Quick buttons: volume, network, battery → open Windows' own flyouts
+- ☐ 3.4 Tray overflow button (opens Windows notification-area overflow)
+- ☐ 3.5 Fullscreen detection: dock steps aside for games/video (`ABN_FULLSCREENAPP`)
+- ☐ 3.6 Start with Windows toggle; single-instance guard
+- Budget check: —
+
+## Milestone — go public as FOSS (after Phase 3, when v0.1 is a daily driver)
+Repo stays **private** until this milestone is done.
+- ☐ P.1 Pick license (MIT/Apache-2.0 = permissive; GPL-3.0 = forks must stay open) and add LICENSE
+- ☐ P.2 Name check: "Kiradock" free on GitHub / trademark search / no existing app with that name
+- ☐ P.3 Budget proof: measured idle RAM/CPU, side-by-side with Seelen UI / stock taskbar
+- ☐ P.4 README: screenshots + GIF, install, "how to restore the taskbar" note, contributing basics
+- ☐ P.5 Release build + GitHub Release; flip repo to public
+
+## Phase 4 — Sections & widget framework
+- ☐ 4.1 Layout model: dock → sections → items (apps or widgets), stored in config
+- ☐ 4.2 `Widget` trait: update cadence, measure, draw, click; shared low-rate scheduler
+- ☐ 4.3 Section headers/dividers; collapse/expand a section
+- ☐ 4.4 Add/remove/reorder widgets and sections via right-click menu (pre-settings UI)
+- ☐ 4.5 Config hot reload (edit TOML → dock updates live)
+- Budget check: —
+
+## Phase 5 — Built-in widgets
+- ☐ 5.1 CPU usage (number + mini sparkline)
+- ☐ 5.2 RAM usage
+- ☐ 5.3 Network up/down speed
+- ☐ 5.4 Battery (percent, charging state, time left)
+- ☐ 5.5 Disk free space
+- ☐ 5.6 Now playing + media controls
+- ☐ 5.7 Volume (scroll to change, click to mute)
+- ☐ 5.8 Todo / quick notes (popup panel)
+- ☐ 5.9 Pomodoro timer
+- ☐ 5.10 Weather (Open-Meteo, location from config)
+- Budget check: —
+
+## Phase 6 — Themes & anime effects
+- ☐ 6.1 Theme engine: token files (colors, radius, sizes, fonts, effect preset), hot reload
+- ☐ 6.2 Default theme polish (light + dark)
+- ☐ 6.3 FX core: fixed-capacity particle pool, effect timelines, reduce-motion support
+- ☐ 6.4 Effects: squash & stretch, impact flash, speed lines
+- ☐ 6.5 Effects: shard burst, sparkles/glints, smoke & dust puffs
+- ☐ 6.6 Onomatopoeia lettering (DirectWrite, outlined + skewed katakana)
+- ☐ 6.7 Emote marks (!, sweat drop, anger vein) for attention/error/CPU spike
+- ☐ 6.8 Anime theme: ink outlines, screentone dock surface, wire up effect map (Scope §8)
+- ☐ 6.9 Optional SFX sounds (off by default)
+- Budget check: —
+
+## Phase 7 — Settings window
+- ☐ 7.1 Decide: WebView2 (`wry`) vs native for the on-demand settings process
+- ☐ 7.2 General: position, size, auto-hide, taskbar hide mode, start with Windows
+- ☐ 7.3 Sections & widgets editor (drag & drop)
+- ☐ 7.4 Theme picker + live preview; effect intensity slider
+- Budget check: —
+
+## Phase 8 — Polish & ship (→ v1.0)
+- ☐ 8.1 Multi-monitor: dock per monitor or primary only (setting)
+- ☐ 8.2 Mixed-DPI and resolution-change handling
+- ☐ 8.3 Top-edge position support
+- ☐ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
+- ☐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar
+- ☐ 8.6 Final budget audit + README with screenshots
+- Budget check: —
+
+---
+
+## Log
+- 2026-11-26 — Project created; scope and roadmap drafted. Next: Phase 0.1.
+- 2026-11-26 — 0.1 done: Rust 1.100.0 (minimal profile + rustfmt + clippy) on C:; VS Build Tools 2022
+  (MSVC 14.44 + Windows SDK 10.0.26100 only) on D:. Test program builds and runs. Next: 0.2.
+- 2026-11-26 — Taskbar strategy: default to Windows auto-hide (safe if we crash), restore user's
+  original setting on exit; "hide completely" optional.
+- 2026-11-26 — 0.2 done: git + Cargo project, private GitHub repo. Next: 0.3 (branch `phase-0-setup`).
