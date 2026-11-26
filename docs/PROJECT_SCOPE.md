@@ -108,8 +108,8 @@ kiradock-settings.exe     (only runs while the settings window is open)
 | Explorer restarted | on `RegisterWindowMessage("TaskbarCreated")`: re-apply auto-hide/hide, re-hook (new PID), re-register our AppBar (Explorer forgets all appbars) |
 | Window lifecycle events | `RegisterShellHookWindow` (`HSHELL_WINDOWCREATED/DESTROYED/ACTIVATED/FLASH`) |
 | Filter "real" app windows | visible, not DWM-cloaked (`DWMWA_CLOAKED`), unowned / not tool / not no-activate unless `WS_EX_APPWINDOW`, titled, not `Progman`; each shell-hook event triggers a full `EnumWindows` re-scan; titles via `InternalGetWindowText` (no messages to hung apps) |
-| Group windows per app | `SHGetPropertyStoreForWindow` → `PKEY_AppUserModel_ID`, fallback exe path |
-| Icons (Win32 + Store apps) | `IShellItemImageFactory` (high-res), fallback `WM_GETICON` |
+| Group windows per app | `SHGetPropertyStoreForWindow` → `PKEY_AppUserModel_ID`, then `GetApplicationUserModelId` (packaged process), fallback lowercased exe path; re-checked each sync (apps may set it late) |
+| Icons (Win32 + Store apps) | `IShellItemImageFactory::GetImage(SIIGBF_ICONONLY)` on the Apps-folder item (`FOLDERID_AppsFolder` + AUMID), else the exe; fallback `WM_GETICON` via `SendMessageTimeout(SMTO_ABORTIFHUNG)`; alpha normalised to premultiplied |
 | Pinned apps | our own list in config; first run imports `%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\*.lnk` |
 | Media | `GlobalSystemMediaTransportControlsSessionManager` (WinRT) |
 | Volume | Core Audio `IAudioEndpointVolume` |

@@ -8,7 +8,7 @@
 #>
 param(
     [string]$Exe = "$PSScriptRoot\..\target\release\kiradock.exe",
-    [int]$Settle = 3,    # seconds to wait after launch before measuring
+    [int]$Settle = 6,    # seconds after launch before measuring (lets the taskbar finish animating into auto-hide)
     [int]$Seconds = 10   # idle-CPU sampling window
 )
 

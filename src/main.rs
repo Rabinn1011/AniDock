@@ -1,4 +1,4 @@
-// Kiradock — Phase 1.5: tracks open app windows. The bar reserves the bottom edge, moves the real taskbar aside, and
+// Kiradock — Phase 1.6: shows an icon per open app. The bar reserves the bottom edge, moves the real taskbar aside, and
 // a panic hook + watchdog process put the taskbar back even if the dock crashes.
 //
 // Flags:  --hide-taskbar     hide the real taskbar completely (default: Windows auto-hide)
@@ -13,7 +13,9 @@
 
 mod appbar; // src/appbar.rs
 mod debug_overlay; // src/debug_overlay.rs
+mod dock; // src/dock.rs
 mod edge_guard; // src/edge_guard.rs
+mod icons; // src/icons.rs
 mod render; // src/render.rs
 mod taskbar; // src/taskbar.rs
 mod tracker; // src/tracker.rs
@@ -23,9 +25,13 @@ use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::time::Duration;
 
+use dock::Dock;
 use render::Renderer;
 use tracker::Tracker;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
@@ -36,8 +42,8 @@ use windows::Win32::UI::Shell::ABN_POSCHANGED;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Result, w};
 
-/// Bar size, and the gap above and below it inside the reserved strip (logical pixels).
-const BAR_WIDTH: i32 = 720;
+/// Bar height, and the gap above and below it inside the reserved strip (logical pixels).
+/// The width follows the number of icons (`Dock::width`).
 const BAR_HEIGHT: i32 = 56; // Windows 11's own taskbar is 48
 const GAP: i32 = 4;
 
@@ -47,9 +53,12 @@ const GAP: i32 = 4;
 thread_local! {
     static RENDERER: RefCell<Option<Renderer>> = const { RefCell::new(None) };
     static TRACKER: RefCell<Option<Tracker>> = const { RefCell::new(None) };
+    static DOCK: RefCell<Dock> = RefCell::new(Dock::default());
     /// Guards against re-entering layout: talking to the shell can deliver messages to us
     /// while we're still in the middle of positioning.
     static IN_LAYOUT: Cell<bool> = const { Cell::new(false) };
+    /// Where the bar was last placed (x, y, width, height, dpi), to skip no-op relayouts.
+    static LAST_PLACEMENT: Cell<(i32, i32, i32, i32, u32)> = const { Cell::new((0, 0, 0, 0, 0)) };
 }
 
 /// Our window handle, readable from the Ctrl+C handler (which runs on another thread).
@@ -115,6 +124,10 @@ fn main() -> Result<()> {
     watchdog::spawn();
 
     unsafe {
+        // The shell's icon APIs are COM objects, which need COM set up on this thread.
+        // "Apartment threaded" = the usual mode for a UI thread.
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
+
         // Handle DPI scaling ourselves, per monitor (otherwise Windows blurs us on high-DPI).
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
 
@@ -144,8 +157,8 @@ fn main() -> Result<()> {
             WS_POPUP,
             0,
             0,
-            BAR_WIDTH,
-            BAR_HEIGHT,
+            0,
+            0, // real size is set by `layout`
             None,
             None,
             Some(instance.into()),
@@ -178,19 +191,21 @@ fn main() -> Result<()> {
             return Err(windows::core::Error::from_thread());
         }
 
+        // Find the open apps first: the bar's width depends on how many there are.
+        SHELL_HOOK.store(tracker::shell_hook_msg(), Ordering::SeqCst);
+        let tracker = Tracker::new(hwnd);
+        DOCK.with(|d| d.borrow_mut().update(&tracker));
+
         // Reserve the edge, place the bar, then create the renderer and draw once.
         let dpi = GetDpiForWindow(hwnd);
-        let (width, height) = layout(hwnd, dpi)?;
+        let (width, height, _) = layout(hwnd, dpi)?;
         let renderer = Renderer::new(hwnd, width as u32, height as u32, dpi as f32)?;
-        renderer.draw()?;
         RENDERER.with(|r| *r.borrow_mut() = Some(renderer));
+        redraw();
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
-        // Start following app windows. The overlay is a dev tool, so failing to create it
-        // shouldn't stop the dock.
-        SHELL_HOOK.store(tracker::shell_hook_msg(), Ordering::SeqCst);
-        let tracker = Tracker::new(hwnd);
+        // The overlay is a dev tool, so failing to create it shouldn't stop the dock.
         if args.iter().any(|a| a == "--debug-windows") {
             match debug_overlay::create() {
                 Ok(()) => debug_overlay::update(&tracker),
@@ -217,14 +232,16 @@ fn main() -> Result<()> {
 }
 
 /// Reserve the bottom strip (bar + gap above and below) and centre the bar inside it.
-/// Returns the bar's size in physical pixels.
-fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32)> {
+/// Returns the bar's size in physical pixels, and whether its placement changed.
+fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
     let scale = |v: i32| v * dpi as i32 / 96;
-    let (width, height) = (scale(BAR_WIDTH), scale(BAR_HEIGHT));
+    let bar_width = DOCK.with(|d| d.borrow().width()).round() as i32;
+    let (width, height) = (scale(bar_width), scale(BAR_HEIGHT));
 
     let strip = appbar::reserve_bottom(hwnd, height + 2 * scale(GAP));
     let x = strip.left + (strip.right - strip.left - width) / 2;
     let y = strip.top + scale(GAP);
+    let moved = LAST_PLACEMENT.replace((x, y, width, height, dpi)) != (x, y, width, height, dpi);
     unsafe {
         SetWindowPos(
             hwnd,
@@ -241,29 +258,57 @@ fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32)> {
         top: strip.bottom - scale(GAP),
         ..strip
     });
-    Ok((width, height))
+    Ok((width, height, moved))
 }
 
-/// Re-run layout after something changed (taskbar moved, resolution or scaling changed),
-/// then resize the drawing surface and redraw.
-fn relayout(hwnd: HWND, dpi: u32) {
+/// Re-run layout after something changed (taskbar moved, resolution or scaling changed,
+/// apps opened/closed). If the bar's placement changed, resize the surface and redraw.
+/// Returns whether it did.
+///
+/// The no-change check matters: Explorer sends a burst of ABN_POSCHANGED while the taskbar
+/// animates (e.g. right after we switch on auto-hide), and redrawing for each one showed up
+/// as idle CPU.
+fn relayout(hwnd: HWND, dpi: u32) -> bool {
     if IN_LAYOUT.get() {
-        return;
+        return false;
     }
     IN_LAYOUT.set(true);
-    match layout(hwnd, dpi) {
-        // Borrow the renderer only after layout is done (layout can trigger nested messages).
-        Ok((width, height)) => RENDERER.with(|r| {
-            if let Some(renderer) = r.borrow_mut().as_mut() {
-                let result = renderer.resize(width as u32, height as u32, dpi as f32);
-                if let Err(e) = result.and_then(|_| renderer.draw()) {
-                    eprintln!("redraw failed: {e}");
+    let redrawn = match layout(hwnd, dpi) {
+        Ok((_, _, false)) => false, // same place, same size: nothing to do
+        Ok((width, height, true)) => {
+            // Borrow the renderer only after layout is done (it can trigger nested messages).
+            RENDERER.with(|r| {
+                if let Some(renderer) = r.borrow_mut().as_mut()
+                    && let Err(e) = renderer.resize(width as u32, height as u32, dpi as f32)
+                {
+                    eprintln!("resize failed: {e}");
                 }
-            }
-        }),
-        Err(e) => eprintln!("layout failed: {e}"),
-    }
+            });
+            redraw();
+            true
+        }
+        Err(e) => {
+            eprintln!("layout failed: {e}");
+            false
+        }
+    };
     IN_LAYOUT.set(false);
+    redrawn
+}
+
+/// Draw the bar with its current icons.
+fn redraw() {
+    RENDERER.with(|r| {
+        if let Some(renderer) = r.borrow().as_ref() {
+            let drawn = DOCK.with(|d| {
+                let mut dock = d.borrow_mut();
+                renderer.draw_with(|dc, size| dock.paint(dc, size))
+            });
+            if let Err(e) = drawn {
+                eprintln!("redraw failed: {e}");
+            }
+        }
+    });
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -306,13 +351,23 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // A window was created/destroyed/activated/retitled: re-scan, redraw if changed.
             m if m != 0 && m == SHELL_HOOK.load(Ordering::SeqCst) => {
-                TRACKER.with(|t| {
-                    if let Some(tracker) = t.borrow_mut().as_mut()
-                        && tracker.sync()
-                    {
-                        debug_overlay::update(tracker);
+                let icons_changed = TRACKER.with(|t| {
+                    let mut t = t.borrow_mut();
+                    let Some(tracker) = t.as_mut() else {
+                        return false;
+                    };
+                    if !tracker.sync() {
+                        return false;
                     }
+                    debug_overlay::update(tracker);
+                    DOCK.with(|d| d.borrow_mut().update(tracker))
                 });
+                // Different apps usually means a different bar width: re-layout, which
+                // redraws if the size changed. Same width (one app swapped for another):
+                // just redraw.
+                if icons_changed && !relayout(hwnd, GetDpiForWindow(hwnd)) {
+                    redraw();
+                }
                 LRESULT(0)
             }
             // `--test-panic`: crash on purpose to test the restore paths (debug builds only;

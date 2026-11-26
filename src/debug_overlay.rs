@@ -171,7 +171,15 @@ fn paint(dc: &ID2D1DeviceContext, text: &IDWriteTextFormat, tracker: &Tracker) -
             };
             draw_text(dc, text, marker, PAD, y, PAD + 14.0, color)?;
             let exe_color = if focused { color } else { rgba(0xFFFFFF, 0.55) };
-            draw_text(dc, text, &win.exe, PAD + 16.0, y, PAD + 166.0, exe_color)?;
+            draw_text(
+                dc,
+                text,
+                win.exe_name(),
+                PAD + 16.0,
+                y,
+                PAD + 166.0,
+                exe_color,
+            )?;
             draw_text(dc, text, &win.title, PAD + 172.0, y, WIDTH - PAD, color)?;
         }
         if extra > 0 {
@@ -223,7 +231,12 @@ fn print_list(tracker: &Tracker) {
         } else {
             " "
         };
-        println!("{mark} {:<24} {}", win.exe, win.title);
+        println!(
+            "{mark} {:<24} {:<44} {}",
+            win.exe_name(),
+            win.app_id,
+            win.title
+        );
     }
 }
 

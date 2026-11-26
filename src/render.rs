@@ -147,28 +147,6 @@ impl Renderer {
         self.bind_back_buffer()
     }
 
-    /// Draw one frame: a rounded, translucent dock bar. Called only when something changed.
-    pub fn draw(&self) -> Result<()> {
-        self.draw_with(|dc, size| unsafe {
-            let inset = 0.5; // keeps the 1px outline inside the surface, crisp
-            let bar = D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F {
-                    left: inset,
-                    top: inset,
-                    right: size.width - inset,
-                    bottom: size.height - inset,
-                },
-                radiusX: 18.0,
-                radiusY: 18.0,
-            };
-            let fill = dc.CreateSolidColorBrush(&rgba(0x1E1E2A, 0.80), None)?;
-            let outline = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.16), None)?;
-            dc.FillRoundedRectangle(&bar, &fill);
-            dc.DrawRoundedRectangle(&bar, &outline, 1.0, None);
-            Ok(())
-        })
-    }
-
     /// Draw one frame with `paint`, which gets the Direct2D context and the surface size in
     /// logical pixels. The surface starts fully transparent.
     ///

@@ -26,7 +26,7 @@ in the phase's "Budget check" line.
 - ✅ 1.4 Crash safety: panic hook + `--watchdog` companion process restores the taskbar (and the user's
   original auto-hide setting) if the dock dies
 - ✅ 1.5 Track open windows (shell hook + `EnumWindows`, filtering rules); debug list overlay
-- ☐ 1.6 Group by AppUserModelID; fetch high-res icons; draw icons in the bar
+- ✅ 1.6 Group by AppUserModelID; fetch high-res icons; draw icons in the bar
 - ☐ 1.7 Click icon → focus / minimize / cycle windows; Windows-style indicator under each icon:
   short dim pill = running in background, longer accent pill = focused (foreground)
 - ☐ 1.8 Pinned apps: config file, first-run import from Windows pins, launch on click
@@ -157,3 +157,12 @@ Repo stays **private** until this milestone is done.
   live test with Notepad, Calculator (Store app: shows as ApplicationFrameHost.exe → AUMID grouping in
   1.6), Explorer folder. `--debug-windows` overlay: click-through via WS_EX_LAYERED+TRANSPARENT works
   with DirectComposition (useful data for 1.9). Idle: 0 redraws / 10 s. Budget 15.7 + 1.0 MB. Next: 1.6.
+- 2026-11-27 — 1.6 done (`src/dock.rs`, `src/icons.rs`; app ID in `tracker.rs`): app ID = window
+  AUMID → packaged-process AUMID → lowercased exe path (Calculator now groups as
+  `Microsoft.WindowsCalculator_…!App`, not ApplicationFrameHost). Icons via `IShellItemImageFactory`:
+  Apps folder by AUMID → exe file → `WM_GETICON`; fetched at 2× draw size for future magnification,
+  alpha auto-premultiplied, cached per app on the GPU. Bar width follows icon count (40 px icons,
+  8 px spacing). Found + fixed: Explorer sends a burst of ABN_POSCHANGED while the taskbar animates
+  into auto-hide and we redrew for each → `relayout` now skips unchanged placements; `measure.ps1`
+  settle 3 → 6 s. Budget: 19.3 MB (+~3.5 MB: shell icon code) + 1.1 MB watchdog, 0.02–0.04% CPU,
+  0% GPU. Next: 1.7.

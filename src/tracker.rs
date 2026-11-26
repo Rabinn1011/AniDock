@@ -10,21 +10,35 @@
 //! Nothing runs while idle: no polling, no timers.
 
 use std::ffi::c_void;
-use std::path::Path;
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
+use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PWSTR, w};
 
 pub struct AppWindow {
     pub hwnd: HWND,
-    /// Executable file name, e.g. `notepad.exe` (empty if we may not ask).
-    pub exe: String,
+    /// Full path of the executable (empty if we may not ask).
+    pub exe_path: String,
+    /// Which app this window belongs to; windows with the same ID share one dock icon.
+    /// See `app_id`.
+    pub app_id: String,
     pub title: String,
+}
+
+impl AppWindow {
+    /// Just the file name, e.g. `notepad.exe`.
+    pub fn exe_name(&self) -> &str {
+        self.exe_path.rsplit('\\').next().unwrap_or(&self.exe_path)
+    }
 }
 
 pub struct Tracker {
@@ -72,11 +86,20 @@ impl Tracker {
                         known.title = title;
                         changed = true;
                     }
+                    // Re-checked every time: some apps (browsers, Electron) set their ID only
+                    // after the window first appears.
+                    let id = app_id(hwnd, &known.exe_path);
+                    if known.app_id != id {
+                        known.app_id = id;
+                        changed = true;
+                    }
                 }
                 None => {
+                    let exe_path = exe_path(hwnd);
                     self.windows.push(AppWindow {
                         hwnd,
-                        exe: exe_name(hwnd),
+                        app_id: app_id(hwnd, &exe_path),
+                        exe_path,
                         title,
                     });
                     changed = true;
@@ -179,13 +202,11 @@ fn class_name(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buf[..len])
 }
 
-/// The window's executable file name. "Limited information" access works even for most
+/// Full path of the window's executable. "Limited information" access works even for most
 /// elevated (admin) processes.
-fn exe_name(hwnd: HWND) -> String {
+fn exe_path(hwnd: HWND) -> String {
     unsafe {
-        let mut pid = 0;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+        let Ok(process) = open_process(hwnd) else {
             return String::new();
         };
         let mut buf = [0u16; 1024];
@@ -200,10 +221,54 @@ fn exe_name(hwnd: HWND) -> String {
         if ok.is_err() {
             return String::new();
         }
-        let path = String::from_utf16_lossy(&buf[..len as usize]);
-        Path::new(&path)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or(path)
+        String::from_utf16_lossy(&buf[..len as usize])
+    }
+}
+
+/// The window's app identity — the same thing Windows uses to group taskbar buttons
+/// (AppUserModelID, "AUMID"), checked in the order the shell does:
+///  1. set on the window itself (Store apps' frame windows, browsers' per-profile windows...)
+///  2. set on the whole process (packaged apps, e.g. the new Notepad)
+///  3. otherwise: the exe path, lowercased (that's what Windows derives an implicit ID from)
+fn app_id(hwnd: HWND, exe_path: &str) -> String {
+    window_aumid(hwnd)
+        .or_else(|| process_aumid(hwnd))
+        .unwrap_or_else(|| exe_path.to_lowercase())
+}
+
+fn window_aumid(hwnd: HWND) -> Option<String> {
+    unsafe {
+        // A property store is the shell's key → value bag; this one is attached to the window.
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd).ok()?;
+        let mut value = store.GetValue(&PKEY_AppUserModel_ID).ok()?;
+        // PROPVARIANT is a raw C "any type" value with no automatic cleanup: convert it to a
+        // string, then free both the string and the value ourselves.
+        let id = PropVariantToStringAlloc(&value).ok().map(|text| {
+            let id = text.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(text.0 as *const c_void));
+            id
+        });
+        let _ = PropVariantClear(&mut value);
+        id.filter(|id| !id.is_empty())
+    }
+}
+
+fn process_aumid(hwnd: HWND) -> Option<String> {
+    unsafe {
+        let process = open_process(hwnd).ok()?;
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let err = GetApplicationUserModelId(process, &mut len, Some(PWSTR(buf.as_mut_ptr())));
+        let _ = CloseHandle(process);
+        // Win32 error code 0 = success; anything else means "not a packaged app".
+        (err.0 == 0 && len > 1).then(|| String::from_utf16_lossy(&buf[..len as usize - 1]))
+    }
+}
+
+fn open_process(hwnd: HWND) -> windows::core::Result<HANDLE> {
+    let mut pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
     }
 }
