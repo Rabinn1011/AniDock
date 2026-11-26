@@ -18,6 +18,7 @@ mod config; // src/config.rs
 mod debug_overlay; // src/debug_overlay.rs
 mod dock; // src/dock.rs
 mod edge_guard; // src/edge_guard.rs
+mod fx; // src/fx.rs
 mod icons; // src/icons.rs
 mod pins; // src/pins.rs
 mod render; // src/render.rs
@@ -93,6 +94,25 @@ static CLEANED_UP: AtomicBool = AtomicBool::new(false);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 /// ID of the "SHELLHOOK" message: a window was created/destroyed/activated/retitled...
 static SHELL_HOOK: AtomicU32 = AtomicU32::new(0);
+/// `hover_trail` from the config (re-combined with the Windows animation setting when that
+/// changes).
+static TRAIL_SETTING: AtomicBool = AtomicBool::new(true);
+
+/// Windows' "Animation effects" switch (Settings → Accessibility → Visual effects). Off =
+/// the user asked for less motion: decorative effects stay off (PROJECT_SCOPE §8).
+fn animations_enabled() -> bool {
+    let mut on = BOOL(1);
+    unsafe {
+        // Fills `on`; if the call fails we keep "on" (the Windows default).
+        let _ = SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some(&mut on as *mut BOOL as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+    }
+    on.as_bool()
+}
 
 /// "The mouse left the window" (asked for with `TrackMouseEvent`). It's defined in the
 /// windows crate's UI::Controls module, which we don't otherwise need, so spelled out here.
@@ -235,6 +255,8 @@ fn main() -> Result<()> {
             let mut dock = d.borrow_mut();
             dock.set_pins(config.pinned);
             dock.set_magnification(config.dock.magnification);
+            TRAIL_SETTING.store(config.dock.hover_trail, Ordering::SeqCst);
+            dock.set_trail(config.dock.hover_trail && animations_enabled());
             dock.update(&tracker);
         });
 
@@ -537,6 +559,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     relayout(hwnd, GetDpiForWindow(hwnd));
                 }
                 LRESULT(0)
+            }
+            // A system setting changed — maybe "Animation effects" (Settings → Accessibility →
+            // Visual effects). Cheap to re-check whatever it was.
+            WM_SETTINGCHANGE => {
+                let on = TRAIL_SETTING.load(Ordering::SeqCst) && animations_enabled();
+                DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.set_trail(on)).ok());
+                DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             // Screen resolution changed.
             WM_DISPLAYCHANGE => {

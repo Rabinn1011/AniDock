@@ -31,11 +31,19 @@ pub struct DockSettings {
     /// 1.75 = 75% bigger. Clamped to 1.0–2.5 (the space above the bar fits up to 2.75).
     #[serde(default = "default_magnification")]
     pub magnification: f32,
+    /// Little dust clouds trail behind the mouse when you sweep across the dock. Also off
+    /// whenever Windows' "Animation effects" setting is off.
+    #[serde(default = "yes")]
+    pub hover_trail: bool,
 }
 
 // serde's `default = "..."` needs a function name, not a value.
 fn default_magnification() -> f32 {
     1.75
+}
+
+fn yes() -> bool {
+    true
 }
 
 // `Default` written out by hand (instead of `#[derive(Default)]`, which would give 0.0) so
@@ -44,6 +52,7 @@ impl Default for DockSettings {
     fn default() -> Self {
         Self {
             magnification: default_magnification(),
+            hover_trail: yes(),
         }
     }
 }
@@ -95,6 +104,7 @@ const HEADER: &str = "\
 # Kiradock config. Edit while Kiradock is closed (live reload comes later).
 #
 # [dock] magnification = how big the icon under the mouse grows (1.0 = off, max 2.5).
+#        hover_trail = dust clouds behind the mouse when sweeping across the dock (true/false).
 #
 # [[pinned]] entries are shown first in the dock, in this order. Each needs a `name` and a
 # `shortcut` (a .lnk in the pins folder next to this file) or an `exe`. `app_id` / `exe` are

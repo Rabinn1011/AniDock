@@ -37,7 +37,7 @@ in the phase's "Budget check" line.
 ## Phase 2 — Dock feel
 - ✅ 2.1 Spring + tween animation core; on-demand frame loop (zero frames when idle)
 - ✅ 2.2 macOS-style magnification (distance falloff, neighbours spread smoothly)
-- ☐ 2.3 Hover cloud trail: small original manga-style puffs trailing the pointer on horizontal sweeps
+- ✅ 2.3 Hover cloud trail: small original manga-style puffs trailing the pointer on horizontal sweeps
   (tiny fixed-capacity puff pool; Phase 6.3 grows it into the full FX core). Fix Discord pin matching first.
 - ☐ 2.4 Launch bounce, window open/close icon animations (theme-neutral)
 - ☐ 2.5 Drag to reorder pinned icons; drag off to unpin
@@ -247,3 +247,15 @@ Repo stays **private** until this milestone is done.
   --processStart Discord.exe`. Pins on a Squirrel `Update.exe` now match `<same folder>/app-*/<target>`
   (narrow on purpose; covers Slack etc. too). Unit-tested; live: Discord pin shows its running pill,
   no duplicate icon. Next: 2.3 cloud trail.
+- 2026-11-27 — **Budget decision (user):** idle stays ≤ 40 MB, but *while an effect plays* up to 100 MB is OK.
+- 2026-11-27 — 2.3 done (`src/fx.rs` + trail in `dock.rs`): our own manga dust trail. Sweeps faster than
+  220 px/s drop a puff every 15 px, 8 px behind the pointer, on the bar's "floor" (pill line); faster =
+  bigger. Each puff = 3 random-ish lobes; pass order ink outlines → shadow fills → offset light discs,
+  so neighbouring puffs merge into one outlined, cel-shaded cloud. Pop in (back-out overshoot), drift
+  back/up with drag, shrink away in 0.42 s (no alpha fade: it would reveal inner outlines). Drawn behind
+  icons/pills (first try was in front: covered icon bottoms). Fixed pool of 24 (oldest reused), xorshift
+  RNG, no allocation. `[dock] hover_trail = true`; off when Windows "Animation effects" is off (re-read on
+  WM_SETTINGCHANGE; not live-tested — would mean toggling the user's setting). Added `windows-numerics`
+  (D2D ellipse points; already in the lock file). Sweep CPU 2.2–2.7% (was 1.3–2.2% without trail;
+  budget < 3%, little headroom left), RAM 16 MB while sweeping, idle 12.8 + 0.7 MB / 0.06% / GPU 0%.
+  Next: 2.4.

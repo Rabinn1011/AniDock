@@ -27,6 +27,7 @@ use windows::core::Result;
 
 use crate::anim::{Spring, Tween, ease_out_cubic};
 use crate::config::Pin;
+use crate::fx::Puffs;
 use crate::icons;
 use crate::render::rgba;
 use crate::tracker::{AppWindow, Tracker, is_path_id};
@@ -57,6 +58,17 @@ const ICON_FETCH_SCALE: f32 = 2.0;
 const MAGNIFY_REACH: f32 = 2.5 * (ICON + SPACING);
 /// Allowed `magnification` setting range. The headroom would fit (34 + 32) / 24 = 2.75×.
 const MAGNIFICATION_RANGE: (f32, f32) = (1.0, 2.5);
+
+/// Hover trail (2.3): sweeps slower than this (logical px/s) leave no puffs...
+const TRAIL_MIN_SPEED: f32 = 220.0;
+/// ...and puffs reach full size this much faster than that.
+const TRAIL_FULL_SPEED: f32 = 900.0;
+/// One puff per this many px swept.
+const TRAIL_STEP: f32 = 15.0;
+/// Puffs start this far behind the pointer...
+const TRAIL_BEHIND: f32 = 8.0;
+/// ...at this height in the bar: along the "floor" by the pills, where dust gets kicked up.
+const TRAIL_Y: f32 = 39.0;
 
 // Colours (theme engine comes in 6.1).
 const PILL_RUNNING: (u32, f32) = (0xFFFFFF, 0.45);
@@ -200,6 +212,15 @@ pub struct Dock {
     shown: Vec<Place>,
     /// Total extra width of the magnified icons: the bar grows by this, half on each side.
     spread: f32,
+    /// The mouse is over the dock right now.
+    inside: bool,
+    /// Hover trail (dust puffs behind a sweeping mouse) switched on.
+    trail: bool,
+    puffs: Puffs,
+    /// Pointer x at the previous frame, while inside: how far it moved since.
+    trail_from: Option<f32>,
+    /// Distance swept since the last puff.
+    trail_dist: f32,
 }
 
 impl Default for Dock {
@@ -219,6 +240,11 @@ impl Default for Dock {
             magnify: Spring::new(0.0, 300.0, 1.0, 0.005),
             shown: Vec::new(),
             spread: 0.0,
+            inside: false,
+            trail: false,
+            puffs: Puffs::default(),
+            trail_from: None,
+            trail_dist: 0.0,
         }
     }
 }
@@ -418,7 +444,48 @@ impl Dock {
         self.place();
         // Note: the pointer moving isn't an "animation" — each mouse move asks for one frame
         // itself (main.rs), so a still mouse over the dock costs nothing.
+        moving |= self.puffs.step(dt);
+        moving |= self.kick_up_puffs(dt);
         moving
+    }
+
+    /// Hover trail: if the pointer swept fast enough since the last frame, drop puffs along
+    /// the way, one per `TRAIL_STEP` px, just behind it. Returns whether any were added.
+    fn kick_up_puffs(&mut self, dt: f32) -> bool {
+        let now = self.inside.then_some(self.pointer);
+        let from = std::mem::replace(&mut self.trail_from, now);
+        let (Some(from), Some(now), true) = (from, now, self.trail) else {
+            self.trail_dist = 0.0;
+            return false;
+        };
+        let moved = now - from;
+        let speed = moved.abs() / dt.max(0.001); // logical px per second
+        if speed < TRAIL_MIN_SPEED {
+            self.trail_dist = 0.0; // slow, careful moves leave no trail
+            return false;
+        }
+        let dir = moved.signum();
+        // Faster sweep = bigger puffs.
+        let size = 0.7 + 0.6 * ((speed - TRAIL_MIN_SPEED) / TRAIL_FULL_SPEED).min(1.0);
+        let y = self.bar_origin().1 + TRAIL_Y;
+        self.trail_dist += moved.abs();
+        let mut spawned = false;
+        while self.trail_dist >= TRAIL_STEP {
+            self.trail_dist -= TRAIL_STEP;
+            // Where the sweep crossed the step mark: `trail_dist` behind the pointer now.
+            let x = now - dir * (self.trail_dist + TRAIL_BEHIND);
+            self.puffs.spawn(x, y, dir, size);
+            spawned = true;
+        }
+        spawned
+    }
+
+    /// Switch the hover trail on or off (setting, or Windows' "Animation effects" off).
+    pub fn set_trail(&mut self, on: bool) {
+        self.trail = on;
+        if !on {
+            self.puffs.clear();
+        }
     }
 
     /// Compute the shown (magnified) layout from the rest layout and the pointer.
@@ -514,8 +581,10 @@ impl Dock {
     pub fn set_pointer(&mut self, x: Option<f32>) -> bool {
         let magnifying = self.magnification > 1.0;
         let mut changed = false;
+        self.inside = x.is_some();
         if let Some(x) = x {
-            changed |= magnifying && x != self.pointer;
+            // Magnification and the hover trail both follow every move.
+            changed |= (magnifying || self.trail) && x != self.pointer;
             self.pointer = x;
         }
         let amount = if magnifying && x.is_some() { 1.0 } else { 0.0 };
@@ -619,6 +688,10 @@ impl Dock {
             let (mut dpi, mut _dpi_y) = (96.0, 96.0);
             dc.GetDpi(&mut dpi, &mut _dpi_y);
             let fetch_px = (ICON * ICON_FETCH_SCALE * dpi / 96.0).round() as i32;
+
+            // Hover-trail puffs: on the bar but behind the icons (and pills), so the icons
+            // stay crisp and the dust reads as kicked up behind them.
+            self.puffs.paint(dc, &brush);
 
             // `zip` walks both lists side by side. Rust allows borrowing two different fields
             // of `self` (one mutably) at the same time.
@@ -859,6 +932,32 @@ mod tests {
             assert_eq!(p.left, g.x.value());
         }
         assert_eq!(dock.spread, 0.0);
+    }
+
+    #[test]
+    fn fast_sweeps_leave_puffs_slow_ones_dont() {
+        let frame = 1.0 / 60.0;
+        let mut dock = magnified_dock(5, 400.0);
+        dock.set_trail(true);
+        dock.set_pointer(Some(400.0));
+        dock.tick(frame); // first frame inside: nothing to compare with yet
+        // Slow: 2 px per frame = 120 px/s.
+        for i in 1..=30 {
+            dock.set_pointer(Some(400.0 + 2.0 * i as f32));
+            assert!(!dock.kick_up_puffs(frame), "slow move spawned a puff");
+        }
+        // Fast: 15 px per frame = 900 px/s → a puff every frame.
+        let mut spawned = 0;
+        for i in 1..=10 {
+            dock.set_pointer(Some(460.0 + 15.0 * i as f32));
+            spawned += dock.kick_up_puffs(frame) as i32;
+        }
+        assert!(spawned >= 9, "{spawned} puffs");
+        // Leaving and re-entering elsewhere must not count as one huge sweep.
+        dock.set_pointer(None);
+        dock.kick_up_puffs(frame);
+        dock.set_pointer(Some(100.0));
+        assert!(!dock.kick_up_puffs(frame));
     }
 
     #[test]

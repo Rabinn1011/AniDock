@@ -44,6 +44,7 @@ A feature that breaks a budget doesn't ship until it fits.
 | Metric | Budget |
 |---|---|
 | Idle RAM (private working set, dock process) | **≤ 40 MB** |
+| RAM while an effect is playing | ≤ 100 MB (user decision 2026-11-27; back under 40 MB when idle) |
 | Idle CPU | **~0%** (no frames rendered when nothing moves) |
 | CPU while animating (magnify, effects) | < 3% on the dev laptop |
 | Cold start to dock visible | < 300 ms |
