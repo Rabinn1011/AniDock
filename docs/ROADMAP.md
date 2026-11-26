@@ -18,7 +18,7 @@ in the phase's "Budget check" line.
 - Budget check: blank window (release) = **1.15 MB** private working set, 0% idle CPU, 0.12 MB exe ✅
 
 ## Phase 1 — Core dock shell
-- ☐ 1.1 Transparent render surface: DXGI swap chain + DirectComposition + Direct2D, draw a rounded translucent bar
+- ✅ 1.1 Transparent render surface: DXGI swap chain + DirectComposition + Direct2D, draw a rounded translucent bar
 - ☐ 1.2 Register as AppBar on the bottom edge; maximized windows stop above it
 - ☐ 1.3 Get the real taskbar out of the way: **default = Windows auto-hide** (save user's original
   setting first, restore it on exit — lumabar forgot this), optional "hide completely" mode; re-apply
@@ -119,3 +119,9 @@ Repo stays **private** until this milestone is done.
 - 2026-11-26 — 0.3 + 0.4 done: Win32 window (`windows` 0.62.2), DPI-aware (dev laptop = 125%).
   Baseline 1.15 MB private WS / 12.7 MB total WS (mostly shared system DLLs) / 0% CPU / 120 KB exe.
   Expect the next jump at 1.1 when Direct3D/Direct2D/DComp load (GPU driver). Next: Phase 1.
+- 2026-11-26 — Phase 0 merged (PR #1). 1.1 done: translucent rounded bar via D3D11 → DXGI → D2D → DComp,
+  prefers the low-power GPU (dev laptop only exposes GTX 1650), WARP fallback. Static bar:
+  GPU 9.5 MB private WS / WARP 2.7 MB. Next: 1.2.
+- 2026-11-26 — **Decision: GPU rendering is the default** (smooth animation matters). Switch default to
+  WARP (CPU) only if RAM exceeds 40 MB or battery drain becomes noticeable: sustained idle GPU usage
+  > ~0%, or Kiradock showing as a top drain in `powercfg /batteryreport`. Add GPU % to measure.ps1.

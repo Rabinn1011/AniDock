@@ -20,7 +20,14 @@ try {
 
     # CPU: processor time used during the window, as % of the whole machine (all cores).
     $cpuStart = $p.TotalProcessorTime
-    Start-Sleep -Seconds $Seconds
+    # GPU: sample this process's GPU engine usage once per second during the same window.
+    # (Summed over all engines; the counter only exists once the process has touched the GPU.)
+    $gpuSamples = Get-Counter "\GPU Engine(pid_$($p.Id)_*)\Utilization Percentage" `
+        -SampleInterval 1 -MaxSamples $Seconds -ErrorAction SilentlyContinue
+    if (-not $gpuSamples) { Start-Sleep -Seconds $Seconds }
+    $gpuPerSample = @($gpuSamples | ForEach-Object { ($_.CounterSamples | Measure-Object CookedValue -Sum).Sum })
+    $gpuAvg = if ($gpuPerSample.Count) { ($gpuPerSample | Measure-Object -Average).Average } else { 0 }
+    $gpuMax = if ($gpuPerSample.Count) { ($gpuPerSample | Measure-Object -Maximum).Maximum } else { 0 }
     $p.Refresh()
     $cpuUsed = ($p.TotalProcessorTime - $cpuStart).TotalSeconds
     $cpuPct = 100 * $cpuUsed / ($Seconds * [Environment]::ProcessorCount)
@@ -35,8 +42,10 @@ try {
         'Total working set (MB)'        = [math]::Round($p.WorkingSet64 / 1MB, 2)
         'Private bytes / commit (MB)'   = [math]::Round($p.PrivateMemorySize64 / 1MB, 2)
         "Idle CPU over ${Seconds}s (%)" = [math]::Round($cpuPct, 3)
+        "Idle GPU avg / max (%)"        = if ($gpuPerSample.Count) { "{0:N2} / {1:N2} ({2} samples)" -f $gpuAvg, $gpuMax, $gpuPerSample.Count } else { 'n/a (GPU counter not found)' }
         'Budget: RAM <= 40 MB'          = if ($privateWsMB -le 40) { 'PASS' } else { 'FAIL' }
         'Budget: idle CPU ~0%'          = if ($cpuPct -lt 0.1) { 'PASS' } else { 'FAIL' }
+        'Budget: idle GPU ~0%'          = if ($gpuAvg -lt 0.1) { 'PASS' } else { 'FAIL' }
     } | Format-List
 }
 finally {

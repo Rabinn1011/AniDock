@@ -5,7 +5,22 @@ edition = "2024"
 description = "A featherweight, customizable taskbar replacement for Windows"
 
 [dependencies]
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_HiDpi"] }
+# Only the Windows API areas we actually use are compiled in (keeps builds fast, binary small).
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_LibraryLoader",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_HiDpi",
+    # GPU drawing stack (Phase 1.1)
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectComposition",
+] }
 
 # Release builds: smallest + fastest binary. Lightweight is the project's top priority.
 [profile.release]

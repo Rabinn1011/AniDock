@@ -64,6 +64,7 @@ Rules that keep us inside budget:
 | Win32 / WinRT bindings | [`windows`](https://crates.io/crates/windows) crate |
 | Rendering | Direct2D (drawing) + DirectWrite (text) + WIC (icons → bitmaps) |
 | Transparent window composition | DirectComposition + DXGI swap chain (`CreateSwapChainForComposition`, premultiplied alpha) |
+| GPU choice | Hardware GPU by default, preferring the low-power adapter; WARP (CPU) fallback. Revisit only if RAM > budget or battery drain becomes noticeable (see ROADMAP log) |
 | Config / themes | TOML files in `%APPDATA%\Kiradock\` (hot-reloaded on change) |
 | Settings UI | Separate on-demand process (WebView2 via `wry`, or native — decide in Phase 7) |
 | Audio (optional SFX) | Short WAVs, played async (XAudio2 or `PlaySound`) |
