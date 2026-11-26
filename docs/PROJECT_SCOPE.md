@@ -102,9 +102,10 @@ kiradock-settings.exe     (only runs while the settings window is open)
 | Need | Mechanism |
 |---|---|
 | Reserve screen edge | `SHAppBarMessage` (`ABM_NEW`, `ABM_QUERYPOS`, `ABM_SETPOS`); `ABN_FULLSCREENAPP` notifications |
-| Get taskbar out of the way (default) | Windows auto-hide via `SHAppBarMessage(ABM_SETSTATE, ABS_AUTOHIDE)`. Save the user's original state (`ABM_GETSTATE`) first and restore it on exit/crash/uninstall. Safe failure mode: if we die, the taskbar is still reachable at the screen edge. |
-| Hide completely (optional mode) | `ShowWindow(SW_HIDE)` on `Shell_TrayWnd` + `Shell_SecondaryTrayWnd`; restore paths mandatory |
-| Explorer restarted | re-apply on `RegisterWindowMessage("TaskbarCreated")` |
+| Get taskbar out of the way (default) | Windows auto-hide via `SHAppBarMessage(ABM_SETSTATE, ABS_AUTOHIDE)`. Save the user's original state (`ABM_GETSTATE`) first and restore it on exit/crash/uninstall. Original saved to `%LOCALAPPDATA%\Kiradock\taskbar-state.txt` before changing (survives a crash; `--restore-taskbar` undoes it). Safe failure mode: if we die, the taskbar is still reachable at the screen edge. |
+| Block auto-hide edge reveal | invisible topmost "edge guard" window over the bottom gap catches the mouse, so the hidden taskbar never slides over the dock; dies with us, so the reveal works again after a crash |
+| Hide completely (optional mode) | auto-hide + `ShowWindow(SW_HIDE)` on `Shell_TrayWnd` + `Shell_SecondaryTrayWnd`; Explorer re-shows it on its own, so an out-of-context `SetWinEventHook(EVENT_OBJECT_SHOW)` on Explorer's PID re-hides it; restore paths mandatory |
+| Explorer restarted | on `RegisterWindowMessage("TaskbarCreated")`: re-apply auto-hide/hide, re-hook (new PID), re-register our AppBar (Explorer forgets all appbars) |
 | Window lifecycle events | `RegisterShellHookWindow` (`HSHELL_WINDOWCREATED/DESTROYED/ACTIVATED/FLASH`) |
 | Filter "real" app windows | visible, unowned, not tool windows, not DWM-cloaked (`DWMWA_CLOAKED`) |
 | Group windows per app | `SHGetPropertyStoreForWindow` → `PKEY_AppUserModel_ID`, fallback exe path |

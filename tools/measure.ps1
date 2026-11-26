@@ -54,4 +54,6 @@ finally {
         $null = $p.CloseMainWindow()
         if (-not $p.WaitForExit(5000)) { $p.Kill() }
     }
+    # A force-kill skips Kiradock's taskbar restore; its saved-setting file is then left behind.
+    if (Test-Path "$env:LOCALAPPDATA\Kiradock\taskbar-state.txt") { & $Exe --restore-taskbar }
 }

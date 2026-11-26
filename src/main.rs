@@ -1,17 +1,23 @@
-// Kiradock — Phase 1.2: the bar reserves the bottom screen edge (AppBar).
+// Kiradock — Phase 1.3: the bar reserves the bottom edge and moves the real taskbar aside.
+//
+// Flags:  --hide-taskbar     hide the real taskbar completely (default: Windows auto-hide)
+//         --restore-taskbar  undo a previous run that died without restoring, then exit
 //
 // In debug builds we keep the console window so `println!` logs are visible.
 // In release builds the "windows" subsystem means no console pops up.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod appbar; // src/appbar.rs
+mod edge_guard; // src/edge_guard.rs
 mod render; // src/render.rs
+mod taskbar; // src/taskbar.rs
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::time::Duration;
 
 use render::Renderer;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
@@ -40,7 +46,29 @@ thread_local! {
 /// Window handles aren't thread-safe types in Rust, so we store the raw number.
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 
+/// Set once WM_DESTROY has finished cleaning up (the console handler waits for it).
+static CLEANED_UP: AtomicBool = AtomicBool::new(false);
+
+/// ID of the "TaskbarCreated" message, which Explorer broadcasts when it (re)starts.
+/// Registered messages get their number at runtime, so it can't be a `const`.
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+
 fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--restore-taskbar") {
+        if taskbar::restore_saved() {
+            println!("Taskbar setting restored.");
+        } else {
+            println!("Nothing saved to restore (taskbar windows re-shown anyway).");
+        }
+        return Ok(());
+    }
+    let mode = if args.iter().any(|a| a == "--hide-taskbar") {
+        taskbar::Mode::Hidden
+    } else {
+        taskbar::Mode::AutoHide
+    };
+
     unsafe {
         // Handle DPI scaling ourselves, per monitor (otherwise Windows blurs us on high-DPI).
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
@@ -84,8 +112,24 @@ fn main() -> Result<()> {
         // released, instead of being killed mid-way.
         SetConsoleCtrlHandler(Some(on_console_ctrl), true)?;
 
+        TASKBAR_CREATED.store(
+            RegisterWindowMessageW(w!("TaskbarCreated")),
+            Ordering::SeqCst,
+        );
+
+        // Move the real taskbar aside *before* claiming the edge, so our first layout already
+        // gets the bottom of the screen. (If it settles later, ABN_POSCHANGED re-lays us out.)
+        taskbar::take_over(mode);
+        // Auto-hide mode: block the taskbar's edge reveal (see edge_guard.rs). Hidden mode
+        // doesn't need it — there's nothing left to reveal.
+        if mode == taskbar::Mode::AutoHide
+            && let Err(e) = edge_guard::create(hwnd)
+        {
+            eprintln!("edge guard failed ({e}); taskbar may pop up at the screen edge");
+        }
+
         if !appbar::register(hwnd) {
-            let _ = DestroyWindow(hwnd);
+            let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
             return Err(windows::core::Error::from_thread());
         }
 
@@ -98,7 +142,7 @@ fn main() -> Result<()> {
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         println!(
-            "Kiradock bar up: {width}x{height}px at DPI {dpi}. Right-click or Ctrl+C to quit."
+            "Kiradock bar up: {width}x{height}px at DPI {dpi}, taskbar {mode:?}. Right-click or Ctrl+C to quit."
         );
 
         // Message loop: sleeps until Windows has something for us → ~0% CPU when idle.
@@ -131,6 +175,11 @@ fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32)> {
             SWP_NOZORDER | SWP_NOACTIVATE,
         )?;
     }
+    // The guard fills the gap under the bar, full width, down to the screen edge.
+    edge_guard::place(RECT {
+        top: strip.bottom - scale(GAP),
+        ..strip
+    });
     Ok((width, height))
 }
 
@@ -159,6 +208,15 @@ fn relayout(hwnd: HWND, dpi: u32) {
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         match msg {
+            // Explorer restarted: the new taskbar starts visible and has forgotten every
+            // appbar, so claim our edge again and re-apply auto-hide / hide.
+            m if m != 0 && m == TASKBAR_CREATED.load(Ordering::SeqCst) => {
+                println!("Explorer restarted; re-applying.");
+                taskbar::apply();
+                appbar::register(hwnd);
+                relayout(hwnd, GetDpiForWindow(hwnd));
+                LRESULT(0)
+            }
             // The shell says something changed on our edge (e.g. the taskbar moved/resized).
             appbar::CALLBACK_MSG => {
                 if wparam.0 as u32 == ABN_POSCHANGED {
@@ -190,9 +248,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let _ = DestroyWindow(hwnd);
                 LRESULT(0)
             }
+            // Logging off / shutting down: we may not get WM_DESTROY, so restore now.
+            WM_ENDSESSION => {
+                if wparam.0 != 0 {
+                    appbar::unregister(hwnd);
+                    taskbar::restore();
+                }
+                LRESULT(0)
+            }
             WM_DESTROY => {
                 appbar::unregister(hwnd); // give the screen edge back first
+                taskbar::restore(); // then the user's own taskbar setting
                 RENDERER.with(|r| r.borrow_mut().take()); // then release GPU objects
+                CLEANED_UP.store(true, Ordering::SeqCst);
                 PostQuitMessage(0);
                 LRESULT(0)
             }
@@ -202,8 +270,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 }
 
 /// Runs on a separate thread when Ctrl+C is pressed or the console is closed.
-/// We ask the UI thread to close the window (which unregisters the appbar), and return TRUE
-/// meaning "handled, don't kill us yet".
+/// We ask the UI thread to close the window (unregister appbar, restore taskbar) and wait for
+/// it: when the console window is closed, Windows kills us as soon as this returns.
 unsafe extern "system" fn on_console_ctrl(_ctrl_type: u32) -> BOOL {
     let raw = MAIN_HWND.load(Ordering::SeqCst);
     if raw != 0 {
@@ -211,6 +279,13 @@ unsafe extern "system" fn on_console_ctrl(_ctrl_type: u32) -> BOOL {
         unsafe {
             let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
+        for _ in 0..200 {
+            if CLEANED_UP.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
+    taskbar::restore(); // no-op if the UI thread already did it
     true.into()
 }

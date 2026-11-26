@@ -20,7 +20,7 @@ in the phase's "Budget check" line.
 ## Phase 1 — Core dock shell
 - ✅ 1.1 Transparent render surface: DXGI swap chain + DirectComposition + Direct2D, draw a rounded translucent bar
 - ✅ 1.2 Register as AppBar on the bottom edge; maximized windows stop above it
-- ☐ 1.3 Get the real taskbar out of the way: **default = Windows auto-hide** (save user's original
+- ✅ 1.3 Get the real taskbar out of the way: **default = Windows auto-hide** (save user's original
   setting first, restore it on exit — lumabar forgot this), optional "hide completely" mode; re-apply
   after Explorer restart (`TaskbarCreated`). Test auto-hide's edge-reveal vs our bottom dock.
 - ☐ 1.4 Crash safety: panic hook + `--watchdog` companion process restores the taskbar (and the user's
@@ -30,7 +30,8 @@ in the phase's "Budget check" line.
 - ☐ 1.7 Click icon → focus / minimize / cycle windows; Windows-style indicator under each icon:
   short dim pill = running in background, longer accent pill = focused (foreground)
 - ☐ 1.8 Pinned apps: config file, first-run import from Windows pins, launch on click
-- ☐ 1.9 Spikes: magnification overflow window strategy + click-through (Scope §6 open questions)
+- ☐ 1.9 Spikes: magnification overflow window strategy + click-through (Scope §6 open questions);
+  keep the bottom gap covered by the edge guard (above the taskbar) whatever the strategy
 - Budget check: —
 
 ## Phase 2 — Dock feel
@@ -133,3 +134,11 @@ Repo stays **private** until this milestone is done.
 - 2026-11-26 — Sizing: bar 56 logical px tall (Win11 taskbar = 48; extra room for hover magnify),
   4 logical (5 px @125%) gap above/below. **Design: icons only, no app-name labels/tooltips**;
   Windows-style open/focused indicator pill under icons. (Old 2.3 "hover labels" removed.)
+- 2026-11-26 — 1.3 done (`src/taskbar.rs`, `src/edge_guard.rs`): auto-hide by default, original setting
+  saved to `%LOCALAPPDATA%\Kiradock\taskbar-state.txt` first and restored on quit / Ctrl+C / console
+  close / logoff; flags `--hide-taskbar`, `--restore-taskbar`. Findings: auto-hide's edge reveal *does*
+  slide the taskbar over our dock → invisible topmost edge-guard window over the bottom gap blocks it
+  (must stay unowned, or it loses the z-order fight to the taskbar). Explorer re-shows a hidden taskbar
+  ~300 ms after the auto-hide switch → WinEvent hook re-hides it. Force-killed Explorer forgets
+  auto-hide; TaskbarCreated re-applies it ~4 s later. All tests pass. RAM 15.7 MB private WS, but the
+  unchanged 1.2 build also measures 15.4 MB today (environment, not code; 1.3 adds ~0.4 MB). Next: 1.4.
