@@ -8,6 +8,16 @@
 //!
 //! Under each icon, a Windows-style indicator pill: short and dim = running, longer and
 //! accent-coloured = focused.
+//!
+//! Magnification (macOS-style): the mouse's x position makes nearby icons grow — most under
+//! the pointer, fading smoothly to nothing ~2.5 icons away. Grown icons push their neighbours
+//! apart and the bar widens to match, growing equally on both sides, so the icon under the
+//! pointer stays under it. Icons grow upwards into the transparent headroom above the bar.
+//!
+//! Two layouts exist at once: the *rest* layout (`AppGroup::x`, where icons sit unmagnified)
+//! and the *shown* layout (`Dock::shown`, magnified), recomputed from the rest layout and the
+//! pointer every frame. The pointer is measured against the rest layout (stable: it doesn't
+//! move as icons grow), hit-testing against the shown one (what the user sees).
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -23,25 +33,30 @@ use crate::tracker::{AppWindow, Tracker, is_path_id};
 use crate::winops::Action;
 
 // Sizes in logical pixels.
-/// Height of the bar itself. Windows 11's own taskbar is 48.
-pub const BAR_HEIGHT: f32 = 56.0;
+/// Height of the bar itself — same as Windows 11's own taskbar (was 56 until 2.2; the user
+/// found icons too big once magnified).
+pub const BAR_HEIGHT: f32 = 48.0;
 /// Transparent space above the bar inside our window, for magnified icons to grow into
 /// (1.9 spike: the window is taller than the reserved strip; see main.rs `layout`).
-pub const HEADROOM: f32 = 48.0;
-const ICON: f32 = 32.0; // Windows 11's taskbar uses 24 in a 48 bar
+/// Fits the largest magnification: 24 × 2.5 = 60 tall, minus the 34 below the icon top.
+pub const HEADROOM: f32 = 32.0;
+const ICON: f32 = 24.0; // like Windows 11's taskbar (was 32 until 2.2)
 const SPACING: f32 = 14.0; // between icons
 const SIDE_PAD: f32 = 12.0; // bar edge to first/last icon
-const ICON_TOP: f32 = 9.0; // icon occupies 9..41; the pill sits below it
-const PILL_CENTER_Y: f32 = 48.0;
+const ICON_TOP: f32 = 10.0; // icon occupies 10..34; the pill sits below it
+const PILL_CENTER_Y: f32 = 41.0;
 const PILL_HEIGHT: f32 = 3.0;
 const PILL_RUNNING_WIDTH: f32 = 6.0;
 const PILL_FOCUSED_WIDTH: f32 = 16.0;
 /// Hover highlight extends this far around the icon.
 const HOVER_PAD: f32 = 6.0;
-/// Load icons this much larger than drawn, so hover magnification (2.2) stays sharp.
+/// Load icons this much larger than drawn, so magnified icons stay sharp (up to 2×).
 const ICON_FETCH_SCALE: f32 = 2.0;
-/// `--spike-magnify`: the hovered icon is drawn this much bigger (no animation yet; 2.2).
-const SPIKE_MAGNIFY: f32 = 1.75;
+/// Magnification reaches this far from the pointer (logical px, to an icon's rest centre):
+/// 2.5 slots = the icon under the pointer plus about two neighbours on each side.
+const MAGNIFY_REACH: f32 = 2.5 * (ICON + SPACING);
+/// Allowed `magnification` setting range. The headroom would fit (34 + 32) / 24 = 2.75×.
+const MAGNIFICATION_RANGE: (f32, f32) = (1.0, 2.5);
 
 // Colours (theme engine comes in 6.1).
 const PILL_RUNNING: (u32, f32) = (0xFFFFFF, 0.45);
@@ -144,6 +159,21 @@ impl AppGroup {
     }
 }
 
+/// Where an icon is drawn right now (bar coordinates, logical px): magnified size and the
+/// left edge after neighbours made room.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    left: f32,
+    size: f32,
+}
+
+impl Place {
+    /// Icons grow upwards: the bottom edge stays where the unmagnified icon's is.
+    fn top(&self) -> f32 {
+        ICON_TOP + ICON - self.size
+    }
+}
+
 pub struct Dock {
     pins: Vec<Pin>,
     /// Animated bar width (logical px), chasing `width()`.
@@ -155,10 +185,20 @@ pub struct Dock {
     focused: Option<usize>,
     /// Index of the icon under the mouse, if any.
     hovered: Option<usize>,
-    /// Surface size (logical px) at the last paint: the bar sits bottom-centre in it.
+    /// Surface size (logical px): the bar sits bottom-centre in it.
     surface: (f32, f32),
-    /// 1.9 spike: draw the hovered icon magnified above the bar.
-    pub spike_magnify: bool,
+    /// Size of the icon right under the pointer (1.0 = magnification off).
+    magnification: f32,
+    /// Last mouse x over the dock (logical px from the window's left edge). Kept after the
+    /// mouse leaves, so icons shrink back where they were rather than sliding.
+    pointer: f32,
+    /// How much magnification is on, 0..1: grows in when the mouse arrives, out when it leaves.
+    magnify: Spring,
+    /// Shown (magnified) layout, one per group; rebuilt by `place`. Kept between frames so
+    /// its memory is reused (no allocation per frame).
+    shown: Vec<Place>,
+    /// Total extra width of the magnified icons: the bar grows by this, half on each side.
+    spread: f32,
 }
 
 impl Default for Dock {
@@ -171,14 +211,40 @@ impl Default for Dock {
             focused: None,
             hovered: None,
             surface: (0.0, 0.0),
-            spike_magnify: false,
+            magnification: 1.0,
+            pointer: 0.0,
+            // Critically damped (no bounce): a dock that wobbles on every hover gets tiring.
+            // 0.005 of the effect ≈ 0.1 px at 1.75× — invisible.
+            magnify: Spring::new(0.0, 300.0, 1.0, 0.005),
+            shown: Vec::new(),
+            spread: 0.0,
         }
     }
+}
+
+/// How strongly an icon `d` px from the pointer is magnified: 1 right under it, fading to
+/// exactly 0 at `MAGNIFY_REACH`. A raised cosine ("bell"): flat at the top, so the hovered
+/// icon doesn't twitch with small mouse moves, and smooth at the edge, so far icons don't
+/// pop when they start to grow.
+fn falloff(d: f32) -> f32 {
+    let t = (d.abs() / MAGNIFY_REACH).min(1.0);
+    0.5 + 0.5 * (std::f32::consts::PI * t).cos()
 }
 
 impl Dock {
     pub fn set_pins(&mut self, pins: Vec<Pin>) {
         self.pins = pins;
+    }
+
+    pub fn set_magnification(&mut self, magnification: f32) {
+        let (lo, hi) = MAGNIFICATION_RANGE;
+        // `clamp` would panic on NaN (e.g. `nan` in the config); `max/min` just ignore it.
+        self.magnification = magnification.max(lo).min(hi);
+    }
+
+    /// The drawing surface's size (logical px). Call before `tick`.
+    pub fn set_surface(&mut self, size: D2D_SIZE_F) {
+        self.surface = (size.width, size.height);
     }
 
     /// Rebuild the icon list (pins, then running apps) and note which app has focus.
@@ -234,6 +300,7 @@ impl Dock {
             Some(i)
         });
         self.set_targets();
+        self.place(); // hit-tests before the next frame must see the new icon list
 
         let after = snapshot(&self.groups);
         let same_icons = after
@@ -289,13 +356,43 @@ impl Dock {
     pub fn tick(&mut self, dt: f32) -> bool {
         // `|=` (not `||`) so every animation steps, even after one reports "moving".
         let mut moving = self.bar_width.step(dt);
+        moving |= self.magnify.step(dt);
         for g in &mut self.groups {
             moving |= g.x.step(dt);
             moving |= g.pill_width.step(dt);
             moving |= g.pill_focus.step(dt);
             moving |= g.hover.step(dt);
         }
+        self.place();
+        // Note: the pointer moving isn't an "animation" — each mouse move asks for one frame
+        // itself (main.rs), so a still mouse over the dock costs nothing.
         moving
+    }
+
+    /// Compute the shown (magnified) layout from the rest layout and the pointer.
+    fn place(&mut self) {
+        // Growth of an icon right under the pointer, e.g. 0.75 at 1.75× with the effect fully on.
+        let growth = (self.magnification - 1.0) * self.magnify.value();
+        let pointer = self.pointer - self.bar_origin().0; // window → bar coordinates
+        self.shown.clear(); // keeps the Vec's memory
+        let mut extra = 0.0; // how much the icons so far have grown in total
+        for g in &self.groups {
+            let center = g.x.value() + ICON / 2.0;
+            let size = ICON * (1.0 + growth * falloff(center - pointer));
+            // Every icon to the left grew by its share: shift right by all of that.
+            self.shown.push(Place {
+                left: g.x.value() + extra,
+                size,
+            });
+            extra += size - ICON;
+        }
+        // Then shift everything back by half the total, so the dock grows equally on both
+        // sides and stays centred. With the pointer mid-dock, the icons left and right of it
+        // grew by the same amount, so the one under the pointer ends up exactly where it was.
+        for p in &mut self.shown {
+            p.left -= extra / 2.0;
+        }
+        self.spread = extra;
     }
 
     /// Bar width in logical pixels for the current icons (where the animation is heading).
@@ -310,48 +407,82 @@ impl Dock {
         (((w - self.bar_width.value()) / 2.0).round(), h - BAR_HEIGHT)
     }
 
-    /// Which icon is at `x` (logical pixels from the window's left edge)? Each icon owns the
-    /// space halfway to its neighbours, so there are no dead gaps between icons.
+    /// Which icon is at `x` (logical pixels from the window's left edge), as currently shown
+    /// (magnified)? Each icon owns the space halfway to its neighbours, so there are no dead
+    /// gaps between icons.
     pub fn hit_test(&self, x: f32) -> Option<usize> {
-        let slot = ICON + SPACING;
         let x = x - self.bar_origin().0;
-        let i = ((x - SIDE_PAD + SPACING / 2.0) / slot).floor();
-        (i >= 0.0 && (i as usize) < self.groups.len()).then_some(i as usize)
+        let n = self.shown.len().min(self.groups.len());
+        self.shown[..n]
+            .iter()
+            .position(|p| x >= p.left - SPACING / 2.0 && x < p.left + p.size + SPACING / 2.0)
     }
 
-    /// The parts of the window that should take mouse clicks (logical px): the bar, plus a
-    /// magnified icon sticking out above it. Everything else is click-through (main.rs turns
-    /// these into the window region).
-    pub fn hot_rects(&self) -> Vec<D2D_RECT_F> {
+    /// The part of the window that takes the mouse (logical px). Everything else is
+    /// click-through — and, because the window region also clips drawing, invisible (main.rs
+    /// turns this into the window region).
+    ///
+    /// At rest that's just the bar. While magnifying, it's the biggest the magnified dock can
+    /// get (see `max_growth`): fixed while the mouse moves, so the region changes twice per
+    /// hover (in, and out once the shrink finishes) instead of every frame — setting a
+    /// region costs ~1.3 ms, too much at 60 frames a second. While hovering, the thin band
+    /// above the bar belongs to the dock, so drifting above a shorter icon doesn't drop out.
+    pub fn hot_rect(&self) -> D2D_RECT_F {
         let (ox, oy) = self.bar_origin();
-        let mut rects = vec![D2D_RECT_F {
-            left: ox,
-            top: oy,
-            right: ox + self.bar_width.value(),
-            bottom: oy + BAR_HEIGHT,
-        }];
-        if let Some(i) = self.hovered.filter(|_| self.spike_magnify) {
-            rects.push(self.magnified_rect(i));
-        }
-        rects
-    }
-
-    /// Where the spike draws icon `i` magnified: bottom edge stays put, grows up and out.
-    fn magnified_rect(&self, i: usize) -> D2D_RECT_F {
-        let (ox, oy) = self.bar_origin();
-        let size = ICON * SPIKE_MAGNIFY;
-        let center_x = ox + self.groups[i].x.value() + ICON / 2.0;
-        let bottom = oy + ICON_TOP + ICON;
+        let magnifying = self.magnify.value() > 0.0 || self.magnify.target() > 0.0;
+        let (spread, rise) = if magnifying {
+            self.max_growth()
+        } else {
+            (0.0, 0.0)
+        };
         D2D_RECT_F {
-            left: center_x - size / 2.0,
-            top: bottom - size,
-            right: center_x + size / 2.0,
-            bottom,
+            left: ox - spread / 2.0,
+            top: oy - rise,
+            right: ox + self.bar_width.value() + spread / 2.0,
+            bottom: oy + BAR_HEIGHT,
         }
+    }
+
+    /// The most the magnified dock can grow: (extra width, height above the bar).
+    ///
+    /// Width: each icon grows by `ICON × (magnification − 1) × falloff`, and the falloffs of
+    /// all icons add up to at most `MAGNIFY_REACH / slot` (= 2.5). That's exact, not a guess:
+    /// the bell is a raised cosine 5 slots wide, and 5 evenly spaced samples of a full cosine
+    /// period sum to 0 — so mid-dock the total is the same wherever the pointer is; near the
+    /// ends some samples fall outside the dock and it's less. (A unit test checks this.)
+    fn max_growth(&self) -> (f32, f32) {
+        let growth = ICON * (self.magnification - 1.0);
+        let spread = growth * MAGNIFY_REACH / (ICON + SPACING);
+        let rise = (ICON * self.magnification - (ICON_TOP + ICON)).max(0.0);
+        (spread, rise)
+    }
+
+    /// The mouse moved over the dock (`x` = logical px from the window's left edge) or left
+    /// it (`None`). Returns true if that needs a redraw.
+    pub fn set_pointer(&mut self, x: Option<f32>) -> bool {
+        let magnifying = self.magnification > 1.0;
+        let mut changed = false;
+        if let Some(x) = x {
+            changed |= magnifying && x != self.pointer;
+            self.pointer = x;
+        }
+        let amount = if magnifying && x.is_some() { 1.0 } else { 0.0 };
+        if self.magnify.target() != amount {
+            self.magnify.set_target(amount);
+            changed = true;
+        }
+        if magnifying {
+            // The growing icon is the hover feedback; the highlight (and its fade frames)
+            // is only for magnification = off.
+            return changed;
+        }
+        let hovered = x.and_then(|x| self.hit_test(x));
+        // `|` (not `||`): always update the hover state, even if we already know to redraw.
+        changed | self.set_hovered(hovered)
     }
 
     /// Set the hovered icon. Returns true if that changed (so the bar needs a repaint).
-    pub fn set_hovered(&mut self, hovered: Option<usize>) -> bool {
+    fn set_hovered(&mut self, hovered: Option<usize>) -> bool {
         if std::mem::replace(&mut self.hovered, hovered) == hovered {
             return false;
         }
@@ -396,10 +527,9 @@ impl Dock {
         }
     }
 
-    /// Draw the bar and its icons (`size` = surface size in logical pixels; the bar sits at
-    /// its bottom centre, the space above is transparent headroom).
-    pub fn paint(&mut self, dc: &ID2D1DeviceContext, size: D2D_SIZE_F) -> Result<()> {
-        self.surface = (size.width, size.height);
+    /// Draw the bar and its icons at the bottom centre of the surface (the space above is
+    /// transparent headroom for magnified icons). Uses the layout from the last `tick`.
+    pub fn paint(&mut self, dc: &ID2D1DeviceContext) -> Result<()> {
         let (ox, oy) = self.bar_origin();
         // Rect in bar coordinates → surface coordinates.
         let at = |left: f32, top: f32, right: f32, bottom: f32| D2D_RECT_F {
@@ -408,28 +538,24 @@ impl Dock {
             right: ox + right,
             bottom: oy + bottom,
         };
+        // The bar widens by the magnified icons' extra width, half on each side.
+        let half_spread = self.spread / 2.0;
         let bar_width = self.bar_width.value();
-        let magnified = self.hovered.filter(|_| self.spike_magnify);
+        // With magnification on, the growing icon is the hover feedback; the highlight
+        // rectangle is only for magnification = off.
+        let highlight = self.magnification <= 1.0;
         unsafe {
             // One brush, recoloured as we go (cheap).
             let brush = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 1.0), None)?;
 
-            if self.spike_magnify {
-                // Spike debug: outline the whole window, to see whether the window region
-                // also clips what's drawn (or only where clicks go).
-                brush.SetColor(&rgba(0xFF4060, 0.9));
-                let all = D2D_RECT_F {
-                    left: 0.5,
-                    top: 0.5,
-                    right: size.width - 0.5,
-                    bottom: size.height - 0.5,
-                };
-                dc.DrawRectangle(&all, &brush, 1.0, None);
-            }
-
             let inset = 0.5; // keeps the 1px outline inside the bar, crisp
             let bar = D2D1_ROUNDED_RECT {
-                rect: at(inset, inset, bar_width - inset, BAR_HEIGHT - inset),
+                rect: at(
+                    inset - half_spread,
+                    inset,
+                    bar_width + half_spread - inset,
+                    BAR_HEIGHT - inset,
+                ),
                 radiusX: 18.0,
                 radiusY: 18.0,
             };
@@ -442,10 +568,12 @@ impl Dock {
             dc.GetDpi(&mut dpi, &mut _dpi_y);
             let fetch_px = (ICON * ICON_FETCH_SCALE * dpi / 96.0).round() as i32;
 
-            for (i, group) in self.groups.iter_mut().enumerate() {
-                let x = group.x.value();
+            // `zip` walks both lists side by side. Rust allows borrowing two different fields
+            // of `self` (one mutably) at the same time.
+            for (group, place) in self.groups.iter_mut().zip(&self.shown) {
+                let x = place.left;
                 let hover = group.hover.value();
-                if hover > 0.0 && magnified.is_none() {
+                if hover > 0.0 && highlight {
                     brush.SetColor(&rgba(HOVER.0, HOVER.1 * hover));
                     let hover = D2D1_ROUNDED_RECT {
                         rect: at(
@@ -472,22 +600,20 @@ impl Dock {
                     };
                     group.icon = icons::load(&source, fetch_px).and_then(|px| upload(dc, &px).ok());
                 }
-                // The magnified icon is drawn last (on top of its neighbours), not here.
-                if magnified != Some(i) {
-                    draw_icon(
-                        dc,
-                        &brush,
-                        group,
-                        &at(x, ICON_TOP, x + ICON, ICON_TOP + ICON),
-                    );
-                }
+                // Magnified icons push each other apart, so they never overlap.
+                draw_icon(
+                    dc,
+                    &brush,
+                    group,
+                    &at(x, place.top(), x + place.size, ICON_TOP + ICON),
+                );
 
                 // Indicator pill (width 0 = app not running). Width and colour animate between
-                // "running" and "focused".
+                // "running" and "focused". It stays on the bar, centred under the icon.
                 let width = group.pill_width.value();
                 if width > 0.5 {
                     brush.SetColor(&mix(PILL_RUNNING, PILL_FOCUSED, group.pill_focus.value()));
-                    let center_x = x + ICON / 2.0;
+                    let center_x = x + place.size / 2.0;
                     let pill = D2D1_ROUNDED_RECT {
                         rect: at(
                             center_x - width / 2.0,
@@ -500,11 +626,6 @@ impl Dock {
                     };
                     dc.FillRoundedRectangle(&pill, &brush);
                 }
-            }
-
-            if let Some(i) = magnified {
-                let rect = self.magnified_rect(i);
-                draw_icon(dc, &brush, &self.groups[i], &rect);
             }
         }
         Ok(())
@@ -536,7 +657,9 @@ fn draw_icon(
                 bitmap,
                 Some(rect),
                 1.0,
-                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                // Made for shrinking bitmaps (icons are fetched at 2x): as smooth as
+                // high-quality cubic here, at a quarter of the GPU-flush cost (measured in 2.2).
+                D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR,
                 None,
                 None,
             ),
@@ -576,5 +699,122 @@ fn upload(dc: &ID2D1DeviceContext, px: &icons::Pixels) -> Result<ID2D1Bitmap1> {
             px.width * 4,
             &props,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A dock with `n` dummy icons in a 1000 px wide surface, magnification fully on with
+    /// the pointer at `pointer` (window x), so the layout is what you'd see mid-hover.
+    fn magnified_dock(n: usize, pointer: f32) -> Dock {
+        let mut dock = Dock::default();
+        for i in 0..n {
+            dock.groups
+                .push(AppGroup::new(format!("app{i}"), String::new(), None));
+        }
+        dock.set_targets(); // first call: everything snaps into its rest slot
+        dock.set_magnification(1.75);
+        dock.set_surface(D2D_SIZE_F {
+            width: 1000.0,
+            height: 104.0,
+        });
+        dock.pointer = pointer;
+        dock.magnify.snap(1.0);
+        dock.place();
+        dock
+    }
+
+    /// Window x of icon `i`'s centre, at rest.
+    fn rest_center(dock: &Dock, i: usize) -> f32 {
+        dock.bar_origin().0 + dock.groups[i].x.value() + ICON / 2.0
+    }
+
+    #[test]
+    fn falloff_is_one_under_the_pointer_and_zero_at_reach() {
+        assert_eq!(falloff(0.0), 1.0);
+        assert!(falloff(MAGNIFY_REACH).abs() < 1e-6);
+        assert_eq!(falloff(MAGNIFY_REACH * 2.0), falloff(MAGNIFY_REACH));
+        assert_eq!(falloff(-30.0), falloff(30.0));
+    }
+
+    #[test]
+    fn icon_under_pointer_stays_put_mid_dock() {
+        let probe = magnified_dock(9, 0.0);
+        let x = rest_center(&probe, 4); // middle icon
+        let dock = magnified_dock(9, x);
+        let shown = dock.shown[4];
+        assert!((shown.size - ICON * 1.75).abs() < 0.01);
+        let shown_center = dock.bar_origin().0 + shown.left + shown.size / 2.0;
+        assert!(
+            (shown_center - x).abs() < 0.01,
+            "moved to {shown_center}, was {x}"
+        );
+        assert_eq!(dock.hit_test(x), Some(4));
+    }
+
+    #[test]
+    fn neighbours_spread_without_overlapping() {
+        let probe = magnified_dock(9, 0.0);
+        // Between two icons, and off-centre, to break any symmetry.
+        let dock = magnified_dock(9, rest_center(&probe, 3) + 17.0);
+        for pair in dock.shown.windows(2) {
+            let gap = pair[1].left - (pair[0].left + pair[0].size);
+            assert!((gap - SPACING).abs() < 0.01, "gap {gap}");
+        }
+        // The bar grew by exactly the icons' extra width.
+        let grown: f32 = dock.shown.iter().map(|p| p.size - ICON).sum();
+        assert!((grown - dock.spread).abs() < 0.01);
+    }
+
+    #[test]
+    fn magnified_dock_stays_inside_the_hot_rect() {
+        // The window region is fixed while magnifying and also clips drawing: if any icon
+        // (or the widened bar) ever poked outside it, it would be cut off on screen.
+        for n in [1, 2, 4, 9] {
+            for magnification in [1.3, 1.75, 2.5] {
+                let mut dock = magnified_dock(n, 0.0);
+                dock.set_magnification(magnification);
+                let hot = dock.hot_rect();
+                let (ox, oy) = dock.bar_origin();
+                let (from, to) = (ox - 100.0, ox + dock.width() + 100.0);
+                let mut x = from;
+                while x < to {
+                    dock.pointer = x;
+                    dock.place();
+                    let eps = 0.01;
+                    assert!(ox - dock.spread / 2.0 >= hot.left - eps, "bar, n={n} x={x}");
+                    assert!(ox + dock.width() + dock.spread / 2.0 <= hot.right + eps);
+                    for p in &dock.shown {
+                        assert!(ox + p.left >= hot.left - eps, "icon, n={n} x={x}");
+                        assert!(ox + p.left + p.size <= hot.right + eps);
+                        assert!(oy + p.top() >= hot.top - eps);
+                    }
+                    x += 0.5;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn off_means_rest_layout() {
+        let mut dock = magnified_dock(5, 500.0);
+        dock.magnify.snap(0.0);
+        dock.place();
+        for (g, p) in dock.groups.iter().zip(&dock.shown) {
+            assert_eq!(p.size, ICON);
+            assert_eq!(p.left, g.x.value());
+        }
+        assert_eq!(dock.spread, 0.0);
+    }
+
+    #[test]
+    fn magnification_setting_is_clamped() {
+        let mut dock = Dock::default();
+        dock.set_magnification(9.0);
+        assert_eq!(dock.magnification, 2.5);
+        dock.set_magnification(f32::NAN);
+        assert_eq!(dock.magnification, 1.0);
     }
 }

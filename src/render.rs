@@ -162,6 +162,11 @@ impl Renderer {
         self.bind_back_buffer()
     }
 
+    /// Surface size in logical pixels (physical size scaled by the DPI).
+    pub fn size(&self) -> D2D_SIZE_F {
+        unsafe { self.dc.GetSize() }
+    }
+
     /// Draw one frame with `paint`, which gets the Direct2D context and the surface size in
     /// logical pixels. The surface starts fully transparent.
     ///

@@ -16,9 +16,36 @@ use crate::pins;
 
 #[derive(Serialize, Deserialize, Default, Debug)]
 pub struct Config {
+    /// How the dock looks and behaves. `#[serde(default)]` = a config without a `[dock]`
+    /// section (e.g. one written by an older version) just gets the defaults.
+    #[serde(default)]
+    pub dock: DockSettings,
     /// Pinned apps, shown first in the dock, in this order.
     #[serde(default)]
     pub pinned: Vec<Pin>,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct DockSettings {
+    /// How big the icon under the mouse grows: 1.0 = off (plain hover highlight instead),
+    /// 1.75 = 75% bigger. Clamped to 1.0–2.5 (the space above the bar fits up to 2.75).
+    #[serde(default = "default_magnification")]
+    pub magnification: f32,
+}
+
+// serde's `default = "..."` needs a function name, not a value.
+fn default_magnification() -> f32 {
+    1.75
+}
+
+// `Default` written out by hand (instead of `#[derive(Default)]`, which would give 0.0) so
+// "no [dock] section" and "empty [dock] section" both mean the same defaults.
+impl Default for DockSettings {
+    fn default() -> Self {
+        Self {
+            magnification: default_magnification(),
+        }
+    }
 }
 
 /// One pinned app. Only `name` plus one of `shortcut` / `exe` is required.
@@ -67,6 +94,8 @@ pub fn pins_dir() -> Option<PathBuf> {
 const HEADER: &str = "\
 # Kiradock config. Edit while Kiradock is closed (live reload comes later).
 #
+# [dock] magnification = how big the icon under the mouse grows (1.0 = off, max 2.5).
+#
 # [[pinned]] entries are shown first in the dock, in this order. Each needs a `name` and a
 # `shortcut` (a .lnk in the pins folder next to this file) or an `exe`. `app_id` / `exe` are
 # how running windows are matched to a pin.
@@ -87,6 +116,7 @@ pub fn load_or_create() -> Config {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let config = Config {
                 pinned: pins::import_windows_pins(),
+                ..Default::default() // `..` = "every other field from this value"
             };
             if let Err(e) = save(&config) {
                 eprintln!("couldn't write {}: {e}", path.display());

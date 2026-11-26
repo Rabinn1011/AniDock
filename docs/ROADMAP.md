@@ -36,7 +36,7 @@ in the phase's "Budget check" line.
 
 ## Phase 2 — Dock feel
 - ✅ 2.1 Spring + tween animation core; on-demand frame loop (zero frames when idle)
-- ☐ 2.2 macOS-style magnification (distance falloff, neighbours spread smoothly)
+- ✅ 2.2 macOS-style magnification (distance falloff, neighbours spread smoothly)
 - ☐ 2.4 Launch bounce, window open/close icon animations (theme-neutral)
 - ☐ 2.5 Drag to reorder pinned icons; drag off to unpin
 - ☐ 2.6 Right-click menu per icon: pin/unpin, close window(s), new window
@@ -220,3 +220,23 @@ Repo stays **private** until this milestone is done.
   bar width springs when apps open/close (first update snaps, no intro). Measured: hover fade 8
   frames / ~115 ms, app open/close ~24 frames / ~0.5 s, then idle; CPU during a continuous hover
   sweep 1.8% (release; budget < 3%); idle 0.02%, GPU 0%, 18.1–18.4 + 1.1 MB. Next: 2.2.
+- 2026-11-27 — 2.2 done (`dock.rs`): the pointer's x drives a raised-cosine falloff (1 under the pointer →
+  0 at 2.5 slots); grown icons push neighbours apart and the bar widens by half the growth on each side,
+  so the icon under the pointer stays put (unit-tested). A 0→1 spring fades the effect in/out on
+  enter/leave. Strength = `[dock] magnification` in config.toml (default 1.75, 1.0 = off → old hover
+  highlight; clamped 1–2.5). `--spike-magnify` removed. **Sizes changed on user feedback** (too big when
+  magnified): icon 32 → 24, bar 56 → 48 (= Windows 11), headroom 48 → 32; magnified icon 56 → 42 px.
+  **Perf findings:** the first version (region following the icons every frame) cost 4.8% CPU while
+  sweeping — over budget. (1) `SetWindowRgn` costs ~1.3 ms: the falloffs of all icons sum to exactly
+  2.5 mid-dock (5 evenly spaced samples of a cosine period sum to 0), so the max footprint is known →
+  region = bar at rest, one fixed band while magnifying (set twice per hover). The thin band above the
+  bar belongs to the dock while hovering (macOS-like). Also skip `ABM_WINDOWPOSCHANGED` for
+  region-only changes. (2) EndDraw ~1.3–2 ms came from `HIGH_QUALITY_CUBIC` icon scaling →
+  `MULTI_SAMPLE_LINEAR`: ~0.33 ms, visually identical at 3× zoom. Our own paint code is ~0.05 ms.
+  Sweep CPU 4.8% → 1.3–2.2% (noisy run to run).
+  **Found + fixed (pre-existing):** a clean exit took ~9.8 s — `main` returned after 0.6 s, the rest was
+  DLL teardown we don't control. Now `TerminateProcess` after our cleanup (like the panic hook): 0.6 s.
+  **Found (not fixed):** a running Discord window shows as a second icon instead of lighting up its pin
+  (window↔pin matching, unverified since 1.8). Testing note: PowerShell's `Start-Process -PassThru`
+  objects misreport `HasExited`/`WaitForExit` — poll `Get-Process -Id`.
+  Budget: 16.4 + 1.1 MB, idle CPU 0%, GPU 0%, exe 0.61 MB. Next: 2.4.

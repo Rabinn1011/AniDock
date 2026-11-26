@@ -1,11 +1,11 @@
-// Kiradock — Phase 1.8: pinned + running apps; click to launch / focus / minimize / cycle. The bar reserves the bottom edge, moves the real taskbar aside, and
-// a panic hook + watchdog process put the taskbar back even if the dock crashes.
+// Kiradock — a magnifying dock replacing the Windows taskbar: pinned + running apps; click to
+// launch / focus / minimize / cycle. The bar reserves the bottom edge, moves the real taskbar
+// aside, and a panic hook + watchdog process put the taskbar back even if the dock crashes.
 //
 // Flags:  --auto-hide-taskbar  only auto-hide the real taskbar (default: hide it completely)
 //         --restore-taskbar  undo a previous run that died without restoring, then exit
 //         --debug-windows    show the tracked-window list (overlay + console)
 //         --watchdog <pid>   (internal) the crash watchdog; started by the dock itself
-//         --spike-magnify    (1.9 spike) draw the hovered icon magnified, outline the window
 //         --test-panic       (debug builds only) panic inside the window procedure after 2 s
 //
 // In debug builds we keep the console window so `println!` logs are visible.
@@ -34,9 +34,7 @@ use dock::{Change, Dock};
 use render::Renderer;
 use tracker::Tracker;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WAIT_OBJECT_0, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
-};
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
 };
@@ -71,8 +69,8 @@ thread_local! {
     static TRACKING_MOUSE: Cell<bool> = const { Cell::new(false) };
     /// Icon the left button went down on; the click only counts if it comes up on the same one.
     static PRESSED: Cell<Option<usize>> = const { Cell::new(None) };
-    /// The window region last set (physical px rects), to skip setting an identical one.
-    static LAST_REGION: RefCell<Vec<RECT>> = const { RefCell::new(Vec::new()) };
+    /// The window region last set (physical px), to skip setting an identical one.
+    static LAST_REGION: Cell<Option<RECT>> = const { Cell::new(None) };
     /// Something changed: draw a frame at the next opportunity.
     static NEEDS_FRAME: Cell<bool> = const { Cell::new(false) };
     /// An animation is running: keep drawing a frame per screen refresh until it settles.
@@ -236,7 +234,7 @@ fn main() -> Result<()> {
         DOCK.with(|d| {
             let mut dock = d.borrow_mut();
             dock.set_pins(config.pinned);
-            dock.spike_magnify = args.iter().any(|a| a == "--spike-magnify");
+            dock.set_magnification(config.dock.magnification);
             dock.update(&tracker);
         });
 
@@ -289,13 +287,29 @@ fn main() -> Result<()> {
             }
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
-                    return Ok(());
+                    exit_now();
                 }
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
         }
     }
+}
+
+/// End the process at once, skipping Windows' process teardown. Only called once WM_DESTROY
+/// has done all our cleanup (screen edge and taskbar given back, GPU objects released).
+///
+/// Why: measured in 2.2, the process took ~9 s to disappear *after* `main` was done — DLL
+/// shutdown code (graphics driver, shell extensions) we don't control. The user saw nothing
+/// (the bar was gone, the taskbar back), but an invisible dock lingering that long would
+/// overlap a restart. The panic hook ends the process the same way. `-> !` = never returns.
+fn exit_now() -> ! {
+    use std::io::Write; // brings `flush` into scope
+    let _ = std::io::stdout().flush(); // `println!` output may still be buffered
+    unsafe {
+        let _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
+    std::process::exit(0) // not reached; satisfies the "never returns" type
 }
 
 /// Reserve the bottom strip (bar + gap above and below) and place our window over it.
@@ -331,7 +345,7 @@ fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
         )?;
     }
     if moved {
-        LAST_REGION.with(|r| r.borrow_mut().clear()); // force the region to be re-set
+        LAST_REGION.set(None); // force the region to be re-set
     }
     // The guard fills the gap under the bar, full width, down to the screen edge.
     edge_guard::place(RECT {
@@ -389,19 +403,24 @@ fn relayout(hwnd: HWND, dpi: u32) -> bool {
     redrawn
 }
 
-/// Which icon is under the mouse? `lparam` of a mouse message holds the position in physical
-/// pixels relative to our window: x in the low 16 bits, y in the high 16 (signed).
-fn icon_at(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
+/// The mouse's x in logical px from our window's left edge. `lparam` of a mouse message holds
+/// the position in physical pixels relative to the window: x in the low 16 bits (signed).
+fn mouse_x(hwnd: HWND, lparam: LPARAM) -> f32 {
     let x_physical = (lparam.0 & 0xFFFF) as i16 as f32;
     let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
-    let x = x_physical * 96.0 / dpi; // logical px from the window's left edge
+    x_physical * 96.0 / dpi
+}
+
+/// Which icon is under the mouse?
+fn icon_at(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
+    let x = mouse_x(hwnd, lparam);
     // `try_borrow`: if we got here re-entrantly while the dock is busy, just say "nothing".
     DOCK.with(|d| d.try_borrow().ok()?.hit_test(x))
 }
 
-/// Update the hover highlight; redraw only if it moved to a different icon.
-fn set_hover(_hwnd: HWND, hovered: Option<usize>) {
-    let changed = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.set_hovered(hovered)));
+/// Tell the dock where the mouse is (`None` = it left): drives magnification and hover.
+fn set_pointer(x: Option<f32>) {
+    let changed = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.set_pointer(x)));
     if changed {
         request_frame();
     }
@@ -433,13 +452,16 @@ fn render_frame() {
         let renderer = r.as_ref()?;
         DOCK.with(|d| {
             let mut dock = d.try_borrow_mut().ok()?;
+            dock.set_surface(renderer.size());
             let moving = dock.tick(dt);
-            Some((renderer.draw_with(|dc, size| dock.paint(dc, size)), moving))
+            // The region clips drawing too, so set it *before* this frame goes on screen:
+            // otherwise a growing icon would be cut off for one frame.
+            update_region(&dock);
+            Some((renderer.draw_with(|dc, _| dock.paint(dc)), moving))
         })
     });
     match drawn {
         Some((Ok(()), moving)) => {
-            update_region();
             let was = ANIMATING.replace(moving);
             if cfg!(debug_assertions) {
                 count_frame(was, moving, now);
@@ -465,50 +487,35 @@ fn count_frame(was_animating: bool, animating: bool, now: Instant) {
     BURST.set((frames, start));
 }
 
-/// Make only the dock's "hot" parts (bar + magnified icon) take mouse input; the rest of our
+/// Make only the dock's "hot" part (see `Dock::hot_rect`) take mouse input; the rest of our
 /// tall window lets clicks through to whatever is behind it.
 ///
-/// A window region is a shape Windows uses for hit-testing (and, for classic windows,
-/// drawing). Regions are in physical pixels relative to the window. Once set, Windows owns the
-/// region object (we must not delete it).
-fn update_region() {
+/// A window region is a shape Windows uses for hit-testing — and it also clips what
+/// DirectComposition shows of us. Regions are in physical pixels relative to the window. Once
+/// set, Windows owns the region object (we must not delete it). Setting one costs ~1.3 ms, so
+/// we skip it when nothing changed (most frames).
+fn update_region(dock: &Dock) {
     let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
-    let Some(rects) = DOCK.with(|d| Some(d.try_borrow().ok()?.hot_rects())) else {
-        return;
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    let r = dock.hot_rect();
+    // Round outwards, so the region never clips the antialiased edge of what we draw.
+    let rect = RECT {
+        left: (r.left * scale).floor() as i32,
+        top: (r.top * scale).floor() as i32,
+        right: (r.right * scale).ceil() as i32,
+        bottom: (r.bottom * scale).ceil() as i32,
     };
-    let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
-    let px = |v: f32| (v * dpi / 96.0).round() as i32;
-    let rects: Vec<RECT> = rects
-        .iter()
-        .map(|r| RECT {
-            left: px(r.left),
-            top: px(r.top),
-            right: px(r.right),
-            bottom: px(r.bottom),
-        })
-        .collect();
-    let unchanged = LAST_REGION.with(|last| {
-        let mut last = last.borrow_mut();
-        let same = *last == rects;
-        *last = rects.clone();
-        same
-    });
-    if unchanged {
+    if LAST_REGION.replace(Some(rect)) == Some(rect) {
         return;
     }
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     unsafe {
-        let region = CreateRectRgn(0, 0, 0, 0);
-        for r in &rects {
-            let part = CreateRectRgn(r.left, r.top, r.right, r.bottom);
-            CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
-            let _ = DeleteObject(part.into());
-        }
+        let region = CreateRectRgn(rect.left, rect.top, rect.right, rect.bottom);
         // `false` = don't repaint: DirectComposition draws us, not WM_PAINT.
         SetWindowRgn(hwnd, Some(region), false);
     }
-    if cfg!(debug_assertions) && rects.len() > 1 {
-        eprintln!("region: {} rects in {:?}", rects.len(), started.elapsed());
+    if cfg!(debug_assertions) && std::env::var_os("KIRADOCK_LOG_REGION").is_some() {
+        eprintln!("region: {rect:?} in {:?}", started.elapsed());
     }
 }
 
@@ -541,9 +548,16 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 relayout(hwnd, (wparam.0 & 0xFFFF) as u32);
                 LRESULT(0)
             }
-            // Appbars are asked to tell the shell when they move or get activated.
+            // Appbars are asked to tell the shell when they move or get activated. But
+            // SetWindowRgn also sends this (with "no move, no size, no z-order" flags), and
+            // during magnification that's every frame — no need to bother Explorer then.
             WM_WINDOWPOSCHANGED => {
-                appbar::notify_moved(hwnd);
+                // lparam points at a WINDOWPOS describing the change.
+                let flags = (*(lparam.0 as *const WINDOWPOS)).flags;
+                let unmoved = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
+                if !flags.contains(unmoved) {
+                    appbar::notify_moved(hwnd);
+                }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WM_ACTIVATE => {
@@ -582,7 +596,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // `#[cfg]` removes this match arm from release builds entirely).
             #[cfg(debug_assertions)]
             WM_TIMER if wparam.0 == TEST_PANIC_TIMER => panic!("--test-panic"),
-            // Mouse over the bar: highlight the icon under it.
+            // Mouse over the dock: magnify around it (or highlight the icon under it).
             WM_MOUSEMOVE => {
                 if !TRACKING_MOUSE.get() {
                     // Ask for one WM_MOUSELEAVE when the mouse leaves our window.
@@ -594,13 +608,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     };
                     TRACKING_MOUSE.set(TrackMouseEvent(&mut tme).is_ok());
                 }
-                set_hover(hwnd, icon_at(hwnd, lparam));
+                set_pointer(Some(mouse_x(hwnd, lparam)));
                 LRESULT(0)
             }
+            // Also sent when the region shrinks away from under a still mouse.
             WM_MOUSELEAVE => {
                 TRACKING_MOUSE.set(false);
                 PRESSED.set(None);
-                set_hover(hwnd, None);
+                set_pointer(None);
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
