@@ -5,7 +5,46 @@ edition = "2024"
 description = "A featherweight, customizable taskbar replacement for Windows"
 
 [dependencies]
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_HiDpi"] }
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+# Only the Windows API areas we actually use are compiled in (keeps builds fast, binary small).
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_LibraryLoader",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_HiDpi",
+    # GPU drawing stack (Phase 1.1)
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectComposition",
+    # Screen-edge reservation (Phase 1.2)
+    "Win32_UI_Shell",
+    "Win32_System_Console",
+    # Real taskbar: keep it hidden in "hide completely" mode (Phase 1.3)
+    "Win32_UI_Accessibility",
+    # Crash watchdog: wait for the dock process to exit (Phase 1.4)
+    "Win32_System_Threading",
+    # Window tracking: cloaked check (Phase 1.5); debug overlay text
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_DirectWrite",
+    # App identity (AppUserModelID) + icons via the shell (Phase 1.6)
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage", # PROPVARIANT (property values)
+    "Win32_System_Variant",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_Storage_Packaging_Appx",
+    # Mouse leave tracking for hover (Phase 1.7)
+    "Win32_UI_Input_KeyboardAndMouse",
+    # Pinned apps: read the taskbar order from the registry (Phase 1.8)
+    "Win32_System_Registry",
+    "Win32_Storage_FileSystem", # reading .lnk shortcuts
+] }
 
 # Release builds: smallest + fastest binary. Lightweight is the project's top priority.
 [profile.release]

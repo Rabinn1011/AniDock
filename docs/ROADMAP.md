@@ -18,24 +18,25 @@ in the phase's "Budget check" line.
 - Budget check: blank window (release) = **1.15 MB** private working set, 0% idle CPU, 0.12 MB exe ✅
 
 ## Phase 1 — Core dock shell
-- ☐ 1.1 Transparent render surface: DXGI swap chain + DirectComposition + Direct2D, draw a rounded translucent bar
-- ☐ 1.2 Register as AppBar on the bottom edge; maximized windows stop above it
-- ☐ 1.3 Get the real taskbar out of the way: **default = Windows auto-hide** (save user's original
+- ✅ 1.1 Transparent render surface: DXGI swap chain + DirectComposition + Direct2D, draw a rounded translucent bar
+- ✅ 1.2 Register as AppBar on the bottom edge; maximized windows stop above it
+- ✅ 1.3 Get the real taskbar out of the way: **default was Windows auto-hide** (1.9: now hide completely) (save user's original
   setting first, restore it on exit — lumabar forgot this), optional "hide completely" mode; re-apply
   after Explorer restart (`TaskbarCreated`). Test auto-hide's edge-reveal vs our bottom dock.
-- ☐ 1.4 Crash safety: panic hook + `--watchdog` companion process restores the taskbar (and the user's
+- ✅ 1.4 Crash safety: panic hook + `--watchdog` companion process restores the taskbar (and the user's
   original auto-hide setting) if the dock dies
-- ☐ 1.5 Track open windows (shell hook + `EnumWindows`, filtering rules); debug list overlay
-- ☐ 1.6 Group by AppUserModelID; fetch high-res icons; draw icons in the bar
-- ☐ 1.7 Click icon → focus / minimize / cycle windows; running indicator dots
-- ☐ 1.8 Pinned apps: config file, first-run import from Windows pins, launch on click
-- ☐ 1.9 Spikes: magnification overflow window strategy + click-through (Scope §6 open questions)
-- Budget check: —
+- ✅ 1.5 Track open windows (shell hook + `EnumWindows`, filtering rules); debug list overlay
+- ✅ 1.6 Group by AppUserModelID; fetch high-res icons; draw icons in the bar
+- ✅ 1.7 Click icon → focus / minimize / cycle windows; Windows-style indicator under each icon:
+  short dim pill = running in background, longer accent pill = focused (foreground)
+- ✅ 1.8 Pinned apps: config file, first-run import from Windows pins, launch on click
+- ✅ 1.9 Spikes: magnification overflow window strategy + click-through (Scope §6 open questions);
+  keep the bottom gap covered by the edge guard (above the taskbar) whatever the strategy
+- Budget check: **18–19 MB** private WS + **1.1 MB** watchdog (4 pins), idle CPU 0.02–0.04%, GPU 0%, exe 0.59 MB ✅ (2026-11-27)
 
 ## Phase 2 — Dock feel
 - ☐ 2.1 Spring + tween animation core; on-demand frame loop (zero frames when idle)
 - ☐ 2.2 macOS-style magnification (distance falloff, neighbours spread smoothly)
-- ☐ 2.3 Hover labels (app name tooltip)
 - ☐ 2.4 Launch bounce, window open/close icon animations (theme-neutral)
 - ☐ 2.5 Drag to reorder pinned icons; drag off to unpin
 - ☐ 2.6 Right-click menu per icon: pin/unpin, close window(s), new window
@@ -119,3 +120,92 @@ Repo stays **private** until this milestone is done.
 - 2026-11-26 — 0.3 + 0.4 done: Win32 window (`windows` 0.62.2), DPI-aware (dev laptop = 125%).
   Baseline 1.15 MB private WS / 12.7 MB total WS (mostly shared system DLLs) / 0% CPU / 120 KB exe.
   Expect the next jump at 1.1 when Direct3D/Direct2D/DComp load (GPU driver). Next: Phase 1.
+- 2026-11-26 — Phase 0 merged (PR #1). 1.1 done: translucent rounded bar via D3D11 → DXGI → D2D → DComp,
+  prefers the low-power GPU (dev laptop only exposes GTX 1650), WARP fallback. Static bar:
+  GPU 9.5 MB private WS / WARP 2.7 MB. Next: 1.2.
+- 2026-11-26 — **Decision: GPU rendering is the default** (smooth animation matters). Switch default to
+  WARP (CPU) only if RAM exceeds 40 MB or battery drain becomes noticeable: sustained idle GPU usage
+  > ~0%, or Kiradock showing as a top drain in `powercfg /batteryreport`. Add GPU % to measure.ps1.
+- 2026-11-26 — 1.1 committed (718a1e2); measure.ps1 reports GPU %. 1.2 done: AppBar reserves a
+  100 px strip (bar 64 + 2×8 gap, at 125%) → work area 1020→920 while running, restored on close.
+  Force-kill test: Explorer frees a dead appbar's strip within ~1 s (good for crash safety).
+  Ctrl+C in the console now closes cleanly. Note: .NET `Screen.WorkingArea` is cached — verify
+  with raw `SystemParametersInfo(SPI_GETWORKAREA)`. Next: 1.3.
+- 2026-11-26 — Sizing: bar 56 logical px tall (Win11 taskbar = 48; extra room for hover magnify),
+  4 logical (5 px @125%) gap above/below. **Design: icons only, no app-name labels/tooltips**;
+  Windows-style open/focused indicator pill under icons. (Old 2.3 "hover labels" removed.)
+- 2026-11-26 — 1.3 done (`src/taskbar.rs`, `src/edge_guard.rs`): auto-hide by default, original setting
+  saved to `%LOCALAPPDATA%\Kiradock\taskbar-state.txt` first and restored on quit / Ctrl+C / console
+  close / logoff; flags `--hide-taskbar`, `--restore-taskbar`. Findings: auto-hide's edge reveal *does*
+  slide the taskbar over our dock → invisible topmost edge-guard window over the bottom gap blocks it
+  (must stay unowned, or it loses the z-order fight to the taskbar). Explorer re-shows a hidden taskbar
+  ~300 ms after the auto-hide switch → WinEvent hook re-hides it. Force-killed Explorer forgets
+  auto-hide; TaskbarCreated re-applies it ~4 s later. All tests pass. RAM 15.7 MB private WS, but the
+  unchanged 1.2 build also measures 15.4 MB today (environment, not code; 1.3 adds ~0.4 MB). Next: 1.4.
+- 2026-11-26 — 1.4 done (`src/watchdog.rs` + panic hook in `main.rs`): the dock starts
+  `kiradock.exe --watchdog <pid>`, which blocks in `WaitForSingleObject` (0% CPU, 0.9 MB) and restores
+  from the saved-setting file if the dock exits without deleting it. Tested: force-kill in auto-hide and
+  hide modes → restored within 1.5 s. Panic hook restores, frees the AppBar, then `TerminateProcess` —
+  without that, a panic in `wndproc` aborts and Windows Error Reporting holds the frozen bar on screen
+  for several seconds. Debug-only `--test-panic` flag. Not covered: "End process tree" (kills both;
+  next start or `--restore-taskbar` fixes it). Budget: 15.6 + 0.9 MB, 0% CPU/GPU. Next: 1.5.
+- 2026-11-26 — 1.5 done (`src/tracker.rs`, `src/debug_overlay.rs`): `RegisterShellHookWindow` events
+  trigger a full `EnumWindows` re-scan (sub-ms; can't drift out of sync), list kept in first-seen order,
+  focused window mapped through `GA_ROOTOWNER` (dialogs count for their app). Filters: visible, not
+  cloaked, unowned / not tool / not no-activate unless `WS_EX_APPWINDOW`, titled, not `Progman`. Titles
+  via `InternalGetWindowText` (never messages a frozen app). Matches the real taskbar's running list;
+  live test with Notepad, Calculator (Store app: shows as ApplicationFrameHost.exe → AUMID grouping in
+  1.6), Explorer folder. `--debug-windows` overlay: click-through via WS_EX_LAYERED+TRANSPARENT works
+  with DirectComposition (useful data for 1.9). Idle: 0 redraws / 10 s. Budget 15.7 + 1.0 MB. Next: 1.6.
+- 2026-11-27 — 1.6 done (`src/dock.rs`, `src/icons.rs`; app ID in `tracker.rs`): app ID = window
+  AUMID → packaged-process AUMID → lowercased exe path (Calculator now groups as
+  `Microsoft.WindowsCalculator_…!App`, not ApplicationFrameHost). Icons via `IShellItemImageFactory`:
+  Apps folder by AUMID → exe file → `WM_GETICON`; fetched at 2× draw size for future magnification,
+  alpha auto-premultiplied, cached per app on the GPU. Bar width follows icon count (40 px icons,
+  8 px spacing). Found + fixed: Explorer sends a burst of ABN_POSCHANGED while the taskbar animates
+  into auto-hide and we redrew for each → `relayout` now skips unchanged placements; `measure.ps1`
+  settle 3 → 6 s. Budget: 19.3 MB (+~3.5 MB: shell icon code) + 1.1 MB watchdog, 0.02–0.04% CPU,
+  0% GPU. Next: 1.7.
+- 2026-11-27 — 1.7 done (`src/winops.rs`, click/hover/pill in `dock.rs`): click = focus the app's
+  most recently used window → minimize if it's the only one and focused → cycle if several. Acts on
+  button-up; `SetForegroundWindow` is allowed because our thread got the click (no refusals in tests);
+  `ShowWindowAsync` so frozen apps can't hang us. Indicator pill (6 px dim = running, 16 px accent =
+  focused), hover highlight via `TrackMouseEvent`. **Sizes changed on user feedback** (icons felt big and
+  cramped): icon 40 → 32, spacing 8 → 14, side padding 8 → 12. Gotcha: `WM_MOUSELEAVE` isn't in
+  WindowsAndMessaging; an unknown name in a `match` arm became a catch-all binding (compiler warned
+  "unreachable pattern"). Real-click test: all 7 steps correct. Budget 16.6–17.0 + 1.1 MB, ≤0.04% CPU.
+  Next: 1.8.
+- 2026-11-27 — 1.8 done (`src/config.rs`, `src/pins.rs`): `%APPDATA%\Kiradock\config.toml` (serde +
+  toml; exe 0.29 → 0.58 MB). First run imports Windows pins: .lnk files copied to `Kiradock\pins`,
+  order recovered from the `Taskband\Favorites` registry blob (UTF-16 file-name offsets; matched the
+  real taskbar). A broken config is reported (line/column) and never overwritten. Pins first, then
+  other running apps; windows match a pin by AUMID, or by exe when the window has no AUMID (VS Code,
+  Explorer). Click a closed pin = launch (ShellExecute on the .lnk, `AllowSetForegroundWindow` so it
+  comes to the front); Shift+click = new instance (`shell:AppsFolder\<AUMID>` for Store apps).
+  **Bug found + fixed:** ShellExecute runs a message loop inside → our wndproc re-entered while DOCK
+  was borrowed → "RefCell already borrowed" panic (hook restored the taskbar). Rule now: decide under
+  borrow, act after (`winops::Action`); handlers use `try_borrow` and re-post work when busy.
+  Note: Win11 Explorer opens Shift+click as a new *tab*. Unverified: Discord/Firefox window↔pin
+  matching (not launched in tests). Budget 18.3–18.8 + 1.1 MB, ≤0.02% CPU. Next: 1.9.
+- 2026-11-27 — 1.9 done (spikes; Scope §6 open questions answered):
+  (1) **Overflow → one tall window.** The AppBar reserves only the strip, but our window is full monitor
+  width and `HEADROOM` (48 px) taller than the bar; the bar draws bottom-centre. Magnified icons have
+  room up to ~2.8× (no need to shrink icons). Opening/closing apps no longer resizes the GPU surface.
+  (2) **Click-through → `SetWindowRgn`** to the "hot" rects (bar + magnified icon). Verified with
+  `WindowFromPoint`: headroom and sides pass clicks through, magnified part is clickable. The region
+  also *clips drawing* (DComp content outside it is invisible) — fine for magnification; Phase 6
+  effects outside the dock need a temporarily bigger region or a click-through overlay window
+  (WS_EX_LAYERED|TRANSPARENT works with DComp, see 1.5). Region update ≈ 0.85 ms (debug): for 2.2,
+  update it when the hovered set changes, not every animation frame. (3) Foreground: settled in 1.7.
+  `--spike-magnify` flag stays as a test aid until 2.2 replaces it.
+  **Found + fixed:** minimizing the only window made Windows focus the taskbar; in auto-hide mode a
+  focused taskbar slides up over the dock (and steals the next click — it opened Search). Minimize
+  now picks the successor itself (next app window, else desktop) + `SW_SHOWMINNOACTIVE`. Since the
+  taskbar can also get focus in ways we can't undo (closing Search/Start), **user decision: default is
+  now hide completely** (`--auto-hide-taskbar` keeps the old mode; edge guard only there).
+  **Found + fixed:** a slow-exiting dock's watchdog "restored" from the *next* dock's saved file, so
+  when that dock was killed nobody restored → taskbar left hidden. The file now records its owner PID
+  (`<state> <pid>`); watchdogs only act on their own dock's file. Tested: overlapping instances,
+  quit→restart→kill ×3, panic hook alone, kill dock+watchdog → `--restore-taskbar`.
+  One unexplained budget outlier (2.4% CPU, GPU 0.07% — the dock was redrawing; likely real mouse
+  activity over it); not reproducible in 6 runs incl. identical conditions. Phase 1 complete.

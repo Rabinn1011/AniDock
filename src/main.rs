@@ -1,118 +1,627 @@
-// Kiradock — Phase 0.3: a blank native Win32 window.
+// Kiradock — Phase 1.8: pinned + running apps; click to launch / focus / minimize / cycle. The bar reserves the bottom edge, moves the real taskbar aside, and
+// a panic hook + watchdog process put the taskbar back even if the dock crashes.
+//
+// Flags:  --auto-hide-taskbar  only auto-hide the real taskbar (default: hide it completely)
+//         --restore-taskbar  undo a previous run that died without restoring, then exit
+//         --debug-windows    show the tracked-window list (overlay + console)
+//         --watchdog <pid>   (internal) the crash watchdog; started by the dock itself
+//         --spike-magnify    (1.9 spike) draw the hovered icon magnified, outline the window
+//         --test-panic       (debug builds only) panic inside the window procedure after 2 s
 //
 // In debug builds we keep the console window so `println!` logs are visible.
 // In release builds the "windows" subsystem means no console pops up.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::CreateSolidBrush;
+mod appbar; // src/appbar.rs
+mod config; // src/config.rs
+mod debug_overlay; // src/debug_overlay.rs
+mod dock; // src/dock.rs
+mod edge_guard; // src/edge_guard.rs
+mod icons; // src/icons.rs
+mod pins; // src/pins.rs
+mod render; // src/render.rs
+mod taskbar; // src/taskbar.rs
+mod tracker; // src/tracker.rs
+mod watchdog; // src/watchdog.rs
+mod winops; // src/winops.rs
+
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::time::Duration;
+
+use dock::{Change, Dock};
+use render::Renderer;
+use tracker::Tracker;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
+};
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+};
+use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Shell::ABN_POSCHANGED;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Result, w};
+use windows::core::{BOOL, Result, w};
 
-/// Window size in "logical" pixels (what it would be at 100% display scaling).
-const LOGICAL_WIDTH: i32 = 640;
-const LOGICAL_HEIGHT: i32 = 160;
+/// Gap above and below the bar inside the reserved strip (logical pixels). Bar height and
+/// headroom live in dock.rs.
+const GAP: i32 = 4;
+
+// The window procedure is a plain function Windows calls, so it can't receive our state as an
+// argument. Thread-locals are the simple way to share it: only the UI thread touches them.
+// `RefCell`/`Cell` allow changing them at runtime (borrowing is checked by Rust).
+thread_local! {
+    static RENDERER: RefCell<Option<Renderer>> = const { RefCell::new(None) };
+    static TRACKER: RefCell<Option<Tracker>> = const { RefCell::new(None) };
+    static DOCK: RefCell<Dock> = RefCell::new(Dock::default());
+    /// Guards against re-entering layout: talking to the shell can deliver messages to us
+    /// while we're still in the middle of positioning.
+    static IN_LAYOUT: Cell<bool> = const { Cell::new(false) };
+    /// Where the bar was last placed (x, y, width, height, dpi), to skip no-op relayouts.
+    static LAST_PLACEMENT: Cell<(i32, i32, i32, i32, u32)> = const { Cell::new((0, 0, 0, 0, 0)) };
+    /// We asked Windows for a WM_MOUSELEAVE (it's one-shot: re-ask after each one).
+    static TRACKING_MOUSE: Cell<bool> = const { Cell::new(false) };
+    /// Icon the left button went down on; the click only counts if it comes up on the same one.
+    static PRESSED: Cell<Option<usize>> = const { Cell::new(None) };
+    /// The window region last set (physical px rects), to skip setting an identical one.
+    static LAST_REGION: RefCell<Vec<RECT>> = const { RefCell::new(Vec::new()) };
+    /// A "redraw later" message is already queued.
+    static REDRAW_PENDING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Our window handle, readable from the Ctrl+C handler (which runs on another thread).
+/// Window handles aren't thread-safe types in Rust, so we store the raw number.
+static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
+
+/// Set once WM_DESTROY has finished cleaning up (the console handler waits for it).
+static CLEANED_UP: AtomicBool = AtomicBool::new(false);
+
+/// ID of the "TaskbarCreated" message, which Explorer broadcasts when it (re)starts.
+/// Registered messages get their number at runtime, so it can't be a `const`.
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+/// ID of the "SHELLHOOK" message: a window was created/destroyed/activated/retitled...
+static SHELL_HOOK: AtomicU32 = AtomicU32::new(0);
+
+/// "The mouse left the window" (asked for with `TrackMouseEvent`). It's defined in the
+/// windows crate's UI::Controls module, which we don't otherwise need, so spelled out here.
+/// (Careful in `match`: an unknown name there silently becomes a catch-all variable.)
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// Mouse-message wparam flag: Shift was held (from the SystemServices module, not otherwise
+/// needed).
+const MK_SHIFT: usize = 0x0004;
+
+/// Posted to ourselves to redraw once whatever is running now has finished (see `redraw`).
+const REDRAW_LATER_MSG: u32 = WM_APP + 2;
+/// Same for a re-layout that couldn't resize the surface because it was mid-paint.
+const RELAYOUT_LATER_MSG: u32 = WM_APP + 3;
+
+/// Timer ID for `--test-panic`.
+#[cfg(debug_assertions)]
+const TEST_PANIC_TIMER: usize = 1;
 
 fn main() -> Result<()> {
-    // Tell Windows we handle DPI scaling ourselves, per monitor. Without this, Windows
-    // bitmap-stretches our window on high-DPI screens and everything looks blurry.
-    // Must happen before any window is created.
-    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)? };
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--restore-taskbar") {
+        if taskbar::restore_saved() {
+            println!("Taskbar setting restored.");
+        } else {
+            println!("Nothing saved to restore (taskbar windows re-shown anyway).");
+        }
+        return Ok(());
+    }
+    if let Some(i) = args.iter().position(|a| a == "--watchdog") {
+        if let Some(pid) = args.get(i + 1).and_then(|p| p.parse().ok()) {
+            watchdog::run(pid);
+        }
+        return Ok(());
+    }
+    // Default: hide the taskbar completely. Auto-hide alone lets Windows pop the taskbar up
+    // over the dock whenever it gets focus (closing Search/Start, closing the last window) —
+    // found in 1.9; user chose hide-completely as the default, now that 1.4's crash safety
+    // brings the taskbar back if we die.
+    let mode = if args.iter().any(|a| a == "--auto-hide-taskbar") {
+        taskbar::Mode::AutoHide
+    } else {
+        taskbar::Mode::Hidden
+    };
 
-    // `unsafe` = "I promise this call is used correctly". Rust can't check Win32 C APIs,
-    // so every raw Windows call lives inside an unsafe block.
+    // If any Rust code panics (on any thread): put the taskbar back, release our screen edge,
+    // let the default hook print the error (`take_hook` hands it to us), then end the process.
+    //
+    // Why end it ourselves: a panic inside `wndproc` can't unwind into Windows, so Rust would
+    // abort — and an aborted process is held frozen by Windows Error Reporting for several
+    // seconds (dead bar stuck on screen). `TerminateProcess` exits at once and skips DLL
+    // shutdown code, which can't hang. 101 is Rust's usual "panicked" exit code.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        taskbar::restore();
+        let raw = MAIN_HWND.load(Ordering::SeqCst);
+        if raw != 0 {
+            appbar::unregister(HWND(raw as *mut _));
+        }
+        default_hook(info);
+        unsafe {
+            let _ = TerminateProcess(GetCurrentProcess(), 101);
+        }
+    }));
+    // Safety net for crashes a panic hook can't see (killed, access violation...). Started
+    // before we touch the taskbar, so there's no window where we've changed it unguarded.
+    watchdog::spawn();
+
     unsafe {
-        let instance = GetModuleHandleW(None)?; // handle to our own .exe
+        // The shell's icon APIs are COM objects, which need COM set up on this thread.
+        // "Apartment threaded" = the usual mode for a UI thread.
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
 
-        // 1) Register a window class: a template describing how our windows behave.
-        //    `w!` makes a UTF-16 string literal, which is what Windows "W" APIs expect.
-        let class_name = w!("KiradockWindow");
+        // Handle DPI scaling ourselves, per monitor (otherwise Windows blurs us on high-DPI).
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
+
+        let instance = GetModuleHandleW(None)?;
+        let class_name = w!("KiradockBar");
         let wc = WNDCLASSW {
             hInstance: instance.into(),
             lpszClassName: class_name,
-            lpfnWndProc: Some(wndproc), // the function that receives this window's messages
+            lpfnWndProc: Some(wndproc),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            // Background colour, as 0x00BBGGRR (Windows stores colours backwards).
-            hbrBackground: CreateSolidBrush(COLORREF(0x002A_1E1E)),
-            style: CS_HREDRAW | CS_VREDRAW,
-            ..Default::default() // every other field = zero/empty
+            ..Default::default() // no background brush: the GPU draws everything
         };
         if RegisterClassW(&wc) == 0 {
             return Err(windows::core::Error::from_thread());
         }
 
-        // 2) Create the window (at 100% size first; we rescale for the monitor's DPI below).
+        // A dock-style window:
+        //  WS_POPUP                  no title bar or borders
+        //  WS_EX_NOREDIRECTIONBITMAP no classic window surface; DirectComposition provides it
+        //  WS_EX_TOOLWINDOW          doesn't appear in Alt+Tab or the taskbar
+        //  WS_EX_TOPMOST             stays above normal windows
+        //  WS_EX_NOACTIVATE          clicking it doesn't steal focus from your app
         let hwnd = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
+            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class_name,
             w!("Kiradock"),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            LOGICAL_WIDTH,
-            LOGICAL_HEIGHT,
-            None,                   // no parent window
-            None,                   // no menu
-            Some(instance.into()),  // which module owns it
-            None,                   // no extra creation data
-        )?;
-
-        // 3) Scale to the monitor's DPI. 96 DPI = 100% scaling; 144 = 150%, etc.
-        let dpi = GetDpiForWindow(hwnd) as i32;
-        SetWindowPos(
-            hwnd,
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0, // real size is set by `layout`
             None,
-            0,
-            0,
-            LOGICAL_WIDTH * dpi / 96,
-            LOGICAL_HEIGHT * dpi / 96,
-            SWP_NOMOVE | SWP_NOZORDER,
+            None,
+            Some(instance.into()),
+            None,
         )?;
-        println!("Kiradock window created (DPI {dpi}, scale {}%)", dpi * 100 / 96);
+        MAIN_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
 
-        // 4) The message loop. GetMessageW *sleeps* until Windows has something for us
-        //    (mouse, keyboard, repaint, close...). That's why an idle window uses ~0% CPU —
-        //    the whole dock will follow the same rule: no work unless something happens.
+        // Ctrl+C / closing the console: close the window properly so the edge reservation is
+        // released, instead of being killed mid-way.
+        SetConsoleCtrlHandler(Some(on_console_ctrl), true)?;
+
+        TASKBAR_CREATED.store(
+            RegisterWindowMessageW(w!("TaskbarCreated")),
+            Ordering::SeqCst,
+        );
+
+        // Move the real taskbar aside *before* claiming the edge, so our first layout already
+        // gets the bottom of the screen. (If it settles later, ABN_POSCHANGED re-lays us out.)
+        taskbar::take_over(mode);
+        // Auto-hide mode: block the taskbar's edge reveal (see edge_guard.rs). Hidden mode
+        // doesn't need it — there's nothing left to reveal.
+        if mode == taskbar::Mode::AutoHide
+            && let Err(e) = edge_guard::create(hwnd)
+        {
+            eprintln!("edge guard failed ({e}); taskbar may pop up at the screen edge");
+        }
+
+        if !appbar::register(hwnd) {
+            let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
+            return Err(windows::core::Error::from_thread());
+        }
+
+        // Pins and open apps first: the bar's width depends on how many there are.
+        let config = config::load_or_create();
+        SHELL_HOOK.store(tracker::shell_hook_msg(), Ordering::SeqCst);
+        let tracker = Tracker::new(hwnd);
+        DOCK.with(|d| {
+            let mut dock = d.borrow_mut();
+            dock.set_pins(config.pinned);
+            dock.spike_magnify = args.iter().any(|a| a == "--spike-magnify");
+            dock.update(&tracker);
+        });
+
+        // Reserve the edge, place the bar, then create the renderer and draw once.
+        let dpi = GetDpiForWindow(hwnd);
+        let (width, height, _) = layout(hwnd, dpi)?;
+        let renderer = Renderer::new(hwnd, width as u32, height as u32, dpi as f32)?;
+        RENDERER.with(|r| *r.borrow_mut() = Some(renderer));
+        redraw();
+
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+
+        // The overlay is a dev tool, so failing to create it shouldn't stop the dock.
+        if args.iter().any(|a| a == "--debug-windows") {
+            match debug_overlay::create() {
+                Ok(()) => debug_overlay::update(&tracker),
+                Err(e) => eprintln!("debug overlay failed: {e}"),
+            }
+        }
+        TRACKER.with(|t| *t.borrow_mut() = Some(tracker));
+        #[cfg(debug_assertions)]
+        if args.iter().any(|a| a == "--test-panic") {
+            SetTimer(Some(hwnd), TEST_PANIC_TIMER, 2000, None);
+        }
+        println!(
+            "Kiradock bar up: {width}x{height}px at DPI {dpi}, taskbar {mode:?}. Right-click or Ctrl+C to quit."
+        );
+
+        // Message loop: sleeps until Windows has something for us → ~0% CPU when idle.
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg); // turns key presses into character messages
-            DispatchMessageW(&msg); // hands the message to wndproc below
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
     }
     Ok(())
 }
 
-/// The window procedure: Windows calls this for every message sent to our window.
-/// `extern "system"` = use the Windows calling convention so C code can call it.
+/// Reserve the bottom strip (bar + gap above and below) and place our window over it.
+///
+/// The window is deliberately bigger than the strip we reserve (1.9 spike, option "one tall
+/// window"): full monitor width, and `HEADROOM` taller than the bar, so magnified icons can
+/// grow up and out without being cut off. Only the strip is reserved — the AppBar API takes
+/// whatever rectangle we give it, regardless of our window's real size — so maximized windows
+/// still stop at the strip. The extra area is transparent, and the window region (set in
+/// `redraw`) makes it click-through.
+///
+/// A fixed-size window also means opening/closing apps never resizes the GPU surface.
+/// Returns the window size in physical pixels, and whether its placement changed.
+fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
+    let scale = |v: f32| (v * dpi as f32 / 96.0).round() as i32;
+    let bar_height = scale(dock::BAR_HEIGHT);
+    let gap = scale(GAP as f32);
+
+    let strip = appbar::reserve_bottom(hwnd, bar_height + 2 * gap);
+    let bar_bottom = strip.bottom - gap;
+    let height = bar_height + scale(dock::HEADROOM);
+    let (x, y, width) = (strip.left, bar_bottom - height, strip.right - strip.left);
+    let moved = LAST_PLACEMENT.replace((x, y, width, height, dpi)) != (x, y, width, height, dpi);
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )?;
+    }
+    if moved {
+        LAST_REGION.with(|r| r.borrow_mut().clear()); // force the region to be re-set
+    }
+    // The guard fills the gap under the bar, full width, down to the screen edge.
+    edge_guard::place(RECT {
+        top: bar_bottom,
+        ..strip
+    });
+    Ok((width, height, moved))
+}
+
+/// Re-run layout after something changed (taskbar moved, resolution or scaling changed,
+/// apps opened/closed). If the bar's placement changed, resize the surface and redraw.
+/// Returns whether it did.
+///
+/// The no-change check matters: Explorer sends a burst of ABN_POSCHANGED while the taskbar
+/// animates (e.g. right after we switch on auto-hide), and redrawing for each one showed up
+/// as idle CPU.
+fn relayout(hwnd: HWND, dpi: u32) -> bool {
+    if IN_LAYOUT.get() {
+        return false;
+    }
+    IN_LAYOUT.set(true);
+    let redrawn = match layout(hwnd, dpi) {
+        Ok((_, _, false)) => false, // same place, same size: nothing to do
+        Ok((width, height, true)) => {
+            // Borrow the renderer only after layout is done (it can trigger nested messages).
+            // If it's busy (we were re-entered mid-paint), forget the placement and retry
+            // once the paint is over.
+            let resized = RENDERER.with(|r| {
+                let Ok(mut r) = r.try_borrow_mut() else {
+                    return false;
+                };
+                if let Some(renderer) = r.as_mut()
+                    && let Err(e) = renderer.resize(width as u32, height as u32, dpi as f32)
+                {
+                    eprintln!("resize failed: {e}");
+                }
+                true
+            });
+            if resized {
+                redraw();
+            } else {
+                LAST_PLACEMENT.set((0, 0, 0, 0, 0));
+                unsafe {
+                    let _ = PostMessageW(Some(hwnd), RELAYOUT_LATER_MSG, WPARAM(0), LPARAM(0));
+                }
+            }
+            resized
+        }
+        Err(e) => {
+            eprintln!("layout failed: {e}");
+            false
+        }
+    };
+    IN_LAYOUT.set(false);
+    redrawn
+}
+
+/// Which icon is under the mouse? `lparam` of a mouse message holds the position in physical
+/// pixels relative to our window: x in the low 16 bits, y in the high 16 (signed).
+fn icon_at(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
+    let x_physical = (lparam.0 & 0xFFFF) as i16 as f32;
+    let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
+    let x = x_physical * 96.0 / dpi; // logical px from the window's left edge
+    // `try_borrow`: if we got here re-entrantly while the dock is busy, just say "nothing".
+    DOCK.with(|d| d.try_borrow().ok()?.hit_test(x))
+}
+
+/// Update the hover highlight; redraw only if it moved to a different icon.
+fn set_hover(_hwnd: HWND, hovered: Option<usize>) {
+    let changed = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.set_hovered(hovered)));
+    if changed {
+        redraw();
+    }
+}
+
+/// Draw the bar with its current icons.
+///
+/// Re-entrancy: painting can call into the shell (icon loading), and some Windows calls run
+/// a message loop inside — so this can be reached while RENDERER or DOCK is already borrowed
+/// further up the stack. `try_borrow` instead of `borrow` turns that from a panic into "busy":
+/// we then post ourselves a message and redraw once the current work has finished.
+fn redraw() {
+    let drawn = RENDERER.with(|r| {
+        let r = r.try_borrow().ok()?;
+        let Some(renderer) = r.as_ref() else {
+            return Some(Ok(())); // not created yet (startup): the first draw comes later
+        };
+        DOCK.with(|d| {
+            let mut dock = d.try_borrow_mut().ok()?;
+            Some(renderer.draw_with(|dc, size| dock.paint(dc, size)))
+        })
+    });
+    match drawn {
+        Some(Ok(())) => update_region(),
+        Some(Err(e)) => eprintln!("redraw failed: {e}"),
+        None => {
+            if !REDRAW_PENDING.replace(true) {
+                let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+                unsafe {
+                    let _ = PostMessageW(Some(hwnd), REDRAW_LATER_MSG, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
+    }
+}
+
+/// Make only the dock's "hot" parts (bar + magnified icon) take mouse input; the rest of our
+/// tall window lets clicks through to whatever is behind it.
+///
+/// A window region is a shape Windows uses for hit-testing (and, for classic windows,
+/// drawing). Regions are in physical pixels relative to the window. Once set, Windows owns the
+/// region object (we must not delete it).
+fn update_region() {
+    let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    let Some(rects) = DOCK.with(|d| Some(d.try_borrow().ok()?.hot_rects())) else {
+        return;
+    };
+    let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
+    let px = |v: f32| (v * dpi / 96.0).round() as i32;
+    let rects: Vec<RECT> = rects
+        .iter()
+        .map(|r| RECT {
+            left: px(r.left),
+            top: px(r.top),
+            right: px(r.right),
+            bottom: px(r.bottom),
+        })
+        .collect();
+    let unchanged = LAST_REGION.with(|last| {
+        let mut last = last.borrow_mut();
+        let same = *last == rects;
+        *last = rects.clone();
+        same
+    });
+    if unchanged {
+        return;
+    }
+    let started = std::time::Instant::now();
+    unsafe {
+        let region = CreateRectRgn(0, 0, 0, 0);
+        for r in &rects {
+            let part = CreateRectRgn(r.left, r.top, r.right, r.bottom);
+            CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
+            let _ = DeleteObject(part.into());
+        }
+        // `false` = don't repaint: DirectComposition draws us, not WM_PAINT.
+        SetWindowRgn(hwnd, Some(region), false);
+    }
+    if cfg!(debug_assertions) && rects.len() > 1 {
+        eprintln!("region: {} rects in {:?}", rects.len(), started.elapsed());
+    }
+}
+
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         match msg {
-            // Window was closed → tell the message loop to finish (GetMessageW returns false).
+            // Explorer restarted: the new taskbar starts visible and has forgotten every
+            // appbar, so claim our edge again and re-apply auto-hide / hide.
+            m if m != 0 && m == TASKBAR_CREATED.load(Ordering::SeqCst) => {
+                println!("Explorer restarted; re-applying.");
+                taskbar::apply();
+                appbar::register(hwnd);
+                relayout(hwnd, GetDpiForWindow(hwnd));
+                LRESULT(0)
+            }
+            // The shell says something changed on our edge (e.g. the taskbar moved/resized).
+            appbar::CALLBACK_MSG => {
+                if wparam.0 as u32 == ABN_POSCHANGED {
+                    relayout(hwnd, GetDpiForWindow(hwnd));
+                }
+                LRESULT(0)
+            }
+            // Screen resolution changed.
+            WM_DISPLAYCHANGE => {
+                relayout(hwnd, GetDpiForWindow(hwnd));
+                LRESULT(0)
+            }
+            // Scaling changed (Settings → Display → Scale). New DPI = low 16 bits of wparam.
+            WM_DPICHANGED => {
+                relayout(hwnd, (wparam.0 & 0xFFFF) as u32);
+                LRESULT(0)
+            }
+            // Appbars are asked to tell the shell when they move or get activated.
+            WM_WINDOWPOSCHANGED => {
+                appbar::notify_moved(hwnd);
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            WM_ACTIVATE => {
+                appbar::notify_activated(hwnd);
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            // A window was created/destroyed/activated/retitled: re-scan, redraw if changed.
+            m if m != 0 && m == SHELL_HOOK.load(Ordering::SeqCst) => {
+                // Busy further up the stack (we were re-entered)? Handle this event again
+                // once that's done, rather than panicking on a double borrow.
+                let busy = TRACKER.with(|t| t.try_borrow_mut().is_err())
+                    || DOCK.with(|d| d.try_borrow_mut().is_err());
+                if busy {
+                    let _ = PostMessageW(Some(hwnd), msg, wparam, lparam);
+                    return LRESULT(0);
+                }
+                let change = TRACKER.with(|t| {
+                    let mut t = t.borrow_mut();
+                    let Some(tracker) = t.as_mut() else {
+                        return Change::None;
+                    };
+                    if !tracker.sync() {
+                        return Change::None;
+                    }
+                    debug_overlay::update(tracker);
+                    DOCK.with(|d| d.borrow_mut().update(tracker))
+                });
+                // The window no longer changes size with the icons (it spans the monitor), so
+                // a different set of apps is just a redraw (which also updates the region).
+                if change != Change::None {
+                    redraw();
+                }
+                LRESULT(0)
+            }
+            // `--test-panic`: crash on purpose to test the restore paths (debug builds only;
+            // `#[cfg]` removes this match arm from release builds entirely).
+            #[cfg(debug_assertions)]
+            WM_TIMER if wparam.0 == TEST_PANIC_TIMER => panic!("--test-panic"),
+            // Mouse over the bar: highlight the icon under it.
+            WM_MOUSEMOVE => {
+                if !TRACKING_MOUSE.get() {
+                    // Ask for one WM_MOUSELEAVE when the mouse leaves our window.
+                    let mut tme = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    TRACKING_MOUSE.set(TrackMouseEvent(&mut tme).is_ok());
+                }
+                set_hover(hwnd, icon_at(hwnd, lparam));
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                TRACKING_MOUSE.set(false);
+                PRESSED.set(None);
+                set_hover(hwnd, None);
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                PRESSED.set(icon_at(hwnd, lparam));
+                LRESULT(0)
+            }
+            // Act on release, like the Windows taskbar (lets you change your mind by
+            // dragging off the icon before letting go).
+            WM_LBUTTONUP => {
+                let at = icon_at(hwnd, lparam);
+                if let Some(i) = at
+                    && PRESSED.take() == Some(i)
+                {
+                    // Shift+click = new instance, as on the Windows taskbar.
+                    let shift = wparam.0 & MK_SHIFT != 0;
+                    // Decide while borrowing the dock, act after the borrow ends.
+                    let action = DOCK.with(|d| d.try_borrow().ok()?.click(i, shift));
+                    if let Some(action) = action {
+                        winops::perform(action);
+                    }
+                }
+                LRESULT(0)
+            }
+            RELAYOUT_LATER_MSG => {
+                relayout(hwnd, GetDpiForWindow(hwnd));
+                LRESULT(0)
+            }
+            REDRAW_LATER_MSG => {
+                REDRAW_PENDING.set(false);
+                redraw();
+                LRESULT(0)
+            }
+            // Temporary way to quit until we have a menu.
+            WM_RBUTTONUP => {
+                let _ = DestroyWindow(hwnd);
+                LRESULT(0)
+            }
+            // Logging off / shutting down: we may not get WM_DESTROY, so restore now.
+            WM_ENDSESSION => {
+                if wparam.0 != 0 {
+                    appbar::unregister(hwnd);
+                    taskbar::restore();
+                }
+                LRESULT(0)
+            }
             WM_DESTROY => {
+                appbar::unregister(hwnd); // give the screen edge back first
+                taskbar::restore(); // then the user's own taskbar setting
+                // Then release GPU objects (if busy, they're freed when the thread ends).
+                RENDERER.with(|r| r.try_borrow_mut().map(|mut r| r.take()).ok());
+                CLEANED_UP.store(true, Ordering::SeqCst);
                 PostQuitMessage(0);
                 LRESULT(0)
             }
-            // Window was dragged to a monitor with a different scaling. Windows suggests a
-            // new rect (in lparam) that keeps the window the same physical size — use it.
-            WM_DPICHANGED => {
-                let suggested = &*(lparam.0 as *const RECT);
-                let _ = SetWindowPos(
-                    hwnd,
-                    None,
-                    suggested.left,
-                    suggested.top,
-                    suggested.right - suggested.left,
-                    suggested.bottom - suggested.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-                LRESULT(0)
-            }
-            // Everything else: let Windows do the default behaviour (move, resize, paint bg...).
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }
     }
+}
+
+/// Runs on a separate thread when Ctrl+C is pressed or the console is closed.
+/// We ask the UI thread to close the window (unregister appbar, restore taskbar) and wait for
+/// it: when the console window is closed, Windows kills us as soon as this returns.
+unsafe extern "system" fn on_console_ctrl(_ctrl_type: u32) -> BOOL {
+    let raw = MAIN_HWND.load(Ordering::SeqCst);
+    if raw != 0 {
+        let hwnd = HWND(raw as *mut _);
+        unsafe {
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        for _ in 0..200 {
+            if CLEANED_UP.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    taskbar::restore(); // no-op if the UI thread already did it
+    true.into()
 }

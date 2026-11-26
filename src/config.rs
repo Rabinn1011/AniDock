@@ -1,0 +1,108 @@
+//! User config: `%APPDATA%\Kiradock\config.toml`.
+//!
+//! TOML is a simple "key = value" text format meant to be edited by hand. `serde` turns it into
+//! the Rust structs below (and back): `#[derive(Serialize, Deserialize)]` writes that
+//! conversion code for us at compile time.
+//!
+//! First run (no file yet): the user's Windows taskbar pins are imported and the file is
+//! written. A file that fails to parse is never overwritten — we log why and run without it,
+//! so a typo can't wipe the user's config.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::pins;
+
+#[derive(Serialize, Deserialize, Default, Debug)]
+pub struct Config {
+    /// Pinned apps, shown first in the dock, in this order.
+    #[serde(default)]
+    pub pinned: Vec<Pin>,
+}
+
+/// One pinned app. Only `name` plus one of `shortcut` / `exe` is required.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Pin {
+    pub name: String,
+    /// A .lnk in `%APPDATA%\Kiradock\pins` (or a full path). Used to launch the app and as its
+    /// icon; handles arguments, working folder and Store apps for free.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub shortcut: String,
+    /// AppUserModelID: links running windows to this pin.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub app_id: String,
+    /// Program path: matches windows that have no AppUserModelID; launched if no shortcut.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub exe: String,
+    /// Command-line arguments when launching `exe` (ignored when there's a shortcut).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub args: String,
+}
+
+impl Pin {
+    /// Full path of the shortcut, if any (relative names live in the pins folder).
+    pub fn shortcut_path(&self) -> Option<PathBuf> {
+        if self.shortcut.is_empty() {
+            return None;
+        }
+        let path = PathBuf::from(&self.shortcut);
+        Some(if path.is_absolute() {
+            path
+        } else {
+            pins_dir()?.join(path)
+        })
+    }
+}
+
+/// `%APPDATA%\Kiradock` — roaming app data, the usual home for user settings.
+pub fn config_dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Kiradock"))
+}
+
+pub fn pins_dir() -> Option<PathBuf> {
+    Some(config_dir()?.join("pins"))
+}
+
+const HEADER: &str = "\
+# Kiradock config. Edit while Kiradock is closed (live reload comes later).
+#
+# [[pinned]] entries are shown first in the dock, in this order. Each needs a `name` and a
+# `shortcut` (a .lnk in the pins folder next to this file) or an `exe`. `app_id` / `exe` are
+# how running windows are matched to a pin.
+
+";
+
+/// Load the config, creating it (with the user's Windows pins) on first run.
+pub fn load_or_create() -> Config {
+    let Some(path) = config_dir().map(|d| d.join("config.toml")) else {
+        return Config::default();
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(text) => toml::from_str(&text).unwrap_or_else(|e| {
+            eprintln!("{} has an error, running without it:\n{e}", path.display());
+            Config::default()
+        }),
+        // Missing file = first run. (Any other read error: don't touch the file.)
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let config = Config {
+                pinned: pins::import_windows_pins(),
+            };
+            if let Err(e) = save(&config) {
+                eprintln!("couldn't write {}: {e}", path.display());
+            }
+            config
+        }
+        Err(e) => {
+            eprintln!("couldn't read {}: {e}", path.display());
+            Config::default()
+        }
+    }
+}
+
+fn save(config: &Config) -> std::io::Result<()> {
+    let dir = config_dir().ok_or(std::io::ErrorKind::NotFound)?;
+    std::fs::create_dir_all(&dir)?;
+    let body = toml::to_string_pretty(config).map_err(std::io::Error::other)?;
+    std::fs::write(dir.join("config.toml"), format!("{HEADER}{body}"))
+}
