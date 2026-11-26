@@ -134,10 +134,11 @@ impl AppGroup {
         // the same program — e.g. VS Code and File Explorer windows don't advertise one.
         // Windows *with* one only match by ID, so a web app running on a browser's exe
         // doesn't get folded into the browser's pin.
-        self.pin.is_some()
-            && is_path_id(&win.app_id)
-            && !self.exe_path.is_empty()
-            && self.exe_path.to_lowercase() == win.app_id
+        is_path_id(&win.app_id)
+            && self
+                .pin
+                .as_ref()
+                .is_some_and(|pin| pin_runs(pin, &win.app_id))
     }
 
     /// What to run for a launch click: the pin's shortcut, else its exe, else (running,
@@ -220,6 +221,57 @@ impl Default for Dock {
             spread: 0.0,
         }
     }
+}
+
+/// Does launching `pin` run the program `exe` (a lowercased full path, as in window app IDs)?
+///
+/// Usually that's just the pin's own exe. Apps installed with Squirrel (Discord, Slack, ...)
+/// are pinned as a launcher instead: `<folder>\Update.exe --processStart Discord.exe`, which
+/// starts `<folder>\app-<version>\Discord.exe` — the version folder changes with every
+/// update, so match the pattern rather than a fixed path. (Found in 2.2: a running Discord
+/// showed up as a second icon next to its pin.) Deliberately narrow: a looser rule such as
+/// "any exe under the pin's folder" would let File Explorer's pin (C:\Windows) claim half
+/// the system's programs.
+fn pin_runs(pin: &Pin, exe: &str) -> bool {
+    use std::path::Path;
+    let pin_exe = pin.exe.to_lowercase();
+    if pin_exe.is_empty() {
+        return false;
+    }
+    if pin_exe == exe {
+        return true;
+    }
+    let launcher = Path::new(&pin_exe);
+    if launcher.file_name().is_none_or(|name| name != "update.exe") {
+        return false;
+    }
+    let Some(target) = squirrel_target(&pin.args) else {
+        return false;
+    };
+    // `exe` must be <launcher folder>\app-<something>\<target>.
+    let exe = Path::new(exe);
+    let version_dir = exe.parent();
+    exe.file_name().is_some_and(|name| name == target.as_str())
+        && version_dir
+            .and_then(Path::file_name)
+            .and_then(|d| d.to_str())
+            .is_some_and(|d| d.starts_with("app-"))
+        && version_dir.and_then(Path::parent) == launcher.parent()
+}
+
+/// The program named by `--processStart <name>` (or `--processStart=<name>`) in a Squirrel
+/// launcher's arguments, lowercased and without quotes.
+fn squirrel_target(args: &str) -> Option<String> {
+    let mut words = args.split_whitespace();
+    while let Some(word) = words.next() {
+        let value = match word.split_once('=') {
+            Some((flag, value)) if flag.eq_ignore_ascii_case("--processStart") => value,
+            _ if word.eq_ignore_ascii_case("--processStart") => words.next()?,
+            _ => continue,
+        };
+        return Some(value.trim_matches('"').to_lowercase());
+    }
+    None
 }
 
 /// How strongly an icon `d` px from the pointer is magnified: 1 right under it, fading to
@@ -807,6 +859,51 @@ mod tests {
             assert_eq!(p.left, g.x.value());
         }
         assert_eq!(dock.spread, 0.0);
+    }
+
+    #[test]
+    fn squirrel_pins_match_their_versioned_app() {
+        let discord = Pin {
+            name: "Discord".into(),
+            exe: r"C:\Users\u\AppData\Local\Discord\Update.exe".into(),
+            args: "--processStart Discord.exe".into(),
+            ..Default::default()
+        };
+        let local = r"c:\users\u\appdata\local";
+        assert!(pin_runs(
+            &discord,
+            &format!(r"{local}\discord\app-1.0.9270\discord.exe")
+        ));
+        assert!(pin_runs(&discord, &format!(r"{local}\discord\update.exe")));
+        // Not: another program, another app's folder, or outside a version folder.
+        assert!(!pin_runs(
+            &discord,
+            &format!(r"{local}\discord\app-1.0.9270\other.exe")
+        ));
+        assert!(!pin_runs(
+            &discord,
+            &format!(r"{local}\slack\app-4.0\discord.exe")
+        ));
+        assert!(!pin_runs(
+            &discord,
+            &format!(r"{local}\discord\discord.exe")
+        ));
+        assert_eq!(
+            squirrel_target(r#"--processStart "Slack.exe""#).as_deref(),
+            Some("slack.exe")
+        );
+        assert_eq!(
+            squirrel_target("--processStart=Teams.exe").as_deref(),
+            Some("teams.exe")
+        );
+        assert_eq!(squirrel_target("--other x"), None);
+        // An ordinary pin still matches only its own exe.
+        let explorer = Pin {
+            exe: r"C:\WINDOWS\explorer.exe".into(),
+            ..Default::default()
+        };
+        assert!(pin_runs(&explorer, r"c:\windows\explorer.exe"));
+        assert!(!pin_runs(&explorer, r"c:\windows\system32\notepad.exe"));
     }
 
     #[test]

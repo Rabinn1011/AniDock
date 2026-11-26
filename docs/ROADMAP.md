@@ -37,6 +37,8 @@ in the phase's "Budget check" line.
 ## Phase 2 — Dock feel
 - ✅ 2.1 Spring + tween animation core; on-demand frame loop (zero frames when idle)
 - ✅ 2.2 macOS-style magnification (distance falloff, neighbours spread smoothly)
+- ☐ 2.3 Hover cloud trail: small original manga-style puffs trailing the pointer on horizontal sweeps
+  (tiny fixed-capacity puff pool; Phase 6.3 grows it into the full FX core). Fix Discord pin matching first.
 - ☐ 2.4 Launch bounce, window open/close icon animations (theme-neutral)
 - ☐ 2.5 Drag to reorder pinned icons; drag off to unpin
 - ☐ 2.6 Right-click menu per icon: pin/unpin, close window(s), new window
@@ -240,3 +242,8 @@ Repo stays **private** until this milestone is done.
   (window↔pin matching, unverified since 1.8). Testing note: PowerShell's `Start-Process -PassThru`
   objects misreport `HasExited`/`WaitForExit` — poll `Get-Process -Id`.
   Budget: 16.4 + 1.1 MB, idle CPU 0%, GPU 0%, exe 0.61 MB. Next: 2.4.
+- 2026-11-27 — Fixed Discord pin matching (`pin_runs` in `dock.rs`): Discord's window has no AppUserModelID
+  and runs `<folder>/app-<version>/Discord.exe`, while the pin is the Squirrel launcher `Update.exe
+  --processStart Discord.exe`. Pins on a Squirrel `Update.exe` now match `<same folder>/app-*/<target>`
+  (narrow on purpose; covers Slack etc. too). Unit-tested; live: Discord pin shows its running pill,
+  no duplicate icon. Next: 2.3 cloud trail.
