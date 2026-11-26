@@ -17,7 +17,8 @@ always-running process.
 ## 2. Goals
 
 1. Replace the Windows taskbar with a dock: pinned apps + open windows, macOS-style
-   magnification on hover with smooth spring physics.
+   magnification on hover with smooth spring physics. Icons only (no app-name labels), with a
+   Windows-style indicator pill under each icon: dim/short = running, accent/longer = focused.
 2. Customizable: position (bottom/top), size, theme, user-defined **sections** (e.g. "Apps",
    "Tools", "System") that hold app icons and widgets.
 3. Simple, useful widgets: CPU, RAM, network, disk, battery, clock/date, now playing, volume,

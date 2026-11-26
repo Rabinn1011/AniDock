@@ -19,7 +19,7 @@ in the phase's "Budget check" line.
 
 ## Phase 1 — Core dock shell
 - ✅ 1.1 Transparent render surface: DXGI swap chain + DirectComposition + Direct2D, draw a rounded translucent bar
-- ☐ 1.2 Register as AppBar on the bottom edge; maximized windows stop above it
+- ✅ 1.2 Register as AppBar on the bottom edge; maximized windows stop above it
 - ☐ 1.3 Get the real taskbar out of the way: **default = Windows auto-hide** (save user's original
   setting first, restore it on exit — lumabar forgot this), optional "hide completely" mode; re-apply
   after Explorer restart (`TaskbarCreated`). Test auto-hide's edge-reveal vs our bottom dock.
@@ -27,7 +27,8 @@ in the phase's "Budget check" line.
   original auto-hide setting) if the dock dies
 - ☐ 1.5 Track open windows (shell hook + `EnumWindows`, filtering rules); debug list overlay
 - ☐ 1.6 Group by AppUserModelID; fetch high-res icons; draw icons in the bar
-- ☐ 1.7 Click icon → focus / minimize / cycle windows; running indicator dots
+- ☐ 1.7 Click icon → focus / minimize / cycle windows; Windows-style indicator under each icon:
+  short dim pill = running in background, longer accent pill = focused (foreground)
 - ☐ 1.8 Pinned apps: config file, first-run import from Windows pins, launch on click
 - ☐ 1.9 Spikes: magnification overflow window strategy + click-through (Scope §6 open questions)
 - Budget check: —
@@ -35,7 +36,6 @@ in the phase's "Budget check" line.
 ## Phase 2 — Dock feel
 - ☐ 2.1 Spring + tween animation core; on-demand frame loop (zero frames when idle)
 - ☐ 2.2 macOS-style magnification (distance falloff, neighbours spread smoothly)
-- ☐ 2.3 Hover labels (app name tooltip)
 - ☐ 2.4 Launch bounce, window open/close icon animations (theme-neutral)
 - ☐ 2.5 Drag to reorder pinned icons; drag off to unpin
 - ☐ 2.6 Right-click menu per icon: pin/unpin, close window(s), new window
@@ -125,3 +125,11 @@ Repo stays **private** until this milestone is done.
 - 2026-11-26 — **Decision: GPU rendering is the default** (smooth animation matters). Switch default to
   WARP (CPU) only if RAM exceeds 40 MB or battery drain becomes noticeable: sustained idle GPU usage
   > ~0%, or Kiradock showing as a top drain in `powercfg /batteryreport`. Add GPU % to measure.ps1.
+- 2026-11-26 — 1.1 committed (718a1e2); measure.ps1 reports GPU %. 1.2 done: AppBar reserves a
+  100 px strip (bar 64 + 2×8 gap, at 125%) → work area 1020→920 while running, restored on close.
+  Force-kill test: Explorer frees a dead appbar's strip within ~1 s (good for crash safety).
+  Ctrl+C in the console now closes cleanly. Note: .NET `Screen.WorkingArea` is cached — verify
+  with raw `SystemParametersInfo(SPI_GETWORKAREA)`. Next: 1.3.
+- 2026-11-26 — Sizing: bar 56 logical px tall (Win11 taskbar = 48; extra room for hover magnify),
+  4 logical (5 px @125%) gap above/below. **Design: icons only, no app-name labels/tooltips**;
+  Windows-style open/focused indicator pill under icons. (Old 2.3 "hover labels" removed.)
