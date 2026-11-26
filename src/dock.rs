@@ -15,6 +15,7 @@ use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::core::Result;
 
+use crate::anim::{Spring, Tween, ease_out_cubic};
 use crate::config::Pin;
 use crate::icons;
 use crate::render::rgba;
@@ -47,6 +48,12 @@ const PILL_RUNNING: (u32, f32) = (0xFFFFFF, 0.45);
 const PILL_FOCUSED: (u32, f32) = (0x8AB4FF, 1.0);
 const HOVER: (u32, f32) = (0xFFFFFF, 0.10);
 
+/// Hover highlight fade time (seconds).
+const HOVER_FADE: f32 = 0.12;
+/// Spring precision for positions/sizes in logical px: a quarter pixel is invisible at any
+/// scaling, and settling sooner means fewer frames (= less CPU) at the end of each motion.
+const PX: f32 = 0.25;
+
 struct AppGroup {
     /// Identity: the pin's app ID (or exe) for pins, the windows' app ID otherwise.
     app_id: String,
@@ -60,6 +67,19 @@ struct AppGroup {
     icon: Option<ID2D1Bitmap1>,
     /// We tried loading the icon (so a missing icon isn't retried on every frame).
     icon_tried: bool,
+    /// Just created by this `update` (appears in place instead of sliding in).
+    fresh: bool,
+
+    // Animated (see anim.rs). Targets are set in `update` / `set_hovered`, values are
+    // advanced in `tick` and drawn in `paint`.
+    /// Left edge of the icon inside the bar (logical px): icons slide when others come/go.
+    x: Spring,
+    /// Indicator pill width; 0 = no pill (app not running).
+    pill_width: Spring,
+    /// Pill colour blend: 0 = "running" colour, 1 = "focused" colour.
+    pill_focus: Spring,
+    /// Hover highlight opacity, 0..1.
+    hover: Tween,
 }
 
 /// What `Dock::update` found changed.
@@ -82,6 +102,11 @@ impl AppGroup {
             last_active: None,
             icon: None,
             icon_tried: false,
+            fresh: true,
+            x: Spring::gentle(0.0, PX),
+            pill_width: Spring::snappy(0.0, PX),
+            pill_focus: Spring::snappy(0.0, 0.01),
+            hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
         }
     }
 
@@ -119,9 +144,12 @@ impl AppGroup {
     }
 }
 
-#[derive(Default)]
 pub struct Dock {
     pins: Vec<Pin>,
+    /// Animated bar width (logical px), chasing `width()`.
+    bar_width: Spring,
+    /// Set after the first `update`: the dock's initial state appears without animation.
+    started: bool,
     groups: Vec<AppGroup>,
     /// Index of the group that has the focused window, if any.
     focused: Option<usize>,
@@ -131,6 +159,21 @@ pub struct Dock {
     surface: (f32, f32),
     /// 1.9 spike: draw the hovered icon magnified above the bar.
     pub spike_magnify: bool,
+}
+
+impl Default for Dock {
+    fn default() -> Self {
+        Self {
+            pins: Vec::new(),
+            bar_width: Spring::gentle(0.0, PX),
+            started: false,
+            groups: Vec::new(),
+            focused: None,
+            hovered: None,
+            surface: (0.0, 0.0),
+            spike_magnify: false,
+        }
+    }
 }
 
 impl Dock {
@@ -190,6 +233,7 @@ impl Dock {
             self.groups[i].last_active = Some(fg);
             Some(i)
         });
+        self.set_targets();
 
         let after = snapshot(&self.groups);
         let same_icons = after
@@ -206,7 +250,55 @@ impl Dock {
         }
     }
 
-    /// Bar width in logical pixels for the current icons.
+    /// Point every animation at where things should end up now. The first time, jump there.
+    fn set_targets(&mut self) {
+        let animate = self.started;
+        self.started = true;
+        let width = self.width();
+        for (i, g) in self.groups.iter_mut().enumerate() {
+            let x = SIDE_PAD + i as f32 * (ICON + SPACING);
+            if animate && !g.fresh {
+                g.x.set_target(x);
+            } else {
+                g.x.snap(x); // new icons appear in their slot; their pill grows in (below)
+            }
+            g.fresh = false;
+            let running = !g.windows.is_empty();
+            let focused = self.focused == Some(i);
+            let pill = match (running, focused) {
+                (false, _) => 0.0,
+                (true, false) => PILL_RUNNING_WIDTH,
+                (true, true) => PILL_FOCUSED_WIDTH,
+            };
+            g.pill_width.set_target(pill);
+            g.pill_focus.set_target(if focused { 1.0 } else { 0.0 });
+            if !animate {
+                g.pill_width.snap(pill);
+                g.pill_focus.snap(g.pill_focus.target());
+            }
+        }
+        if animate {
+            self.bar_width.set_target(width);
+        } else {
+            self.bar_width.snap(width);
+        }
+    }
+
+    /// Advance every animation by `dt` seconds. Returns true while anything is still moving
+    /// (the frame loop keeps drawing until this says false).
+    pub fn tick(&mut self, dt: f32) -> bool {
+        // `|=` (not `||`) so every animation steps, even after one reports "moving".
+        let mut moving = self.bar_width.step(dt);
+        for g in &mut self.groups {
+            moving |= g.x.step(dt);
+            moving |= g.pill_width.step(dt);
+            moving |= g.pill_focus.step(dt);
+            moving |= g.hover.step(dt);
+        }
+        moving
+    }
+
+    /// Bar width in logical pixels for the current icons (where the animation is heading).
     pub fn width(&self) -> f32 {
         let n = self.groups.len().max(1) as f32; // empty dock: one icon's worth of bar
         SIDE_PAD * 2.0 + n * ICON + (n - 1.0) * SPACING
@@ -215,7 +307,7 @@ impl Dock {
     /// Top-left corner of the bar inside the surface (logical px): bottom-centre.
     fn bar_origin(&self) -> (f32, f32) {
         let (w, h) = self.surface;
-        (((w - self.width()) / 2.0).round(), h - BAR_HEIGHT)
+        (((w - self.bar_width.value()) / 2.0).round(), h - BAR_HEIGHT)
     }
 
     /// Which icon is at `x` (logical pixels from the window's left edge)? Each icon owns the
@@ -235,7 +327,7 @@ impl Dock {
         let mut rects = vec![D2D_RECT_F {
             left: ox,
             top: oy,
-            right: ox + self.width(),
+            right: ox + self.bar_width.value(),
             bottom: oy + BAR_HEIGHT,
         }];
         if let Some(i) = self.hovered.filter(|_| self.spike_magnify) {
@@ -248,7 +340,7 @@ impl Dock {
     fn magnified_rect(&self, i: usize) -> D2D_RECT_F {
         let (ox, oy) = self.bar_origin();
         let size = ICON * SPIKE_MAGNIFY;
-        let center_x = ox + SIDE_PAD + i as f32 * (ICON + SPACING) + ICON / 2.0;
+        let center_x = ox + self.groups[i].x.value() + ICON / 2.0;
         let bottom = oy + ICON_TOP + ICON;
         D2D_RECT_F {
             left: center_x - size / 2.0,
@@ -260,7 +352,14 @@ impl Dock {
 
     /// Set the hovered icon. Returns true if that changed (so the bar needs a repaint).
     pub fn set_hovered(&mut self, hovered: Option<usize>) -> bool {
-        std::mem::replace(&mut self.hovered, hovered) != hovered
+        if std::mem::replace(&mut self.hovered, hovered) == hovered {
+            return false;
+        }
+        for (i, g) in self.groups.iter_mut().enumerate() {
+            g.hover
+                .set_target(if hovered == Some(i) { 1.0 } else { 0.0 });
+        }
+        true
     }
 
     /// The icon at `index` was clicked. Behaves like the Windows taskbar:
@@ -309,7 +408,7 @@ impl Dock {
             right: ox + right,
             bottom: oy + bottom,
         };
-        let bar_width = self.width();
+        let bar_width = self.bar_width.value();
         let magnified = self.hovered.filter(|_| self.spike_magnify);
         unsafe {
             // One brush, recoloured as we go (cheap).
@@ -343,10 +442,11 @@ impl Dock {
             dc.GetDpi(&mut dpi, &mut _dpi_y);
             let fetch_px = (ICON * ICON_FETCH_SCALE * dpi / 96.0).round() as i32;
 
-            let mut x = SIDE_PAD;
             for (i, group) in self.groups.iter_mut().enumerate() {
-                if self.hovered == Some(i) && magnified.is_none() {
-                    brush.SetColor(&rgba(HOVER.0, HOVER.1));
+                let x = group.x.value();
+                let hover = group.hover.value();
+                if hover > 0.0 && magnified.is_none() {
+                    brush.SetColor(&rgba(HOVER.0, HOVER.1 * hover));
                     let hover = D2D1_ROUNDED_RECT {
                         rect: at(
                             x - HOVER_PAD,
@@ -382,15 +482,11 @@ impl Dock {
                     );
                 }
 
-                // Indicator pill, only for running apps (a pinned app that's closed has none).
-                if !group.windows.is_empty() {
-                    let focused = self.focused == Some(i);
-                    let (width, (color, alpha)) = if focused {
-                        (PILL_FOCUSED_WIDTH, PILL_FOCUSED)
-                    } else {
-                        (PILL_RUNNING_WIDTH, PILL_RUNNING)
-                    };
-                    brush.SetColor(&rgba(color, alpha));
+                // Indicator pill (width 0 = app not running). Width and colour animate between
+                // "running" and "focused".
+                let width = group.pill_width.value();
+                if width > 0.5 {
+                    brush.SetColor(&mix(PILL_RUNNING, PILL_FOCUSED, group.pill_focus.value()));
                     let center_x = x + ICON / 2.0;
                     let pill = D2D1_ROUNDED_RECT {
                         rect: at(
@@ -404,8 +500,6 @@ impl Dock {
                     };
                     dc.FillRoundedRectangle(&pill, &brush);
                 }
-
-                x += ICON + SPACING;
             }
 
             if let Some(i) = magnified {
@@ -414,6 +508,18 @@ impl Dock {
             }
         }
         Ok(())
+    }
+}
+
+/// Blend two (colour, alpha) pairs: `t` = 0 gives `a`, 1 gives `b`.
+fn mix(a: (u32, f32), b: (u32, f32), t: f32) -> D2D1_COLOR_F {
+    let (ca, cb) = (rgba(a.0, a.1), rgba(b.0, b.1));
+    let lerp = |x: f32, y: f32| x + (y - x) * t;
+    D2D1_COLOR_F {
+        r: lerp(ca.r, cb.r),
+        g: lerp(ca.g, cb.g),
+        b: lerp(ca.b, cb.b),
+        a: lerp(ca.a, cb.a),
     }
 }
 

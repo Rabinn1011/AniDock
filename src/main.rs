@@ -12,6 +12,7 @@
 // In release builds the "windows" subsystem means no console pops up.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod anim; // src/anim.rs
 mod appbar; // src/appbar.rs
 mod config; // src/config.rs
 mod debug_overlay; // src/debug_overlay.rs
@@ -27,12 +28,12 @@ mod winops; // src/winops.rs
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dock::{Change, Dock};
 use render::Renderer;
 use tracker::Tracker;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
 };
@@ -41,7 +42,7 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+use windows::Win32::System::Threading::{GetCurrentProcess, INFINITE, TerminateProcess};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
@@ -72,8 +73,14 @@ thread_local! {
     static PRESSED: Cell<Option<usize>> = const { Cell::new(None) };
     /// The window region last set (physical px rects), to skip setting an identical one.
     static LAST_REGION: RefCell<Vec<RECT>> = const { RefCell::new(Vec::new()) };
-    /// A "redraw later" message is already queued.
-    static REDRAW_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// Something changed: draw a frame at the next opportunity.
+    static NEEDS_FRAME: Cell<bool> = const { Cell::new(false) };
+    /// An animation is running: keep drawing a frame per screen refresh until it settles.
+    static ANIMATING: Cell<bool> = const { Cell::new(false) };
+    /// When the previous frame was drawn (to know how far to advance animations).
+    static LAST_FRAME: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Debug builds: frames drawn in the current burst, and when the burst began.
+    static BURST: Cell<(u32, Option<Instant>)> = const { Cell::new((0, None)) };
 }
 
 /// Our window handle, readable from the Ctrl+C handler (which runs on another thread).
@@ -98,9 +105,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 /// needed).
 const MK_SHIFT: usize = 0x0004;
 
-/// Posted to ourselves to redraw once whatever is running now has finished (see `redraw`).
-const REDRAW_LATER_MSG: u32 = WM_APP + 2;
-/// Same for a re-layout that couldn't resize the surface because it was mid-paint.
+/// Posted to ourselves to re-layout once a paint that blocked the resize has finished.
 const RELAYOUT_LATER_MSG: u32 = WM_APP + 3;
 
 /// Timer ID for `--test-panic`.
@@ -240,7 +245,7 @@ fn main() -> Result<()> {
         let (width, height, _) = layout(hwnd, dpi)?;
         let renderer = Renderer::new(hwnd, width as u32, height as u32, dpi as f32)?;
         RENDERER.with(|r| *r.borrow_mut() = Some(renderer));
-        redraw();
+        request_frame();
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
 
@@ -260,14 +265,37 @@ fn main() -> Result<()> {
             "Kiradock bar up: {width}x{height}px at DPI {dpi}, taskbar {mode:?}. Right-click or Ctrl+C to quit."
         );
 
-        // Message loop: sleeps until Windows has something for us → ~0% CPU when idle.
+        // The loop: handle messages; draw frames only when something changed or is animating.
+        //
+        // `MsgWaitForMultipleObjectsEx` sleeps until a message arrives — or, while there's
+        // something to draw, until the swap chain's waitable object says "ready for the next
+        // frame" (about once per screen refresh). Idle = no handle to wait on = we just sleep
+        // until the next message: zero frames, ~0% CPU.
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        loop {
+            let want_frame = NEEDS_FRAME.get() || ANIMATING.get();
+            let waitable =
+                RENDERER.with(|r| r.try_borrow().ok()?.as_ref().map(Renderer::frame_waitable));
+            let handles: Vec<HANDLE> = waitable.filter(|_| want_frame).into_iter().collect();
+            let woke = MsgWaitForMultipleObjectsEx(
+                Some(&handles),
+                INFINITE,
+                QS_ALLINPUT,
+                MWMO_INPUTAVAILABLE,
+            );
+            if !handles.is_empty() && woke == WAIT_OBJECT_0 {
+                render_frame();
+                continue;
+            }
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    return Ok(());
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
         }
     }
-    Ok(())
 }
 
 /// Reserve the bottom strip (bar + gap above and below) and place our window over it.
@@ -277,7 +305,7 @@ fn main() -> Result<()> {
 /// grow up and out without being cut off. Only the strip is reserved — the AppBar API takes
 /// whatever rectangle we give it, regardless of our window's real size — so maximized windows
 /// still stop at the strip. The extra area is transparent, and the window region (set in
-/// `redraw`) makes it click-through.
+/// `update_region`, after each frame) makes it click-through.
 ///
 /// A fixed-size window also means opening/closing apps never resizes the GPU surface.
 /// Returns the window size in physical pixels, and whether its placement changed.
@@ -343,7 +371,7 @@ fn relayout(hwnd: HWND, dpi: u32) -> bool {
                 true
             });
             if resized {
-                redraw();
+                request_frame();
             } else {
                 LAST_PLACEMENT.set((0, 0, 0, 0, 0));
                 unsafe {
@@ -375,39 +403,66 @@ fn icon_at(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
 fn set_hover(_hwnd: HWND, hovered: Option<usize>) {
     let changed = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.set_hovered(hovered)));
     if changed {
-        redraw();
+        request_frame();
     }
 }
 
-/// Draw the bar with its current icons.
-///
-/// Re-entrancy: painting can call into the shell (icon loading), and some Windows calls run
-/// a message loop inside — so this can be reached while RENDERER or DOCK is already borrowed
-/// further up the stack. `try_borrow` instead of `borrow` turns that from a panic into "busy":
-/// we then post ourselves a message and redraw once the current work has finished.
-fn redraw() {
+/// Something visible changed: draw a frame at the next screen refresh. (Cheap — just a flag;
+/// many changes in one go still cost one frame. Safe to call from anywhere, even re-entrantly.)
+fn request_frame() {
+    NEEDS_FRAME.set(true);
+}
+
+/// Advance animations and draw one frame. Called only from the message loop, so nothing else
+/// is borrowed here (painting may still re-enter `wndproc` via icon loading — those handlers
+/// use `try_borrow` and treat "busy" as "skip").
+fn render_frame() {
+    let now = Instant::now();
+    // Time since the previous frame, while animating. After idle there's no previous frame
+    // worth measuring from, so assume one 60 Hz frame. Capped so a hiccup (or waking from
+    // sleep) doesn't fling animations forward.
+    let dt = match LAST_FRAME.get() {
+        Some(last) if ANIMATING.get() => (now - last).as_secs_f32().min(1.0 / 30.0),
+        _ => 1.0 / 60.0,
+    };
+    LAST_FRAME.set(Some(now));
+    NEEDS_FRAME.set(false);
+
     let drawn = RENDERER.with(|r| {
         let r = r.try_borrow().ok()?;
-        let Some(renderer) = r.as_ref() else {
-            return Some(Ok(())); // not created yet (startup): the first draw comes later
-        };
+        let renderer = r.as_ref()?;
         DOCK.with(|d| {
             let mut dock = d.try_borrow_mut().ok()?;
-            Some(renderer.draw_with(|dc, size| dock.paint(dc, size)))
+            let moving = dock.tick(dt);
+            Some((renderer.draw_with(|dc, size| dock.paint(dc, size)), moving))
         })
     });
     match drawn {
-        Some(Ok(())) => update_region(),
-        Some(Err(e)) => eprintln!("redraw failed: {e}"),
-        None => {
-            if !REDRAW_PENDING.replace(true) {
-                let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
-                unsafe {
-                    let _ = PostMessageW(Some(hwnd), REDRAW_LATER_MSG, WPARAM(0), LPARAM(0));
-                }
+        Some((Ok(()), moving)) => {
+            update_region();
+            let was = ANIMATING.replace(moving);
+            if cfg!(debug_assertions) {
+                count_frame(was, moving, now);
             }
         }
+        Some((Err(e), _)) => eprintln!("draw failed: {e}"),
+        None => request_frame(), // busy (re-entered): try again next frame
     }
+}
+
+/// Debug builds: print how many frames each burst of animation took, to prove the loop goes
+/// idle again (no message = no frames).
+fn count_frame(was_animating: bool, animating: bool, now: Instant) {
+    let (mut frames, mut start) = BURST.get();
+    if !was_animating {
+        (frames, start) = (0, Some(now));
+    }
+    frames += 1;
+    if !animating && frames > 1 {
+        let ms = start.map_or(0, |s| now.duration_since(s).as_millis());
+        eprintln!("anim: {frames} frames in {ms} ms, now idle");
+    }
+    BURST.set((frames, start));
 }
 
 /// Make only the dock's "hot" parts (bar + magnified icon) take mouse input; the rest of our
@@ -519,7 +574,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 // The window no longer changes size with the icons (it spans the monitor), so
                 // a different set of apps is just a redraw (which also updates the region).
                 if change != Change::None {
-                    redraw();
+                    request_frame();
                 }
                 LRESULT(0)
             }
@@ -571,11 +626,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             RELAYOUT_LATER_MSG => {
                 relayout(hwnd, GetDpiForWindow(hwnd));
-                LRESULT(0)
-            }
-            REDRAW_LATER_MSG => {
-                REDRAW_PENDING.set(false);
-                redraw();
                 LRESULT(0)
             }
             // Temporary way to quit until we have a menu.

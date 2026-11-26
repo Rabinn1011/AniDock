@@ -35,7 +35,7 @@ in the phase's "Budget check" line.
 - Budget check: **18–19 MB** private WS + **1.1 MB** watchdog (4 pins), idle CPU 0.02–0.04%, GPU 0%, exe 0.59 MB ✅ (2026-11-27)
 
 ## Phase 2 — Dock feel
-- ☐ 2.1 Spring + tween animation core; on-demand frame loop (zero frames when idle)
+- ✅ 2.1 Spring + tween animation core; on-demand frame loop (zero frames when idle)
 - ☐ 2.2 macOS-style magnification (distance falloff, neighbours spread smoothly)
 - ☐ 2.4 Launch bounce, window open/close icon animations (theme-neutral)
 - ☐ 2.5 Drag to reorder pinned icons; drag off to unpin
@@ -209,3 +209,14 @@ Repo stays **private** until this milestone is done.
   quit→restart→kill ×3, panic hook alone, kill dock+watchdog → `--restore-taskbar`.
   One unexplained budget outlier (2.4% CPU, GPU 0.07% — the dock was redrawing; likely real mouse
   activity over it); not reproducible in 6 runs incl. identical conditions. Phase 1 complete.
+- 2026-11-27 — Phase 1 merged (PR #2); branch `phase-2-dock-feel`.
+- 2026-11-27 — 2.1 done (`src/anim.rs` + frame loop in `main.rs`): `Spring` (semi-implicit Euler, ≤1/240 s
+  sub-steps, snaps to rest within a precision — 0.25 px for positions so the invisible tail doesn't
+  cost frames) and `Tween` (eased, reversible mid-way); first unit tests (`cargo test`). Frame loop:
+  swap chain with a frame-latency waitable object (max latency 1); `MsgWaitForMultipleObjectsEx`
+  waits on messages + that handle only while something is dirty/animating, otherwise just on
+  messages → zero frames idle. All drawing now goes through `request_frame()` (a flag) → one frame
+  per refresh. First uses: hover highlight fade (0.12 s), pill width/colour springs, icons slide and
+  bar width springs when apps open/close (first update snaps, no intro). Measured: hover fade 8
+  frames / ~115 ms, app open/close ~24 frames / ~0.5 s, then idle; CPU during a continuous hover
+  sweep 1.8% (release; budget < 3%); idle 0.02%, GPU 0%, 18.1–18.4 + 1.1 MB. Next: 2.2.
