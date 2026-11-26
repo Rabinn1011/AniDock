@@ -20,7 +20,7 @@ in the phase's "Budget check" line.
 ## Phase 1 — Core dock shell
 - ✅ 1.1 Transparent render surface: DXGI swap chain + DirectComposition + Direct2D, draw a rounded translucent bar
 - ✅ 1.2 Register as AppBar on the bottom edge; maximized windows stop above it
-- ✅ 1.3 Get the real taskbar out of the way: **default = Windows auto-hide** (save user's original
+- ✅ 1.3 Get the real taskbar out of the way: **default was Windows auto-hide** (1.9: now hide completely) (save user's original
   setting first, restore it on exit — lumabar forgot this), optional "hide completely" mode; re-apply
   after Explorer restart (`TaskbarCreated`). Test auto-hide's edge-reveal vs our bottom dock.
 - ✅ 1.4 Crash safety: panic hook + `--watchdog` companion process restores the taskbar (and the user's
@@ -30,9 +30,9 @@ in the phase's "Budget check" line.
 - ✅ 1.7 Click icon → focus / minimize / cycle windows; Windows-style indicator under each icon:
   short dim pill = running in background, longer accent pill = focused (foreground)
 - ✅ 1.8 Pinned apps: config file, first-run import from Windows pins, launch on click
-- ☐ 1.9 Spikes: magnification overflow window strategy + click-through (Scope §6 open questions);
+- ✅ 1.9 Spikes: magnification overflow window strategy + click-through (Scope §6 open questions);
   keep the bottom gap covered by the edge guard (above the taskbar) whatever the strategy
-- Budget check: —
+- Budget check: **18–19 MB** private WS + **1.1 MB** watchdog (4 pins), idle CPU 0.02–0.04%, GPU 0%, exe 0.59 MB ✅ (2026-11-27)
 
 ## Phase 2 — Dock feel
 - ☐ 2.1 Spring + tween animation core; on-demand frame loop (zero frames when idle)
@@ -187,3 +187,25 @@ Repo stays **private** until this milestone is done.
   borrow, act after (`winops::Action`); handlers use `try_borrow` and re-post work when busy.
   Note: Win11 Explorer opens Shift+click as a new *tab*. Unverified: Discord/Firefox window↔pin
   matching (not launched in tests). Budget 18.3–18.8 + 1.1 MB, ≤0.02% CPU. Next: 1.9.
+- 2026-11-27 — 1.9 done (spikes; Scope §6 open questions answered):
+  (1) **Overflow → one tall window.** The AppBar reserves only the strip, but our window is full monitor
+  width and `HEADROOM` (48 px) taller than the bar; the bar draws bottom-centre. Magnified icons have
+  room up to ~2.8× (no need to shrink icons). Opening/closing apps no longer resizes the GPU surface.
+  (2) **Click-through → `SetWindowRgn`** to the "hot" rects (bar + magnified icon). Verified with
+  `WindowFromPoint`: headroom and sides pass clicks through, magnified part is clickable. The region
+  also *clips drawing* (DComp content outside it is invisible) — fine for magnification; Phase 6
+  effects outside the dock need a temporarily bigger region or a click-through overlay window
+  (WS_EX_LAYERED|TRANSPARENT works with DComp, see 1.5). Region update ≈ 0.85 ms (debug): for 2.2,
+  update it when the hovered set changes, not every animation frame. (3) Foreground: settled in 1.7.
+  `--spike-magnify` flag stays as a test aid until 2.2 replaces it.
+  **Found + fixed:** minimizing the only window made Windows focus the taskbar; in auto-hide mode a
+  focused taskbar slides up over the dock (and steals the next click — it opened Search). Minimize
+  now picks the successor itself (next app window, else desktop) + `SW_SHOWMINNOACTIVE`. Since the
+  taskbar can also get focus in ways we can't undo (closing Search/Start), **user decision: default is
+  now hide completely** (`--auto-hide-taskbar` keeps the old mode; edge guard only there).
+  **Found + fixed:** a slow-exiting dock's watchdog "restored" from the *next* dock's saved file, so
+  when that dock was killed nobody restored → taskbar left hidden. The file now records its owner PID
+  (`<state> <pid>`); watchdogs only act on their own dock's file. Tested: overlapping instances,
+  quit→restart→kill ×3, panic hook alone, kill dock+watchdog → `--restore-taskbar`.
+  One unexplained budget outlier (2.4% CPU, GPU 0.07% — the dock was redrawing; likely real mouse
+  activity over it); not reproducible in 6 runs incl. identical conditions. Phase 1 complete.

@@ -102,9 +102,9 @@ kiradock-settings.exe     (only runs while the settings window is open)
 | Need | Mechanism |
 |---|---|
 | Reserve screen edge | `SHAppBarMessage` (`ABM_NEW`, `ABM_QUERYPOS`, `ABM_SETPOS`); `ABN_FULLSCREENAPP` notifications |
-| Get taskbar out of the way (default) | Windows auto-hide via `SHAppBarMessage(ABM_SETSTATE, ABS_AUTOHIDE)`. Save the user's original state (`ABM_GETSTATE`) first and restore it on exit/crash/uninstall. Original saved to `%LOCALAPPDATA%\Kiradock\taskbar-state.txt` before changing (survives a crash; `--restore-taskbar` undoes it). Safe failure mode: if we die, the taskbar is still reachable at the screen edge. |
-| Block auto-hide edge reveal | invisible topmost "edge guard" window over the bottom gap catches the mouse, so the hidden taskbar never slides over the dock; dies with us, so the reveal works again after a crash |
-| Hide completely (optional mode) | auto-hide + `ShowWindow(SW_HIDE)` on `Shell_TrayWnd` + `Shell_SecondaryTrayWnd`; Explorer re-shows it on its own, so an out-of-context `SetWinEventHook(EVENT_OBJECT_SHOW)` on Explorer's PID re-hides it; restore paths mandatory |
+| Get taskbar out of the way — auto-hide (`--auto-hide-taskbar`; was the default until 1.9) | Windows auto-hide via `SHAppBarMessage(ABM_SETSTATE, ABS_AUTOHIDE)`. Save the user's original state (`ABM_GETSTATE`) first and restore it on exit/crash/uninstall. Original saved to `%LOCALAPPDATA%\Kiradock\taskbar-state.txt` before changing (survives a crash; `--restore-taskbar` undoes it). Safe failure mode: if we die, the taskbar is still reachable at the screen edge. Downside that made it non-default: Windows slides a *focused* auto-hide taskbar up over the dock (after closing Search/Start or the last window). |
+| Block auto-hide edge reveal (auto-hide mode only) | invisible topmost "edge guard" window over the bottom gap catches the mouse, so the hidden taskbar never slides over the dock; dies with us, so the reveal works again after a crash |
+| Hide completely (**default** since 1.9) | auto-hide + `ShowWindow(SW_HIDE)` on `Shell_TrayWnd` + `Shell_SecondaryTrayWnd`; Explorer re-shows it on its own, so an out-of-context `SetWinEventHook(EVENT_OBJECT_SHOW)` on Explorer's PID re-hides it; restore paths mandatory: clean exit, panic hook, watchdog (acts only on its own dock's saved file: `<state> <pid>`), `--restore-taskbar` |
 | Explorer restarted | on `RegisterWindowMessage("TaskbarCreated")`: re-apply auto-hide/hide, re-hook (new PID), re-register our AppBar (Explorer forgets all appbars) |
 | Window lifecycle events | `RegisterShellHookWindow` (`HSHELL_WINDOWCREATED/DESTROYED/ACTIVATED/FLASH`) |
 | Filter "real" app windows | visible, not DWM-cloaked (`DWMWA_CLOAKED`), unowned / not tool / not no-activate unless `WS_EX_APPWINDOW`, titled, not `Progman`; each shell-hook event triggers a full `EnumWindows` re-scan; titles via `InternalGetWindowText` (no messages to hung apps) |
@@ -116,15 +116,20 @@ kiradock-settings.exe     (only runs while the settings window is open)
 | CPU / RAM / net / disk / battery | `GetSystemTimes`, `GlobalMemoryStatusEx`, `GetIfTable2`, `GetDiskFreeSpaceExW`, `GetSystemPowerStatus` |
 | Respect "reduce motion" | `SPI_GETCLIENTAREAANIMATION` → effects off, springs stay |
 
-### Open design questions (resolve with spikes in Phase 1–2)
+### Design questions resolved by spikes (1.7, 1.9)
 
-1. **Magnification overflow.** Magnified icons grow taller than the reserved strip. Options:
-   (a) one AppBar "reservation" window + a taller topmost render window, or (b) a single window
-   that grows while hovered. Pick by spike.
-2. **Click-through on transparent pixels** of the render window. Options: toggle
-   `WS_EX_TRANSPARENT` based on cursor position, or resize/`SetWindowRgn` to the dock shape.
-3. **Foreground activation rules.** `SetForegroundWindow` is restricted; confirm a reliable
-   approach for click-to-focus.
+1. **Magnification overflow → one tall window.** The AppBar API reserves whatever rect we give
+   it, independent of our window size: we reserve the strip, but the window spans the monitor
+   width and extends `HEADROOM` (48 px) above the bar. No second window, no resizing while hovered.
+2. **Click-through → window region.** `SetWindowRgn` to the hot rects (bar + magnified icons);
+   everything else passes clicks through. The region also clips drawing, so effects that leave
+   the dock need a bigger region while they play, or a separate click-through overlay
+   (`WS_EX_LAYERED | WS_EX_TRANSPARENT`, works with DirectComposition). ~1 ms per update: change
+   it when the hovered set changes, not per frame.
+3. **Foreground rules → fine from a click.** We received the input event, so
+   `SetForegroundWindow` is allowed; `AllowSetForegroundWindow(ASFW_ANY)` before launching so the
+   new app can take focus. When minimizing the focused window, pick the successor ourselves
+   (else Windows may focus the taskbar).
 
 ## 7. Feature scope by version
 

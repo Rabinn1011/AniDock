@@ -152,7 +152,7 @@ unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
 }
 
 /// Alt+Tab-style rules for "does this window get a taskbar button?".
-fn is_app_window(hwnd: HWND) -> bool {
+pub fn is_app_window(hwnd: HWND) -> bool {
     unsafe {
         if !IsWindowVisible(hwnd).as_bool() || is_cloaked(hwnd) {
             return false;

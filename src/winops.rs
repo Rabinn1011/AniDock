@@ -10,10 +10,13 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, IsIconic, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
-    SetForegroundWindow, ShowWindowAsync,
+    ASFW_ANY, AllowSetForegroundWindow, GW_HWNDNEXT, GetForegroundWindow, GetShellWindow,
+    GetWindow, IsIconic, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, SetForegroundWindow,
+    ShowWindowAsync,
 };
 use windows::core::{HSTRING, PCWSTR, w};
+
+use crate::tracker::is_app_window;
 
 /// Something a click asks us to do. The dock decides *what* while it looks at its state;
 /// `perform` does it afterwards. Keeping the two apart matters: some of these calls (launching)
@@ -47,9 +50,32 @@ pub fn activate(hwnd: HWND) {
 }
 
 /// Minimize `hwnd` (with the normal minimize animation).
+///
+/// Who gets focus next: left to itself, Windows activates "the next window" — and when no
+/// other app window is open, that's the taskbar. An auto-hidden taskbar that gets activated
+/// slides up over the dock (found in the 1.9 tests: the next click hit its Search button).
+/// So when minimizing the focused window we pick the successor ourselves — the next app
+/// window down the stack, else the desktop — and minimize without changing activation.
 pub fn minimize(hwnd: HWND) {
     unsafe {
-        let _ = ShowWindowAsync(hwnd, SW_MINIMIZE);
+        if GetForegroundWindow() == hwnd {
+            let next = next_app_window(hwnd).unwrap_or_else(|| GetShellWindow());
+            let _ = SetForegroundWindow(next);
+        }
+        let _ = ShowWindowAsync(hwnd, SW_SHOWMINNOACTIVE);
+    }
+}
+
+/// The first app window below `hwnd` in the z-order (front-to-back stacking) that isn't
+/// minimized.
+fn next_app_window(hwnd: HWND) -> Option<HWND> {
+    let mut h = hwnd;
+    loop {
+        // GW_HWNDNEXT = the window just below in the z-order; Err once we reach the bottom.
+        h = unsafe { GetWindow(h, GW_HWNDNEXT) }.ok()?;
+        if is_app_window(h) && !unsafe { IsIconic(h) }.as_bool() {
+            return Some(h);
+        }
     }
 }
 

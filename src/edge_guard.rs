@@ -1,4 +1,5 @@
-//! Edge guard: an invisible strip along the bottom screen edge, used in auto-hide mode.
+//! Edge guard: an invisible strip along the bottom screen edge, used in auto-hide mode
+//! (`--auto-hide-taskbar`; not needed in the default hide-completely mode).
 //!
 //! An auto-hidden taskbar slides up when the mouse touches its 2-3 px sliver at the screen edge,
 //! right over our dock (people fling the mouse to the edge when aiming for a dock). Windows only

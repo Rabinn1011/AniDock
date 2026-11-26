@@ -5,7 +5,8 @@
 //! The dock starts it as `kiradock.exe --watchdog <dock pid>`. The watchdog opens a handle to
 //! the dock process and blocks in `WaitForSingleObject` — the OS wakes it when the dock exits,
 //! so it uses no CPU meanwhile. Then it checks the saved-setting file: a clean exit deletes it,
-//! so if it's still there the dock died mid-run and the watchdog restores from it.
+//! so if it's still there (and was written by our dock) the dock died mid-run and the
+//! watchdog restores from it.
 //!
 //! It creates no window and loads no graphics, so it stays around 1 MB.
 //! Not covered: "End process tree" in Task Manager kills both; then the next Kiradock start
@@ -54,5 +55,6 @@ pub fn run(dock_pid: u32) {
             let _ = CloseHandle(dock);
         }
     }
-    crate::taskbar::restore_leftover();
+    // Only a file our dock wrote: see `restore_leftover`.
+    crate::taskbar::restore_leftover(Some(dock_pid));
 }

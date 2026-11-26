@@ -21,7 +21,12 @@ use crate::render::rgba;
 use crate::tracker::{AppWindow, Tracker, is_path_id};
 use crate::winops::Action;
 
-// Sizes in logical pixels. The bar is `BAR_HEIGHT` (main.rs) = 56 tall.
+// Sizes in logical pixels.
+/// Height of the bar itself. Windows 11's own taskbar is 48.
+pub const BAR_HEIGHT: f32 = 56.0;
+/// Transparent space above the bar inside our window, for magnified icons to grow into
+/// (1.9 spike: the window is taller than the reserved strip; see main.rs `layout`).
+pub const HEADROOM: f32 = 48.0;
 const ICON: f32 = 32.0; // Windows 11's taskbar uses 24 in a 48 bar
 const SPACING: f32 = 14.0; // between icons
 const SIDE_PAD: f32 = 12.0; // bar edge to first/last icon
@@ -34,6 +39,8 @@ const PILL_FOCUSED_WIDTH: f32 = 16.0;
 const HOVER_PAD: f32 = 6.0;
 /// Load icons this much larger than drawn, so hover magnification (2.2) stays sharp.
 const ICON_FETCH_SCALE: f32 = 2.0;
+/// `--spike-magnify`: the hovered icon is drawn this much bigger (no animation yet; 2.2).
+const SPIKE_MAGNIFY: f32 = 1.75;
 
 // Colours (theme engine comes in 6.1).
 const PILL_RUNNING: (u32, f32) = (0xFFFFFF, 0.45);
@@ -120,6 +127,10 @@ pub struct Dock {
     focused: Option<usize>,
     /// Index of the icon under the mouse, if any.
     hovered: Option<usize>,
+    /// Surface size (logical px) at the last paint: the bar sits bottom-centre in it.
+    surface: (f32, f32),
+    /// 1.9 spike: draw the hovered icon magnified above the bar.
+    pub spike_magnify: bool,
 }
 
 impl Dock {
@@ -201,12 +212,50 @@ impl Dock {
         SIDE_PAD * 2.0 + n * ICON + (n - 1.0) * SPACING
     }
 
-    /// Which icon is at `x` (logical pixels from the bar's left edge)? Each icon owns the
+    /// Top-left corner of the bar inside the surface (logical px): bottom-centre.
+    fn bar_origin(&self) -> (f32, f32) {
+        let (w, h) = self.surface;
+        (((w - self.width()) / 2.0).round(), h - BAR_HEIGHT)
+    }
+
+    /// Which icon is at `x` (logical pixels from the window's left edge)? Each icon owns the
     /// space halfway to its neighbours, so there are no dead gaps between icons.
     pub fn hit_test(&self, x: f32) -> Option<usize> {
         let slot = ICON + SPACING;
+        let x = x - self.bar_origin().0;
         let i = ((x - SIDE_PAD + SPACING / 2.0) / slot).floor();
         (i >= 0.0 && (i as usize) < self.groups.len()).then_some(i as usize)
+    }
+
+    /// The parts of the window that should take mouse clicks (logical px): the bar, plus a
+    /// magnified icon sticking out above it. Everything else is click-through (main.rs turns
+    /// these into the window region).
+    pub fn hot_rects(&self) -> Vec<D2D_RECT_F> {
+        let (ox, oy) = self.bar_origin();
+        let mut rects = vec![D2D_RECT_F {
+            left: ox,
+            top: oy,
+            right: ox + self.width(),
+            bottom: oy + BAR_HEIGHT,
+        }];
+        if let Some(i) = self.hovered.filter(|_| self.spike_magnify) {
+            rects.push(self.magnified_rect(i));
+        }
+        rects
+    }
+
+    /// Where the spike draws icon `i` magnified: bottom edge stays put, grows up and out.
+    fn magnified_rect(&self, i: usize) -> D2D_RECT_F {
+        let (ox, oy) = self.bar_origin();
+        let size = ICON * SPIKE_MAGNIFY;
+        let center_x = ox + SIDE_PAD + i as f32 * (ICON + SPACING) + ICON / 2.0;
+        let bottom = oy + ICON_TOP + ICON;
+        D2D_RECT_F {
+            left: center_x - size / 2.0,
+            top: bottom - size,
+            right: center_x + size / 2.0,
+            bottom,
+        }
     }
 
     /// Set the hovered icon. Returns true if that changed (so the bar needs a repaint).
@@ -248,42 +297,63 @@ impl Dock {
         }
     }
 
-    /// Draw the bar and its icons (`size` = surface size in logical pixels).
+    /// Draw the bar and its icons (`size` = surface size in logical pixels; the bar sits at
+    /// its bottom centre, the space above is transparent headroom).
     pub fn paint(&mut self, dc: &ID2D1DeviceContext, size: D2D_SIZE_F) -> Result<()> {
+        self.surface = (size.width, size.height);
+        let (ox, oy) = self.bar_origin();
+        // Rect in bar coordinates → surface coordinates.
+        let at = |left: f32, top: f32, right: f32, bottom: f32| D2D_RECT_F {
+            left: ox + left,
+            top: oy + top,
+            right: ox + right,
+            bottom: oy + bottom,
+        };
+        let bar_width = self.width();
+        let magnified = self.hovered.filter(|_| self.spike_magnify);
         unsafe {
-            let inset = 0.5; // keeps the 1px outline inside the surface, crisp
+            // One brush, recoloured as we go (cheap).
+            let brush = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 1.0), None)?;
+
+            if self.spike_magnify {
+                // Spike debug: outline the whole window, to see whether the window region
+                // also clips what's drawn (or only where clicks go).
+                brush.SetColor(&rgba(0xFF4060, 0.9));
+                let all = D2D_RECT_F {
+                    left: 0.5,
+                    top: 0.5,
+                    right: size.width - 0.5,
+                    bottom: size.height - 0.5,
+                };
+                dc.DrawRectangle(&all, &brush, 1.0, None);
+            }
+
+            let inset = 0.5; // keeps the 1px outline inside the bar, crisp
             let bar = D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F {
-                    left: inset,
-                    top: inset,
-                    right: size.width - inset,
-                    bottom: size.height - inset,
-                },
+                rect: at(inset, inset, bar_width - inset, BAR_HEIGHT - inset),
                 radiusX: 18.0,
                 radiusY: 18.0,
             };
-            let fill = dc.CreateSolidColorBrush(&rgba(0x1E1E2A, 0.80), None)?;
-            let outline = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 0.16), None)?;
-            dc.FillRoundedRectangle(&bar, &fill);
-            dc.DrawRoundedRectangle(&bar, &outline, 1.0, None);
+            brush.SetColor(&rgba(0x1E1E2A, 0.80));
+            dc.FillRoundedRectangle(&bar, &brush);
+            brush.SetColor(&rgba(0xFFFFFF, 0.16));
+            dc.DrawRoundedRectangle(&bar, &brush, 1.0, None);
 
             let (mut dpi, mut _dpi_y) = (96.0, 96.0);
             dc.GetDpi(&mut dpi, &mut _dpi_y);
             let fetch_px = (ICON * ICON_FETCH_SCALE * dpi / 96.0).round() as i32;
 
-            // One brush per colour, reused for every icon (recolouring a brush is cheap).
-            let brush = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 1.0), None)?;
             let mut x = SIDE_PAD;
             for (i, group) in self.groups.iter_mut().enumerate() {
-                if self.hovered == Some(i) {
+                if self.hovered == Some(i) && magnified.is_none() {
                     brush.SetColor(&rgba(HOVER.0, HOVER.1));
                     let hover = D2D1_ROUNDED_RECT {
-                        rect: D2D_RECT_F {
-                            left: x - HOVER_PAD,
-                            top: ICON_TOP - HOVER_PAD + 2.0,
-                            right: x + ICON + HOVER_PAD,
-                            bottom: size.height - 3.0,
-                        },
+                        rect: at(
+                            x - HOVER_PAD,
+                            ICON_TOP - HOVER_PAD + 2.0,
+                            x + ICON + HOVER_PAD,
+                            BAR_HEIGHT - 3.0,
+                        ),
                         radiusX: 8.0,
                         radiusY: 8.0,
                     };
@@ -302,62 +372,78 @@ impl Dock {
                     };
                     group.icon = icons::load(&source, fetch_px).and_then(|px| upload(dc, &px).ok());
                 }
-                let dest = D2D_RECT_F {
-                    left: x,
-                    top: ICON_TOP,
-                    right: x + ICON,
-                    bottom: ICON_TOP + ICON,
-                };
-                match &group.icon {
-                    Some(bitmap) => dc.DrawBitmap(
-                        bitmap,
-                        Some(&dest),
-                        1.0,
-                        D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
-                        None,
-                        None,
-                    ),
-                    // No icon found: a plain rounded tile so the app still has a spot.
-                    None => {
-                        brush.SetColor(&rgba(0xFFFFFF, 0.25));
-                        let tile = D2D1_ROUNDED_RECT {
-                            rect: dest,
-                            radiusX: 7.0,
-                            radiusY: 7.0,
-                        };
-                        dc.FillRoundedRectangle(&tile, &brush);
-                    }
+                // The magnified icon is drawn last (on top of its neighbours), not here.
+                if magnified != Some(i) {
+                    draw_icon(
+                        dc,
+                        &brush,
+                        group,
+                        &at(x, ICON_TOP, x + ICON, ICON_TOP + ICON),
+                    );
                 }
 
                 // Indicator pill, only for running apps (a pinned app that's closed has none).
-                if group.windows.is_empty() {
-                    x += ICON + SPACING;
-                    continue;
+                if !group.windows.is_empty() {
+                    let focused = self.focused == Some(i);
+                    let (width, (color, alpha)) = if focused {
+                        (PILL_FOCUSED_WIDTH, PILL_FOCUSED)
+                    } else {
+                        (PILL_RUNNING_WIDTH, PILL_RUNNING)
+                    };
+                    brush.SetColor(&rgba(color, alpha));
+                    let center_x = x + ICON / 2.0;
+                    let pill = D2D1_ROUNDED_RECT {
+                        rect: at(
+                            center_x - width / 2.0,
+                            PILL_CENTER_Y - PILL_HEIGHT / 2.0,
+                            center_x + width / 2.0,
+                            PILL_CENTER_Y + PILL_HEIGHT / 2.0,
+                        ),
+                        radiusX: PILL_HEIGHT / 2.0,
+                        radiusY: PILL_HEIGHT / 2.0,
+                    };
+                    dc.FillRoundedRectangle(&pill, &brush);
                 }
-                let focused = self.focused == Some(i);
-                let (width, (color, alpha)) = if focused {
-                    (PILL_FOCUSED_WIDTH, PILL_FOCUSED)
-                } else {
-                    (PILL_RUNNING_WIDTH, PILL_RUNNING)
-                };
-                brush.SetColor(&rgba(color, alpha));
-                let center_x = x + ICON / 2.0;
-                let pill = D2D1_ROUNDED_RECT {
-                    rect: D2D_RECT_F {
-                        left: center_x - width / 2.0,
-                        top: PILL_CENTER_Y - PILL_HEIGHT / 2.0,
-                        right: center_x + width / 2.0,
-                        bottom: PILL_CENTER_Y + PILL_HEIGHT / 2.0,
-                    },
-                    radiusX: PILL_HEIGHT / 2.0,
-                    radiusY: PILL_HEIGHT / 2.0,
-                };
-                dc.FillRoundedRectangle(&pill, &brush);
 
                 x += ICON + SPACING;
             }
+
+            if let Some(i) = magnified {
+                let rect = self.magnified_rect(i);
+                draw_icon(dc, &brush, &self.groups[i], &rect);
+            }
         }
         Ok(())
+    }
+}
+
+/// An app's icon in `rect`, or a plain rounded tile if it has none.
+fn draw_icon(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    group: &AppGroup,
+    rect: &D2D_RECT_F,
+) {
+    unsafe {
+        match &group.icon {
+            Some(bitmap) => dc.DrawBitmap(
+                bitmap,
+                Some(rect),
+                1.0,
+                D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                None,
+                None,
+            ),
+            None => {
+                brush.SetColor(&rgba(0xFFFFFF, 0.25));
+                let tile = D2D1_ROUNDED_RECT {
+                    rect: *rect,
+                    radiusX: 7.0,
+                    radiusY: 7.0,
+                };
+                dc.FillRoundedRectangle(&tile, brush);
+            }
+        }
     }
 }
 

@@ -1,10 +1,11 @@
 // Kiradock — Phase 1.8: pinned + running apps; click to launch / focus / minimize / cycle. The bar reserves the bottom edge, moves the real taskbar aside, and
 // a panic hook + watchdog process put the taskbar back even if the dock crashes.
 //
-// Flags:  --hide-taskbar     hide the real taskbar completely (default: Windows auto-hide)
+// Flags:  --auto-hide-taskbar  only auto-hide the real taskbar (default: hide it completely)
 //         --restore-taskbar  undo a previous run that died without restoring, then exit
 //         --debug-windows    show the tracked-window list (overlay + console)
 //         --watchdog <pid>   (internal) the crash watchdog; started by the dock itself
+//         --spike-magnify    (1.9 spike) draw the hovered icon magnified, outline the window
 //         --test-panic       (debug builds only) panic inside the window procedure after 2 s
 //
 // In debug builds we keep the console window so `println!` logs are visible.
@@ -32,6 +33,9 @@ use dock::{Change, Dock};
 use render::Renderer;
 use tracker::Tracker;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
+};
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
 };
@@ -46,9 +50,8 @@ use windows::Win32::UI::Shell::ABN_POSCHANGED;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Result, w};
 
-/// Bar height, and the gap above and below it inside the reserved strip (logical pixels).
-/// The width follows the number of icons (`Dock::width`).
-const BAR_HEIGHT: i32 = 56; // Windows 11's own taskbar is 48
+/// Gap above and below the bar inside the reserved strip (logical pixels). Bar height and
+/// headroom live in dock.rs.
 const GAP: i32 = 4;
 
 // The window procedure is a plain function Windows calls, so it can't receive our state as an
@@ -67,9 +70,8 @@ thread_local! {
     static TRACKING_MOUSE: Cell<bool> = const { Cell::new(false) };
     /// Icon the left button went down on; the click only counts if it comes up on the same one.
     static PRESSED: Cell<Option<usize>> = const { Cell::new(None) };
-    /// Bar width (logical px) for the current icons, kept outside DOCK so layout never needs
-    /// to borrow it.
-    static DOCK_WIDTH: Cell<f32> = const { Cell::new(0.0) };
+    /// The window region last set (physical px rects), to skip setting an identical one.
+    static LAST_REGION: RefCell<Vec<RECT>> = const { RefCell::new(Vec::new()) };
     /// A "redraw later" message is already queued.
     static REDRAW_PENDING: Cell<bool> = const { Cell::new(false) };
 }
@@ -121,10 +123,14 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
-    let mode = if args.iter().any(|a| a == "--hide-taskbar") {
-        taskbar::Mode::Hidden
-    } else {
+    // Default: hide the taskbar completely. Auto-hide alone lets Windows pop the taskbar up
+    // over the dock whenever it gets focus (closing Search/Start, closing the last window) —
+    // found in 1.9; user chose hide-completely as the default, now that 1.4's crash safety
+    // brings the taskbar back if we die.
+    let mode = if args.iter().any(|a| a == "--auto-hide-taskbar") {
         taskbar::Mode::AutoHide
+    } else {
+        taskbar::Mode::Hidden
     };
 
     // If any Rust code panics (on any thread): put the taskbar back, release our screen edge,
@@ -225,8 +231,8 @@ fn main() -> Result<()> {
         DOCK.with(|d| {
             let mut dock = d.borrow_mut();
             dock.set_pins(config.pinned);
+            dock.spike_magnify = args.iter().any(|a| a == "--spike-magnify");
             dock.update(&tracker);
-            DOCK_WIDTH.set(dock.width());
         });
 
         // Reserve the edge, place the bar, then create the renderer and draw once.
@@ -264,16 +270,26 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Reserve the bottom strip (bar + gap above and below) and centre the bar inside it.
-/// Returns the bar's size in physical pixels, and whether its placement changed.
+/// Reserve the bottom strip (bar + gap above and below) and place our window over it.
+///
+/// The window is deliberately bigger than the strip we reserve (1.9 spike, option "one tall
+/// window"): full monitor width, and `HEADROOM` taller than the bar, so magnified icons can
+/// grow up and out without being cut off. Only the strip is reserved — the AppBar API takes
+/// whatever rectangle we give it, regardless of our window's real size — so maximized windows
+/// still stop at the strip. The extra area is transparent, and the window region (set in
+/// `redraw`) makes it click-through.
+///
+/// A fixed-size window also means opening/closing apps never resizes the GPU surface.
+/// Returns the window size in physical pixels, and whether its placement changed.
 fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
-    let scale = |v: i32| v * dpi as i32 / 96;
-    let bar_width = DOCK_WIDTH.get().round() as i32;
-    let (width, height) = (scale(bar_width), scale(BAR_HEIGHT));
+    let scale = |v: f32| (v * dpi as f32 / 96.0).round() as i32;
+    let bar_height = scale(dock::BAR_HEIGHT);
+    let gap = scale(GAP as f32);
 
-    let strip = appbar::reserve_bottom(hwnd, height + 2 * scale(GAP));
-    let x = strip.left + (strip.right - strip.left - width) / 2;
-    let y = strip.top + scale(GAP);
+    let strip = appbar::reserve_bottom(hwnd, bar_height + 2 * gap);
+    let bar_bottom = strip.bottom - gap;
+    let height = bar_height + scale(dock::HEADROOM);
+    let (x, y, width) = (strip.left, bar_bottom - height, strip.right - strip.left);
     let moved = LAST_PLACEMENT.replace((x, y, width, height, dpi)) != (x, y, width, height, dpi);
     unsafe {
         SetWindowPos(
@@ -286,9 +302,12 @@ fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
             SWP_NOZORDER | SWP_NOACTIVATE,
         )?;
     }
+    if moved {
+        LAST_REGION.with(|r| r.borrow_mut().clear()); // force the region to be re-set
+    }
     // The guard fills the gap under the bar, full width, down to the screen edge.
     edge_guard::place(RECT {
-        top: strip.bottom - scale(GAP),
+        top: bar_bottom,
         ..strip
     });
     Ok((width, height, moved))
@@ -347,7 +366,7 @@ fn relayout(hwnd: HWND, dpi: u32) -> bool {
 fn icon_at(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
     let x_physical = (lparam.0 & 0xFFFF) as i16 as f32;
     let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
-    let x = x_physical * 96.0 / dpi;
+    let x = x_physical * 96.0 / dpi; // logical px from the window's left edge
     // `try_borrow`: if we got here re-entrantly while the dock is busy, just say "nothing".
     DOCK.with(|d| d.try_borrow().ok()?.hit_test(x))
 }
@@ -378,7 +397,7 @@ fn redraw() {
         })
     });
     match drawn {
-        Some(Ok(())) => {}
+        Some(Ok(())) => update_region(),
         Some(Err(e)) => eprintln!("redraw failed: {e}"),
         None => {
             if !REDRAW_PENDING.replace(true) {
@@ -388,6 +407,53 @@ fn redraw() {
                 }
             }
         }
+    }
+}
+
+/// Make only the dock's "hot" parts (bar + magnified icon) take mouse input; the rest of our
+/// tall window lets clicks through to whatever is behind it.
+///
+/// A window region is a shape Windows uses for hit-testing (and, for classic windows,
+/// drawing). Regions are in physical pixels relative to the window. Once set, Windows owns the
+/// region object (we must not delete it).
+fn update_region() {
+    let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    let Some(rects) = DOCK.with(|d| Some(d.try_borrow().ok()?.hot_rects())) else {
+        return;
+    };
+    let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
+    let px = |v: f32| (v * dpi / 96.0).round() as i32;
+    let rects: Vec<RECT> = rects
+        .iter()
+        .map(|r| RECT {
+            left: px(r.left),
+            top: px(r.top),
+            right: px(r.right),
+            bottom: px(r.bottom),
+        })
+        .collect();
+    let unchanged = LAST_REGION.with(|last| {
+        let mut last = last.borrow_mut();
+        let same = *last == rects;
+        *last = rects.clone();
+        same
+    });
+    if unchanged {
+        return;
+    }
+    let started = std::time::Instant::now();
+    unsafe {
+        let region = CreateRectRgn(0, 0, 0, 0);
+        for r in &rects {
+            let part = CreateRectRgn(r.left, r.top, r.right, r.bottom);
+            CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
+            let _ = DeleteObject(part.into());
+        }
+        // `false` = don't repaint: DirectComposition draws us, not WM_PAINT.
+        SetWindowRgn(hwnd, Some(region), false);
+    }
+    if cfg!(debug_assertions) && rects.len() > 1 {
+        eprintln!("region: {} rects in {:?}", rects.len(), started.elapsed());
     }
 }
 
@@ -448,24 +514,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         return Change::None;
                     }
                     debug_overlay::update(tracker);
-                    DOCK.with(|d| {
-                        let mut dock = d.borrow_mut();
-                        let change = dock.update(tracker);
-                        DOCK_WIDTH.set(dock.width());
-                        change
-                    })
+                    DOCK.with(|d| d.borrow_mut().update(tracker))
                 });
-                match change {
-                    Change::None => {}
-                    Change::Repaint => redraw(),
-                    // Different apps usually means a different bar width: re-layout, which
-                    // redraws if the size changed. Same width (one app swapped for
-                    // another): just redraw.
-                    Change::Relayout => {
-                        if !relayout(hwnd, GetDpiForWindow(hwnd)) {
-                            redraw();
-                        }
-                    }
+                // The window no longer changes size with the icons (it spans the monitor), so
+                // a different set of apps is just a redraw (which also updates the region).
+                if change != Change::None {
+                    redraw();
                 }
                 LRESULT(0)
             }

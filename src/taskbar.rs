@@ -1,10 +1,12 @@
 //! The real Windows taskbar: get it out of the way while Kiradock runs, and always put it back.
 //!
 //! Two modes:
-//!  - `AutoHide` (default): flip on Windows' own "automatically hide the taskbar" setting. If we
-//!    crash, the taskbar is still reachable by pushing the mouse to the screen edge.
-//!  - `Hidden`: auto-hide *and* hide the taskbar windows outright (no edge reveal). Riskier, so
-//!    every exit path must call `restore`.
+//!  - `Hidden` (default): auto-hide *and* hide the taskbar windows outright. Every exit path
+//!    must call `restore`; the panic hook and the watchdog (1.4) cover crashes.
+//!  - `AutoHide` (`--auto-hide-taskbar`): only flip on Windows' own "automatically hide the
+//!    taskbar" setting. Survives even a total kill (taskbar reachable at the screen edge), but
+//!    Windows slides the taskbar up over the dock whenever it gets focus — e.g. after closing
+//!    Search or the last window (found in 1.9). Hence not the default.
 //!
 //! The user's original setting is written to a small file *before* we change anything. If that
 //! file still exists when we start, the previous run died without restoring — the file, not the
@@ -51,18 +53,19 @@ thread_local! {
 pub fn take_over(mode: Mode) {
     let original = match read_saved() {
         Some(saved) => {
-            println!("Previous run didn't restore the taskbar; using saved setting {saved:#x}.");
-            saved
+            println!(
+                "Previous run didn't restore the taskbar; using saved setting {:#x}.",
+                saved.state
+            );
+            saved.state
         }
-        None => {
-            let live = get_state();
-            if let Err(e) = save(live) {
-                // Not fatal: we still restore from memory on a normal exit.
-                eprintln!("couldn't save taskbar setting ({e}); restore relies on a clean exit");
-            }
-            live
-        }
+        None => get_state(),
     };
+    // (Re)write the file with *our* process ID as owner, so only our watchdog acts on it.
+    if let Err(e) = save(original) {
+        // Not fatal: we still restore from memory on a normal exit.
+        eprintln!("couldn't save taskbar setting ({e}); restore relies on a clean exit");
+    }
     ORIGINAL.store(original, Ordering::SeqCst);
     HIDE_WINDOWS.store(mode == Mode::Hidden, Ordering::SeqCst);
     ACTIVE.store(true, Ordering::SeqCst);
@@ -100,26 +103,35 @@ pub fn restore() {
         show_taskbars(SW_SHOWNA);
     }
     set_state(ORIGINAL.load(Ordering::SeqCst));
-    let _ = std::fs::remove_file(state_file_path().unwrap_or_default());
+    // Delete the file only if it's still ours (another Kiradock may have taken it over).
+    if read_saved().is_some_and(|s| s.owner == Some(std::process::id())) {
+        delete_saved();
+    }
 }
 
 /// Escape hatch for `kiradock --restore-taskbar`: undo a previous run that died.
 /// Returns false if there was nothing saved (taskbar windows are re-shown either way).
 pub fn restore_saved() -> bool {
     show_taskbars(SW_SHOWNA);
-    restore_leftover()
+    restore_leftover(None)
 }
 
-/// Used by the watchdog once the dock has exited: a saved-setting file still on disk means the
-/// dock died without restoring (a clean exit deletes it), so restore from it. Returns whether
-/// there was anything to do.
-pub fn restore_leftover() -> bool {
+/// Restore from the saved-setting file, if there is one — used once a dock has died (a clean
+/// exit deletes the file). With `owner`, only a file written by that process counts: a
+/// watchdog must never act on a file belonging to a *different*, still-running Kiradock
+/// (found in 1.9: a slow-exiting dock's watchdog "restored" the next dock's file mid-run, and
+/// when that dock was then killed, its own watchdog found nothing to restore).
+/// Returns whether it restored anything.
+pub fn restore_leftover(owner: Option<u32>) -> bool {
     let Some(saved) = read_saved() else {
         return false;
     };
+    if owner.is_some() && saved.owner != owner {
+        return false;
+    }
     show_taskbars(SW_SHOWNA); // in case it died in hide-completely mode
-    set_state(saved);
-    let _ = std::fs::remove_file(state_file_path().unwrap_or_default());
+    set_state(saved.state);
+    delete_saved();
     true
 }
 
@@ -238,9 +250,19 @@ fn state_file_path() -> Option<PathBuf> {
     )
 }
 
-fn read_saved() -> Option<u32> {
+/// Contents of the saved-setting file: the user's original taskbar flags, and the process ID
+/// of the Kiradock that wrote it. Format: `<state> <pid>` (older files: just `<state>`).
+struct Saved {
+    state: u32,
+    owner: Option<u32>,
+}
+
+fn read_saved() -> Option<Saved> {
     let text = std::fs::read_to_string(state_file_path()?).ok()?;
-    text.trim().parse().ok()
+    let mut parts = text.split_whitespace();
+    let state = parts.next()?.parse().ok()?;
+    let owner = parts.next().and_then(|p| p.parse().ok());
+    Some(Saved { state, owner })
 }
 
 fn save(state: u32) -> std::io::Result<()> {
@@ -248,5 +270,11 @@ fn save(state: u32) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, state.to_string())
+    std::fs::write(path, format!("{state} {}", std::process::id()))
+}
+
+fn delete_saved() {
+    if let Some(path) = state_file_path() {
+        let _ = std::fs::remove_file(path);
+    }
 }
