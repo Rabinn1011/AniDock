@@ -21,6 +21,7 @@ mod edge_guard; // src/edge_guard.rs
 mod fx; // src/fx.rs
 mod ghost; // src/ghost.rs
 mod icons; // src/icons.rs
+mod menu; // src/menu.rs
 mod pins; // src/pins.rs
 mod render; // src/render.rs
 mod taskbar; // src/taskbar.rs
@@ -81,6 +82,8 @@ thread_local! {
     static PRESS_AT: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     /// An icon is being dragged (we hold the mouse capture).
     static DRAGGING: Cell<bool> = const { Cell::new(false) };
+    /// A right-click menu is open (the dock has the focus on purpose).
+    static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
     /// The drag window (ghost.rs), while a drag or its landing / poof plays.
     static GHOST: RefCell<Option<ghost::Ghost>> = const { RefCell::new(None) };
     /// The window region last set (physical px), to skip setting an identical one.
@@ -138,6 +141,9 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 /// otherwise needed).
 const MK_LBUTTON: usize = 0x0001;
 const MK_SHIFT: usize = 0x0004;
+
+/// Posted to ourselves: we got the focus without a menu open — pass it on (see WM_ACTIVATE).
+const HAND_FOCUS_MSG: u32 = WM_APP + 6;
 
 /// Posted to ourselves: re-scan the windows (see `on_window_event`).
 const RESCAN_MSG: u32 = WM_APP + 5;
@@ -209,6 +215,7 @@ fn main() -> Result<()> {
 
         // Handle DPI scaling ourselves, per monitor (otherwise Windows blurs us on high-DPI).
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
+        menu::follow_dark_mode();
 
         let instance = GetModuleHandleW(None)?;
         let class_name = w!("KiradockBar");
@@ -306,7 +313,7 @@ fn main() -> Result<()> {
             SetTimer(Some(hwnd), TEST_PANIC_TIMER, 2000, None);
         }
         println!(
-            "Kiradock bar up: {width}x{height}px at DPI {dpi}, taskbar {mode:?}. Right-click or Ctrl+C to quit."
+            "Kiradock bar up: {width}x{height}px at DPI {dpi}, taskbar {mode:?}. Quit: right-click → Kiradock → Exit, or Ctrl+C."
         );
 
         // The loop: handle messages; draw frames only when something changed or is animating.
@@ -355,7 +362,11 @@ fn main() -> Result<()> {
                 // Debug builds: a slow message means a frozen dock (no hover, no clicks)
                 // for that long — log which one, to find what blocked.
                 let took = started.elapsed();
-                if cfg!(debug_assertions) && took > Duration::from_millis(50) {
+                // (A right-click waits in the menu until you choose: not slow, just open.)
+                if cfg!(debug_assertions)
+                    && took > Duration::from_millis(50)
+                    && msg.message != WM_RBUTTONUP
+                {
                     eprintln!(
                         "{} slow message 0x{:04X}: {took:?}",
                         log_time(),
@@ -582,6 +593,148 @@ fn update_ghost(dock: &Dock) {
             eprintln!("drag window draw failed: {e}");
         }
     });
+}
+
+// Right-click menu commands (any non-zero numbers; the menu returns the one picked).
+const CMD_LAUNCH: u32 = 1;
+const CMD_PIN: u32 = 2;
+const CMD_UNPIN: u32 = 3;
+const CMD_CLOSE: u32 = 4;
+const CMD_EXIT: u32 = 100;
+
+/// The Kiradock menu (like TranslucentTB's tray menu: the dock's own settings; just Exit
+/// for now — "Open at boot", looks per state etc. join it in Phase 3).
+fn kiradock_menu() -> windows::core::Result<menu::Menu> {
+    let m = menu::Menu::new()?;
+    m.item(CMD_EXIT, "Exit");
+    Ok(m)
+}
+
+/// The menu for one icon: launch, pin/unpin, close, then the Kiradock submenu.
+fn icon_menu(facts: &dock::MenuFacts) -> windows::core::Result<menu::Menu> {
+    let m = menu::Menu::new()?;
+    let running = !facts.windows.is_empty();
+    if facts.can_launch {
+        m.item(CMD_LAUNCH, if running { "New window" } else { "Open" });
+    }
+    if facts.pinned {
+        m.item(CMD_UNPIN, "Unpin from dock");
+    } else {
+        m.item(CMD_PIN, "Pin to dock");
+    }
+    if running {
+        m.separator();
+        let close = if facts.windows.len() == 1 {
+            "Close window"
+        } else {
+            "Close all windows"
+        };
+        m.item(CMD_CLOSE, close);
+    }
+    m.separator();
+    m.submenu("Kiradock", kiradock_menu()?);
+    Ok(m)
+}
+
+/// Right-click on the dock: show the menu, then do what was picked.
+fn show_menu(hwnd: HWND, lparam: LPARAM) {
+    // Fresh facts (window count, running or not), as for clicks.
+    resync();
+    let facts =
+        icon_at(hwnd, lparam).and_then(|i| DOCK.with(|d| d.try_borrow().ok()?.menu_facts(i)));
+    let built = match &facts {
+        Some(facts) => icon_menu(facts),
+        None => kiradock_menu(),
+    };
+    let Ok(menu) = built else {
+        return;
+    };
+    // Above the icon, centred on it; on the empty ends, above the mouse.
+    let (ox, oy, ..) = LAST_PLACEMENT.get();
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    let at = match &facts {
+        Some(f) => POINT {
+            x: ox + (f.anchor.0 * scale).round() as i32,
+            y: oy + ((f.anchor.1 - 4.0) * scale).round() as i32,
+        },
+        None => {
+            let (x, y) = mouse_px(lparam);
+            POINT {
+                x: ox + x,
+                y: oy + y,
+            }
+        }
+    };
+    // The menu takes focus from your app (Windows needs that to close it properly); we give
+    // it back afterwards.
+    let previous = unsafe { GetForegroundWindow() };
+    MENU_OPEN.set(true);
+    let picked = menu.show(hwnd, at);
+    drop(menu);
+    if cfg!(debug_assertions) {
+        eprintln!("{} menu: picked {picked:?}", log_time());
+    }
+    if picked == Some(CMD_EXIT) {
+        unsafe {
+            let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
+        }
+        return;
+    }
+    // Give the focus back — unless that window is about to close: then to the next app
+    // (otherwise Windows hands it to the dock once it's gone).
+    let closing: &[HWND] = match (&facts, picked) {
+        (Some(f), Some(CMD_CLOSE)) => &f.windows,
+        _ => &[],
+    };
+    if previous == hwnd || previous.is_invalid() || closing.contains(&previous) {
+        winops::hand_focus_away(closing);
+    } else {
+        unsafe {
+            let _ = SetForegroundWindow(previous);
+        }
+    }
+    MENU_OPEN.set(false);
+    // The menu ran its own message loop: the icon list may have changed. Find it again.
+    let index = facts
+        .as_ref()
+        .and_then(|f| DOCK.with(|d| d.try_borrow().ok()?.index_of(&f.app_id)));
+    if let (Some(cmd), Some(i)) = (picked, index) {
+        match cmd {
+            CMD_LAUNCH => {
+                // Same as Shift+click: a new instance, with the launch bounce.
+                let action = DOCK.with(|d| d.try_borrow().ok()?.click(i, true));
+                if let Some(action) = action {
+                    DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.launching(i)).ok());
+                    winops::perform(action);
+                }
+            }
+            CMD_PIN | CMD_UNPIN => {
+                let pins = DOCK.with(|d| {
+                    let mut dock = d.try_borrow_mut().ok()?;
+                    if cmd == CMD_PIN {
+                        dock.pin(i)
+                    } else {
+                        dock.unpin(i)
+                    }
+                });
+                if let Some(pins) = pins {
+                    config::save_pins(&pins);
+                }
+            }
+            CMD_CLOSE => {
+                // The windows as they were when the menu opened (what the item promised).
+                if let Some(f) = &facts {
+                    f.windows.iter().copied().for_each(winops::close);
+                }
+            }
+            _ => {}
+        }
+    }
+    resync();
+    if !mouse_over(hwnd) {
+        set_pointer(None);
+    }
+    request_frame();
 }
 
 /// Which icon is under the mouse?
@@ -867,6 +1020,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // A system setting changed — maybe "Animation effects" (Settings → Accessibility →
             // Visual effects). Cheap to re-check whatever it was.
             WM_SETTINGCHANGE => {
+                menu::follow_dark_mode(); // maybe the app colour mode (light/dark) changed
                 let on = TRAIL_SETTING.load(Ordering::SeqCst) && animations_enabled();
                 DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.set_trail(on)).ok());
                 DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -895,6 +1049,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             WM_ACTIVATE => {
                 appbar::notify_activated(hwnd);
+                // We only want the focus while our menu is open. Anything else (e.g. Windows
+                // picking us after the focused app closed) → pass it on, once this
+                // activation has finished.
+                let activated = wparam.0 & 0xFFFF != WA_INACTIVE as usize;
+                if activated && !MENU_OPEN.get() {
+                    let _ = PostMessageW(Some(hwnd), HAND_FOCUS_MSG, WPARAM(0), LPARAM(0));
+                }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             // A window was created/destroyed/activated/retitled: re-scan, redraw if changed.
@@ -1018,16 +1179,25 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 LRESULT(0)
             }
+            HAND_FOCUS_MSG => {
+                if GetForegroundWindow() == hwnd && !MENU_OPEN.get() {
+                    if cfg!(debug_assertions) {
+                        eprintln!("{} dock got the focus: handing it on", log_time());
+                    }
+                    winops::hand_focus_away(&[]);
+                }
+                LRESULT(0)
+            }
             RELAYOUT_LATER_MSG => {
                 relayout(hwnd, GetDpiForWindow(hwnd));
                 LRESULT(0)
             }
             // Temporary way to quit until we have a menu.
+            // Right-click: the icon's menu, or the Kiradock menu on the bar's empty ends.
             WM_RBUTTONUP => {
-                if DRAGGING.get() {
-                    return LRESULT(0);
+                if !DRAGGING.get() {
+                    show_menu(hwnd, lparam);
                 }
-                let _ = DestroyWindow(hwnd);
                 LRESULT(0)
             }
             // Logging off / shutting down: we may not get WM_DESTROY, so restore now.

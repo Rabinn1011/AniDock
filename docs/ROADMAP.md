@@ -41,16 +41,28 @@ in the phase's "Budget check" line.
   (tiny fixed-capacity puff pool; Phase 6.3 grows it into the full FX core). Fix Discord pin matching first.
 - ✅ 2.4 Launch bounce, window open/close icon animations (theme-neutral)
 - ✅ 2.5 Drag to reorder pinned icons; drag off to unpin
-- ☐ 2.6 Right-click menu per icon: pin/unpin, close window(s), new window
-- Budget check: —
+- ✅ 2.6 Right-click menu per icon: open/new window, pin/unpin, close window(s). Native Windows menu
+  (dark in dark mode). Plus the **Kiradock menu** (shaped like TranslucentTB's tray menu; only Exit for
+  now, grows as features land) on the bar's empty ends and as a "Kiradock ›" submenu in icon menus.
+  Replaces the temporary right-click = quit.
+- Budget check: idle **12.0 MB** + **1.1 MB** watchdog, idle CPU 0.02%, GPU 0%, exe 0.72 MB; hover sweep
+  1.6% CPU, drag 1.6–2.3% (budget < 3% animating); ~13.5–14 MB while dragging ✅ (2026-11-27)
 
 ## Phase 3 — Taskbar basics (→ v0.1 daily driver)
 - ☐ 3.1 Start button (opens Start menu), show-desktop corner
 - ☐ 3.2 Clock + date (click opens Windows calendar flyout)
 - ☐ 3.3 Quick buttons: volume, network, battery → open Windows' own flyouts
-- ☐ 3.4 Tray overflow button (opens Windows notification-area overflow)
+- ☐ 3.4 Tray: spike first — does Windows' notification-area overflow flyout open while the taskbar is
+  hidden? Yes → overflow button that opens it. No → our own tray host (receive apps' tray icons
+  ourselves). Then: Kiradock's own tray icon opening the Kiradock menu (TranslucentTB-style), and
+  optionally tray icons shown inline in the dock.
 - ☐ 3.5 Fullscreen detection: dock steps aside for games/video (`ABN_FULLSCREENAPP`)
-- ☐ 3.6 Start with Windows toggle; single-instance guard
+- ☐ 3.6 Start with Windows toggle ("Open at boot" in the Kiradock menu); single-instance guard
+- ☐ 3.7 Dock look per state (like TranslucentTB's feature set — our own implementation, no GPL code):
+  desktop / visible window / maximized window / Start / Search / Task View opened / battery saver,
+  each × clear / tinted (colour) / opaque, chosen in the Kiradock menu. Spike first: blur & acrylic
+  behind our DirectComposition bar (composition backdrop brush vs. undocumented accent policy) —
+  RAM cost and robustness across Windows updates.
 - Budget check: —
 
 ## Milestone — go public as FOSS (after Phase 3, when v0.1 is a daily driver)
@@ -306,3 +318,22 @@ Repo stays **private** until this milestone is done.
   (SetWindowPos): drag 1.6–2.3% (one 3.1% outlier in 5 runs; hover sweep 1.6%). RAM 12.1 idle → 13.5–
   13.9 MB while dragging → ~13 MB after (Direct2D software rasterizer stays loaded). Idle 12.2 + 1.1 MB,
   0% CPU/GPU, exe 0.71 MB. 34 unit tests.
+- 2026-11-27 — 2.6 done (`src/menu.rs`, `show_menu` in main.rs). **User decisions:** native Windows menus;
+  quit lives in a **Kiradock menu** shaped like TranslucentTB's tray menu (user's screenshot: per-state
+  look submenus, Advanced, Open at boot, Exit) — for now just Exit, opened on the bar's empty ends and
+  as "Kiradock ›" in every icon menu; roadmap now has 3.4 tray (spike: does Windows' overflow flyout
+  open with the taskbar hidden? else our own tray host; Kiradock tray icon) and 3.7 dock look per state
+  (TranslucentTB-like features, our own code — it's GPL). Icon menu: Open / New window (= Shift+click,
+  bounces), Pin to dock (slides to the end of the pins) / Unpin from dock, Close window / Close all
+  windows (WM_SYSCOMMAND SC_CLOSE, posted: apps can still ask to save). Dark menus via uxtheme's
+  undocumented `SetPreferredAppMode` (ordinal 135, + 136 FlushMenuThemes), following the app colour
+  mode; falls back to light if missing. Menu commands act on the icon by app ID (the list can change
+  while the menu's modal loop runs). Windows only closes a menu on outside clicks if its owner is
+  foreground, so the dock takes focus for the menu; the tracker ignores our own windows as "focused"
+  (no pill flicker) and focus goes back afterwards. **Found + fixed:** "Close window" on the focused
+  app left the *dock* focused (keystrokes went nowhere) — focus now goes to the next app window first,
+  plus a guard: whenever the dock is activated without a menu open, it hands focus on. **Known:** the
+  bar's empty ends are only a few px once the edge icon magnifies — the Kiradock submenu covers it
+  until the tray icon (3.4). Live-tested: menu over Firefox (dark, rounded), pin/unpin Docker Desktop,
+  Explorer New window + Close all windows, focus returns to VS Code, Exit restores the taskbar.
+  37 unit tests. Phase 2 complete.

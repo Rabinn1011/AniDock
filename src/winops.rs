@@ -7,15 +7,15 @@
 //! `ShowWindowAsync` instead of `ShowWindow`: the plain version waits for the other app to
 //! respond, so a frozen app would freeze the dock. The async one just posts the request.
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, GW_HWNDNEXT, GetForegroundWindow, GetShellWindow,
-    GetWindow, IsIconic, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, SetForegroundWindow,
-    ShowWindowAsync,
+    GetTopWindow, GetWindow, IsIconic, PostMessageW, SC_CLOSE, SW_RESTORE, SW_SHOWMINNOACTIVE,
+    SW_SHOWNORMAL, SetForegroundWindow, ShowWindowAsync, WM_SYSCOMMAND,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -73,6 +73,21 @@ pub fn minimize(hwnd: HWND) {
     }
 }
 
+/// Ask `hwnd` to close, exactly like its title bar's X button would (WM_SYSCOMMAND +
+/// SC_CLOSE): the app can still ask "save changes?" or refuse. Posted, so a frozen app can't
+/// freeze us. (Windows of apps running as administrator ignore us — Windows won't let a
+/// normal app send them messages.)
+pub fn close(hwnd: HWND) {
+    unsafe {
+        let _ = PostMessageW(
+            Some(hwnd),
+            WM_SYSCOMMAND,
+            WPARAM(SC_CLOSE as usize),
+            LPARAM(0),
+        );
+    }
+}
+
 /// The first app window below `hwnd` in the z-order (front-to-back stacking) that isn't
 /// minimized.
 fn next_app_window(hwnd: HWND) -> Option<HWND> {
@@ -83,6 +98,23 @@ fn next_app_window(hwnd: HWND) -> Option<HWND> {
         if is_app_window(h) && !unsafe { IsIconic(h) }.as_bool() {
             return Some(h);
         }
+    }
+}
+
+/// Give the keyboard focus to the frontmost app window that isn't minimized or in `except`
+/// (windows about to close), else to the desktop. The dock must never keep the focus: it
+/// takes no typing, so your keystrokes would go nowhere (found in 2.6: closing the focused
+/// app from the menu left the dock focused).
+pub fn hand_focus_away(except: &[HWND]) {
+    unsafe {
+        let mut next = GetTopWindow(None).ok();
+        while let Some(h) = next {
+            if is_app_window(h) && !IsIconic(h).as_bool() && !except.contains(&h) {
+                break;
+            }
+            next = GetWindow(h, GW_HWNDNEXT).ok();
+        }
+        let _ = SetForegroundWindow(next.unwrap_or_else(|| GetShellWindow()));
     }
 }
 

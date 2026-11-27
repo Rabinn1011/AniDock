@@ -303,6 +303,19 @@ impl Bounce {
     }
 }
 
+/// What a right-click menu shows for one icon (see `Dock::menu_facts`).
+pub struct MenuFacts {
+    pub app_id: String,
+    /// Its open windows (empty = not running).
+    pub windows: Vec<HWND>,
+    pub pinned: bool,
+    /// There's something to launch ("Open" / "New window").
+    pub can_launch: bool,
+    /// Top centre of the icon as drawn (window coordinates, logical px): the menu opens
+    /// above it.
+    pub anchor: (f32, f32),
+}
+
 /// Where a dragged icon would go if dropped now.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Slot {
@@ -1297,6 +1310,56 @@ impl Dock {
         }
     }
 
+    /// What the right-click menu (2.6) needs to know about the icon at `index`. `None` for an
+    /// icon on its way out.
+    pub fn menu_facts(&self, index: usize) -> Option<MenuFacts> {
+        let g = self.groups.get(index).filter(|g| !g.leaving)?;
+        let (x, y, size) = self.slot_center(&g.app_id)?;
+        Some(MenuFacts {
+            app_id: g.app_id.clone(),
+            windows: g.windows.clone(),
+            pinned: g.pin.is_some(),
+            can_launch: g.launch_target().is_some(),
+            anchor: (x, y - size / 2.0),
+        })
+    }
+
+    /// The icon of `app_id` right now (by identity: indexes go stale while a menu is open).
+    pub fn index_of(&self, app_id: &str) -> Option<usize> {
+        self.groups
+            .iter()
+            .position(|g| g.app_id == app_id && !g.leaving)
+    }
+
+    /// Pin the running app at `index` (menu "Pin to dock"): it slides to the end of the pins.
+    /// Returns the new pin list to save.
+    pub fn pin(&mut self, index: usize) -> Option<Vec<Pin>> {
+        self.groups
+            .get(index)
+            .filter(|g| !g.leaving && g.pin.is_none())?;
+        let pin = self.pin_from_running(index);
+        // Take the pin's identity, so the rebuild keeps this icon (see `end_drag`).
+        self.groups[index].app_id = pin_id(&pin);
+        self.groups[index].pin = Some(pin.clone());
+        self.pins.push(pin);
+        self.rebuild();
+        Some(self.pins.clone())
+    }
+
+    /// Unpin the app at `index` (menu "Unpin from dock"): if it's running it slides over to
+    /// the running apps, else it shrinks away. Returns the new pin list to save.
+    pub fn unpin(&mut self, index: usize) -> Option<Vec<Pin>> {
+        let id = self
+            .groups
+            .get(index)
+            .filter(|g| g.pin.is_some())?
+            .app_id
+            .clone();
+        self.pins.retain(|p| pin_id(p) != id);
+        self.rebuild();
+        Some(self.pins.clone())
+    }
+
     /// What the drag window should show this frame, if anything.
     pub fn ghost_view(&self) -> Option<ghost::View<'_>> {
         let icon = self.drag_icon.as_ref()?;
@@ -2110,5 +2173,44 @@ mod tests {
         dock.end_drag();
         settle(&mut dock);
         assert!(dock.hot_rect().left > 0.0, "back to the bar");
+    }
+
+    // ---- Right-click menu (2.6) ----
+
+    #[test]
+    fn menu_pin_slides_a_running_app_to_the_end_of_the_pins() {
+        let mut dock = dock_with(&["a"], &["x", "y"]);
+        let f = dock.menu_facts(2).unwrap();
+        assert!(!f.pinned && f.windows.len() == 1 && f.can_launch);
+        let saved = dock.pin(2).unwrap();
+        assert_eq!(pin_names(&saved), ["a", "y"]);
+        assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\y.exe", r"c:\x.exe"]);
+        // It moved one slot left — sliding, not jumping.
+        assert!(dock.groups[1].shift.value() > 1.0);
+        settle(&mut dock);
+        assert!(dock.menu_facts(1).unwrap().pinned);
+        assert!(dock.pin(1).is_none(), "already pinned");
+    }
+
+    #[test]
+    fn menu_unpin_keeps_running_apps_and_drops_closed_ones() {
+        let mut dock = dock_with(&["a", "b"], &["b"]);
+        assert_eq!(pin_names(&dock.unpin(1).unwrap()), ["a"]);
+        assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\b.exe"]);
+        assert!(dock.groups[1].pin.is_none() && !dock.groups[1].leaving);
+        assert_eq!(pin_names(&dock.unpin(0).unwrap()), Vec::<&str>::new());
+        assert!(dock.groups[0].leaving, "not running: shrinks away");
+        assert_eq!(dock.index_of(r"c:\a.exe"), None);
+        assert_eq!(dock.index_of(r"c:\b.exe"), Some(1));
+    }
+
+    #[test]
+    fn menu_opens_above_the_icon() {
+        let dock = dock_with(&["a", "b"], &[]);
+        let f = dock.menu_facts(1).unwrap();
+        let (x, y) = icon_center(&dock, 1);
+        assert!((f.anchor.0 - x).abs() < 0.01);
+        assert!(f.anchor.1 < y && f.anchor.1 > dock.bar_origin().1 - 1.0);
+        assert!(f.windows.is_empty() && f.pinned);
     }
 }

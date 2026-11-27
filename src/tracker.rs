@@ -123,6 +123,13 @@ impl Tracker {
             if fg.is_invalid() {
                 return None;
             }
+            // One of our own windows (the dock while its right-click menu is open, 2.6):
+            // the app that had focus still counts as focused, so its pill doesn't flicker.
+            let mut pid = 0;
+            GetWindowThreadProcessId(fg, Some(&mut pid));
+            if pid == std::process::id() {
+                return self.foreground.filter(|&h| tracked(h));
+            }
             if tracked(fg) {
                 return Some(fg);
             }
