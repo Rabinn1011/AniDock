@@ -365,7 +365,7 @@ fn main() -> Result<()> {
         watch_window_changes();
         DOCK.with(|d| {
             let mut dock = d.borrow_mut();
-            dock.set_pins(config.pinned);
+            dock.set_sections(config.sections);
             dock.set_magnification(config.dock.magnification);
             look::set_animate(animations_enabled());
             look::choose(config.dock.look);
@@ -665,10 +665,10 @@ fn finish_drag(hwnd: HWND, cancelled: bool) {
     if cfg!(debug_assertions) {
         let what = if cancelled { "cancelled" } else { "dropped" };
         let saved = pins.as_ref().map_or(0, Vec::len);
-        eprintln!("{} drag {what}; pins saved: {saved}", log_time());
+        eprintln!("{} drag {what}; sections saved: {saved}", log_time());
     }
     if let Some(pins) = pins {
-        config::save_pins(&pins);
+        config::save_sections(&pins);
     }
     unsafe {
         let _ = ReleaseCapture();
@@ -937,7 +937,7 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
                     }
                 });
                 if let Some(pins) = pins {
-                    config::save_pins(&pins);
+                    config::save_sections(&pins);
                 }
             }
             CMD_CLOSE => {

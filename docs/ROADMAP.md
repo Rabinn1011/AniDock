@@ -93,7 +93,7 @@ Repo stays **private** until this milestone is done.
 - ☐ P.5 Release build + GitHub Release; flip repo to public
 
 ## Phase 4 — Sections & widget framework
-- ☐ 4.1 Layout model: dock → sections → items (apps or widgets), stored in config
+- ✅ 4.1 Layout model: dock → sections → items (apps or widgets), stored in config
 - ☐ 4.2 `Widget` trait: update cadence, measure, draw, click; shared low-rate scheduler
 - ☐ 4.3 Section headers/dividers; collapse/expand a section
 - ☐ 4.4 Add/remove/reorder widgets and sections via right-click menu (pre-settings UI)
@@ -542,3 +542,15 @@ Repo stays **private** until this milestone is done.
   `ITaskbarList3` progress goes to whatever `Shell_TrayWnd` they find = Explorer's hidden taskbar; reading
   it means injecting into Explorer or replacing the shell. Budget (Phase 3 check) 16.8–17.7 + 1.2 MB, idle
   CPU 0–0.02%, GPU 0%, exe 0.91 MB. 69 unit tests.
+- 2026-11-27 — 4.1 done. **User decisions:** sections are *dividers in one dock* (not separate islands or
+  left/centre/right placement); unpinned open apps go to the end of the section marked `running = true`
+  (default: the first). Config: `[[section]]` (name, running) with `[[section.item]]` entries tagged
+  `kind = "app"` + the pin's keys (widgets join as other kinds in 4.2). Old `[[pinned]]` files migrate once
+  into an "Apps" section; the original is kept as `config.before-sections.toml`. Dock: each icon has a
+  section; a divider (1 px line, 14 px extra room) sits where one section's icons end. Its weight = min(the
+  section's most present icon, the most present icon before it), so it shrinks away with a section's last
+  icon and isn't touched by others coming and going. Empty sections take no room (can't be dropped into
+  yet — 4.4 menus). Drags: the section under the pointer splits at the divider's middle (steady: no
+  flip-flop, test); a pin dropped in another section moves there, a running app dropped there is pinned
+  there. User's live config split into Apps | Dev. Budget 16.3 + 1.2 MB, idle CPU 0.06%, GPU 0%, exe
+  0.99 MB. 77 unit tests.

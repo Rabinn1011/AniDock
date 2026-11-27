@@ -20,9 +20,77 @@ pub struct Config {
     /// section (e.g. one written by an older version) just gets the defaults.
     #[serde(default)]
     pub dock: DockSettings,
-    /// Pinned apps, shown first in the dock, in this order.
-    #[serde(default)]
+    /// The dock's sections (4.1), left to right, each written as a `[[section]]` table.
+    #[serde(default, rename = "section")]
+    pub sections: Vec<Section>,
+    /// Before 4.1 pins were one flat `[[pinned]]` list. Still read (and moved into the first
+    /// section by `migrate`), never written.
+    #[serde(default, skip_serializing)]
     pub pinned: Vec<Pin>,
+}
+
+/// A part of the dock with its own items, set apart from its neighbours by a thin divider.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Section {
+    pub name: String,
+    /// Open apps that aren't pinned show up at the end of this section. If no section says
+    /// so, the first one gets them. (`skip_serializing_if` leaves `running = false` out of
+    /// the file, so only the one that matters shows.)
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub running: bool,
+    /// What it holds, in order: `[[section.item]]` tables.
+    #[serde(default, rename = "item")]
+    pub items: Vec<Item>,
+}
+
+impl Section {
+    /// The section new configs start with: the pins, plus every unpinned open app.
+    pub fn apps(pins: Vec<Pin>) -> Self {
+        Self {
+            name: "Apps".into(),
+            running: true,
+            items: pins.into_iter().map(Item::App).collect(),
+        }
+    }
+
+    /// The pinned apps in it, in order.
+    pub fn pins(&self) -> impl Iterator<Item = &Pin> {
+        // Every item is an app for now; with widgets (4.2) this becomes a filter.
+        self.items.iter().map(|item| match item {
+            Item::App(pin) => pin,
+        })
+    }
+}
+
+/// One thing in a section. `tag = "kind"` means the file says which kind it is in a `kind`
+/// key next to the item's own keys: `kind = "app"` + the pin's `name`, `shortcut`, ...
+/// Widgets (CPU, RAM, ...) join as more kinds in 4.2.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Item {
+    App(Pin),
+}
+
+fn is_false(b: &bool) -> bool {
+    !b
+}
+
+impl Config {
+    /// Bring an older config up to date: no sections yet → one "Apps" section holding the old
+    /// `[[pinned]]` list. Returns true if the old list was moved (worth saving).
+    pub fn migrate(&mut self) -> bool {
+        let moved = !self.pinned.is_empty();
+        let pins = std::mem::take(&mut self.pinned);
+        match self.sections.first_mut() {
+            None => self.sections.push(Section::apps(pins)),
+            // Both (someone added sections by hand and kept the old list): pins go first.
+            Some(first) => {
+                let rest = std::mem::take(&mut first.items);
+                first.items = pins.into_iter().map(Item::App).chain(rest).collect();
+            }
+        }
+        moved
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -118,27 +186,45 @@ const HEADER: &str = "\
 # [dock.look_when] a different look while: window_open, maximized, start_search, task_view,
 #        energy_saver (e.g. maximized = 'opaque'). Left out = same as `look`.
 #
-# [[pinned]] entries are shown first in the dock, in this order. Each needs a `name` and a
-# `shortcut` (a .lnk in the pins folder next to this file) or an `exe`. `app_id` / `exe` are
-# how running windows are matched to a pin. Dragging icons in the dock (reorder, drag a
-# running app in to pin it, drag a pin off to unpin) rewrites this file.
+# [[section]] = a part of the dock, left to right, with a thin divider between sections.
+#        name = what it's called. running = true on one section: open apps that aren't
+#        pinned show up at its end (default: the first section).
+# [[section.item]] = what a section holds, in order. kind = 'app' is a pinned app: it needs a
+#        `name` and a `shortcut` (a .lnk in the pins folder next to this file) or an `exe`.
+#        `app_id` / `exe` are how running windows are matched to it. Dragging icons in the
+#        dock (reorder, across a divider, drag a running app in to pin it, drag a pin off to
+#        unpin) rewrites this file.
 
 ";
 
-/// Load the config, creating it (with the user's Windows pins) on first run.
+/// Load the config, creating it (with the user's Windows pins) on first run. Always has at
+/// least one section.
 pub fn load_or_create() -> Config {
     let Some(path) = config_dir().map(|d| d.join("config.toml")) else {
-        return Config::default();
+        return with_sections(Config::default());
     };
     match std::fs::read_to_string(&path) {
-        Ok(text) => toml::from_str(&text).unwrap_or_else(|e| {
-            eprintln!("{} has an error, running without it:\n{e}", path.display());
-            Config::default()
-        }),
+        Ok(text) => match toml::from_str::<Config>(&text) {
+            Ok(mut config) => {
+                if config.migrate() {
+                    // One-time upgrade of a pre-4.1 file: keep the old one next to it.
+                    let backup = path.with_file_name("config.before-sections.toml");
+                    let _ = std::fs::write(&backup, &text);
+                    if let Err(e) = save(&config) {
+                        eprintln!("couldn't write {}: {e}", path.display());
+                    }
+                }
+                config
+            }
+            Err(e) => {
+                eprintln!("{} has an error, running without it:\n{e}", path.display());
+                with_sections(Config::default())
+            }
+        },
         // Missing file = first run. (Any other read error: don't touch the file.)
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let config = Config {
-                pinned: pins::import_windows_pins(),
+                sections: vec![Section::apps(pins::import_windows_pins())],
                 ..Default::default() // `..` = "every other field from this value"
             };
             if let Err(e) = save(&config) {
@@ -148,17 +234,23 @@ pub fn load_or_create() -> Config {
         }
         Err(e) => {
             eprintln!("couldn't read {}: {e}", path.display());
-            Config::default()
+            with_sections(Config::default())
         }
     }
 }
 
-/// Write a new pin list (dragging pins around, 2.5). Re-reads the file and swaps only the
-/// pins, so the rest is kept as it is on disk. A file that doesn't parse is left alone — the
-/// same rule as at startup: never overwrite something the user may be halfway through fixing.
-/// (Comments the user added are lost: the file is rewritten from the parsed values.)
-pub fn save_pins(pinned: &[Pin]) {
-    modify(|config| config.pinned = pinned.to_vec());
+fn with_sections(mut config: Config) -> Config {
+    config.migrate();
+    config
+}
+
+/// Write the sections (dragging pins around, 2.5; pin / unpin in the menu). Re-reads the file
+/// and swaps only the sections, so the rest is kept as it is on disk. A file that doesn't
+/// parse is left alone — the same rule as at startup: never overwrite something the user may
+/// be halfway through fixing. (Comments the user added are lost: the file is rewritten from
+/// the parsed values.)
+pub fn save_sections(sections: &[Section]) {
+    modify(|config| config.sections = sections.to_vec());
 }
 
 /// Save the dock's look (picked in the Kiradock menu).
@@ -191,6 +283,7 @@ fn modify(change: impl FnOnce(&mut Config)) {
             return;
         }
     };
+    config.migrate();
     change(&mut config);
     if let Err(e) = save(&config) {
         eprintln!("couldn't write {}: {e}", path.display());
@@ -202,4 +295,52 @@ fn save(config: &Config) -> std::io::Result<()> {
     std::fs::create_dir_all(&dir)?;
     let body = toml::to_string_pretty(config).map_err(std::io::Error::other)?;
     std::fs::write(dir.join("config.toml"), format!("{HEADER}{body}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_pin_list_moves_into_an_apps_section() {
+        let old = r#"
+            [dock]
+            magnification = 1.5
+
+            [[pinned]]
+            name = "a"
+            exe = 'c:\a.exe'
+        "#;
+        let mut config: Config = toml::from_str(old).unwrap();
+        assert!(config.migrate());
+        assert_eq!(config.sections.len(), 1);
+        let apps = &config.sections[0];
+        assert!(apps.running);
+        assert_eq!(
+            apps.pins().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["a"]
+        );
+        assert!(!config.migrate(), "only once");
+    }
+
+    #[test]
+    fn sections_survive_a_save_and_load() {
+        let mut config = Config::default();
+        config.migrate();
+        config.sections[0].items.push(Item::App(Pin {
+            name: "a".into(),
+            exe: r"c:\a.exe".into(),
+            ..Default::default()
+        }));
+        config.sections.push(Section {
+            name: "Tools".into(),
+            running: false,
+            items: vec![],
+        });
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("[[section.item]]") && text.contains("kind = \"app\""));
+        assert!(!text.contains("pinned"));
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.sections, config.sections);
+    }
 }

@@ -34,7 +34,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::core::Result;
 
 use crate::anim::{Spring, Tween, ease_out_cubic};
-use crate::config::Pin;
+use crate::config::{Item, Pin, Section};
 use crate::fx::{self, Puffs};
 use crate::ghost;
 use crate::icons::{self, Pixels};
@@ -62,6 +62,10 @@ const PILL_RUNNING_WIDTH: f32 = 6.0;
 const PILL_FOCUSED_WIDTH: f32 = 16.0;
 /// Hover highlight extends this far around the icon.
 const HOVER_PAD: f32 = 6.0;
+/// Between sections (4.1): this much extra room, with a thin line in the middle of the gap
+/// (so the line has a full icon spacing on each side), `DIVIDER_HEIGHT` tall.
+const DIVIDER: f32 = SPACING;
+const DIVIDER_HEIGHT: f32 = 22.0;
 /// Load icons this much larger than drawn, so magnified icons stay sharp (up to 2×).
 const ICON_FETCH_SCALE: f32 = 2.0;
 /// Magnification reaches this far from the pointer (logical px, to an icon's rest centre):
@@ -95,6 +99,7 @@ const DETACHED_OPACITY: f32 = 0.45;
 const PILL_RUNNING: (u32, f32) = (0xFFFFFF, 0.45);
 pub const PILL_FOCUSED: (u32, f32) = (0x8AB4FF, 1.0);
 const HOVER: (u32, f32) = (0xFFFFFF, 0.10);
+const DIVIDER_LINE: (u32, f32) = (0xFFFFFF, 0.30);
 
 /// Attention (3.10): an app flashed its window (`FlashWindowEx` — a new chat message, a
 /// finished download). Its icon gets an amber glow behind it that pulses `ALERT_PULSES` times,
@@ -122,6 +127,9 @@ struct AppGroup {
     exe_path: String,
     /// Set for pinned apps; they stay in the dock with no windows open.
     pin: Option<Pin>,
+    /// Which section (4.1) it's in: an index into `Dock::sections`. Groups are kept in
+    /// section order, so each section's icons sit side by side.
+    section: usize,
     /// The app's windows, in first-seen order (the click-cycle order).
     windows: Vec<HWND>,
     /// The app's window that was focused most recently: a click brings this one back.
@@ -183,6 +191,7 @@ impl AppGroup {
             app_id,
             exe_path,
             pin,
+            section: 0,
             windows: Vec::new(),
             last_active: None,
             icon: None,
@@ -368,8 +377,8 @@ pub struct PreviewFacts {
 /// Where a dragged icon would go if dropped now.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Slot {
-    /// Into the pins, at this position (counting the other pins).
-    Pin(usize),
+    /// Into a section's pins, at this position (counting that section's other pins).
+    Pin { section: usize, at: usize },
     /// An unpinned app's own place among the running apps: no change.
     Home,
     /// Off the dock (pins only): unpin.
@@ -416,7 +425,11 @@ struct DragIcon {
 }
 
 pub struct Dock {
-    pins: Vec<Pin>,
+    /// The sections (4.1) and the pins in them, as saved in the config.
+    sections: Vec<Section>,
+    /// Dividers between sections, from `place`: (index of the first icon after it, how much
+    /// of it is there 0..1). Kept between frames so its memory is reused.
+    dividers: Vec<(usize, f32)>,
     /// The last window list and focus from the tracker: `rebuild` re-derives the icons from
     /// them whenever pins change or a drag moves an icon, not only on window events.
     windows: Vec<AppWindow>,
@@ -483,7 +496,8 @@ pub struct Dock {
 impl Default for Dock {
     fn default() -> Self {
         Self {
-            pins: Vec::new(),
+            sections: vec![Section::apps(Vec::new())],
+            dividers: Vec::new(),
             windows: Vec::new(),
             foreground: None,
             drag: None,
@@ -596,8 +610,39 @@ fn falloff(d: f32) -> f32 {
 }
 
 impl Dock {
-    pub fn set_pins(&mut self, pins: Vec<Pin>) {
-        self.pins = pins;
+    /// The sections and their pins (from the config). There's always at least one.
+    pub fn set_sections(&mut self, sections: Vec<Section>) {
+        self.sections = sections;
+        if self.sections.is_empty() {
+            self.sections.push(Section::apps(Vec::new()));
+        }
+    }
+
+    /// The section that gets unpinned open apps: the one marked `running`, else the first.
+    fn running_section(&self) -> usize {
+        self.sections.iter().position(|s| s.running).unwrap_or(0)
+    }
+
+    /// Every pin, in dock order. (Only `pin_from_running` needs it, outside tests.)
+    #[cfg(not(test))]
+    fn all_pins(&self) -> Vec<Pin> {
+        self.sections
+            .iter()
+            .flat_map(Section::pins)
+            .cloned()
+            .collect()
+    }
+
+    /// Re-derive each section's pins from the icons' order (after a drag or a pin).
+    fn sections_from_groups(&mut self) {
+        for (s, section) in self.sections.iter_mut().enumerate() {
+            section.items = self
+                .groups
+                .iter()
+                .filter(|g| g.section == s && !g.leaving)
+                .filter_map(|g| g.pin.clone().map(Item::App))
+                .collect();
+        }
     }
 
     pub fn set_magnification(&mut self, magnification: f32) {
@@ -726,24 +771,44 @@ impl Dock {
             Some(g)
         };
 
-        for pin in &self.pins {
-            let app_id = pin_id(pin);
-            let mut group =
-                reuse(&app_id).unwrap_or_else(|| AppGroup::new(app_id, pin.exe.clone(), None));
-            group.pin = Some(pin.clone());
-            self.groups.push(group);
+        // Pins, section by section.
+        for (s, section) in self.sections.iter().enumerate() {
+            for pin in section.pins() {
+                let app_id = pin_id(pin);
+                let mut group =
+                    reuse(&app_id).unwrap_or_else(|| AppGroup::new(app_id, pin.exe.clone(), None));
+                group.pin = Some(pin.clone());
+                group.section = s;
+                self.groups.push(group);
+            }
         }
+        // Each window goes to its pin, else to a running app's icon (made on first sight).
+        let home = self.running_section();
+        let mut running: Vec<AppGroup> = Vec::new();
         for win in &self.windows {
-            if let Some(group) = self.groups.iter_mut().find(|g| g.owns(win)) {
+            let owner = self
+                .groups
+                .iter_mut()
+                .chain(running.iter_mut())
+                .find(|g| g.owns(win));
+            if let Some(group) = owner {
                 group.windows.push(win.hwnd);
                 continue;
             }
             let mut group = reuse(&win.app_id)
                 .unwrap_or_else(|| AppGroup::new(win.app_id.clone(), win.exe_path.clone(), None));
             group.pin = None;
+            group.section = home;
             group.windows.push(win.hwnd);
-            self.groups.push(group);
+            running.push(group);
         }
+        // Running apps go at the end of their section, before the next section's pins.
+        let at = self
+            .groups
+            .iter()
+            .position(|g| g.section > home)
+            .unwrap_or(self.groups.len());
+        self.groups.splice(at..at, running);
         // Whatever is left in `old` belongs to apps that closed. They stay a moment to shrink
         // away (`leaving`), back at their old position; once fully shrunk, the next update
         // drops them — and their GPU icons are freed when `old` goes out of scope here. (Rust
@@ -760,7 +825,16 @@ impl Dock {
             // stale handles would keep its "running" pill showing after the icon is gone.
             g.windows.clear();
             g.last_active = None;
-            self.groups.insert(at.min(self.groups.len()), g);
+            let at = at.min(self.groups.len());
+            // Keep the sections in order: one that ends up among another section's icons
+            // (its neighbours moved) joins them, so no stray divider appears around it.
+            let before = at.checked_sub(1).map(|i| self.groups[i].section);
+            let after = self.groups.get(at).map(|n| n.section);
+            g.section = g
+                .section
+                .max(before.unwrap_or(0))
+                .min(after.unwrap_or(usize::MAX));
+            self.groups.insert(at, g);
         }
         self.place_dragged();
 
@@ -831,7 +905,7 @@ impl Dock {
         let Some(drag) = &self.drag else {
             return;
         };
-        let Slot::Pin(k) = drag.slot else {
+        let Slot::Pin { section, at: k } = drag.slot else {
             return; // Home and Off: it stays where the rebuild put it
         };
         let Some(d) = self
@@ -841,14 +915,21 @@ impl Dock {
         else {
             return;
         };
-        let g = self.groups.remove(d);
-        // Before the k-th of the other pins, or right after the last one.
+        let mut g = self.groups.remove(d);
+        g.section = section;
+        // Before the k-th of the section's other pins, or right after its last one, or (no
+        // pins there yet) at the start of the section.
         let pins: Vec<usize> = (0..self.groups.len())
-            .filter(|&i| self.groups[i].pin.is_some())
+            .filter(|&i| self.groups[i].pin.is_some() && self.groups[i].section == section)
             .collect();
-        let at = match pins.get(k) {
-            Some(&i) => i,
-            None => pins.last().map_or(0, |&i| i + 1),
+        let at = match (pins.get(k), pins.last()) {
+            (Some(&i), _) => i,
+            (None, Some(&last)) => last + 1,
+            (None, None) => self
+                .groups
+                .iter()
+                .position(|o| o.section >= section)
+                .unwrap_or(self.groups.len()),
         };
         self.groups.insert(at, g);
     }
@@ -1020,11 +1101,13 @@ impl Dock {
 
     /// Compute the shown (magnified) layout from the rest layout and the pointer.
     fn place(&mut self) {
+        self.place_dividers();
         // Rest layout: each icon takes `presence` of a full slot (icon + spacing), so the bar
         // width follows icons growing in and shrinking out. Empty dock: one icon's worth.
-        // Plus one slot for the Start button.
+        // Plus one slot for the Start button, and the dividers' extra room.
         let slots: f32 = self.groups.iter().map(AppGroup::presence).sum::<f32>() + 1.0;
-        self.rest_width = SIDE_PAD * 2.0 + slots * SLOT - SPACING + SEARCH_W + SPACING;
+        let dividers: f32 = self.dividers.iter().map(|&(_, w)| w).sum::<f32>() * DIVIDER;
+        self.rest_width = SIDE_PAD * 2.0 + slots * SLOT - SPACING + SEARCH_W + SPACING + dividers;
 
         // Growth of an icon right under the pointer, e.g. 0.75 at 1.75× with the effect fully on.
         let growth = (self.magnification - 1.0) * self.magnify.value();
@@ -1039,7 +1122,12 @@ impl Dock {
         // The Search pill: doesn't grow, just moves over as Start does.
         self.search_left = SIDE_PAD + SLOT + extra;
         let mut rest_left = FIRST_APP_LEFT; // where this icon sits unmagnified
-        for g in &mut self.groups {
+        let mut dividers = self.dividers.iter().peekable();
+        for (i, g) in self.groups.iter_mut().enumerate() {
+            // A divider before this icon: its room comes first.
+            if let Some(&(_, weight)) = dividers.next_if(|&&(at, _)| at == i) {
+                rest_left += weight * DIVIDER;
+            }
             g.rest_left = rest_left;
             let base = ICON * g.presence();
             // An icon sliding to a new place (`shift`) magnifies by where it's drawn.
@@ -1064,6 +1152,34 @@ impl Dock {
             p.left -= extra / 2.0;
         }
         self.spread = extra;
+    }
+
+    /// Where the dividers go (4.1): one where the icons of one section end and the next
+    /// section's begin. Each comes and goes smoothly with the icons around it: it's as present
+    /// as the *less* present of (its section's most present icon) and (the most present icon
+    /// anywhere before it). So when a section's last icon shrinks away, the divider shrinks
+    /// with it — and a section's own icons coming and going don't touch it while one stays.
+    /// Empty sections have no icons, so they take no room and get no divider.
+    fn place_dividers(&mut self) {
+        self.dividers.clear();
+        let mut before = 0.0f32; // most present icon so far, in earlier sections
+        let mut i = 0;
+        while i < self.groups.len() {
+            // One run: this icon and the ones after it in the same section.
+            let section = self.groups[i].section;
+            let mut end = i;
+            let mut most = 0.0f32;
+            while end < self.groups.len() && self.groups[end].section == section {
+                most = most.max(self.groups[end].presence());
+                end += 1;
+            }
+            let weight = most.min(before);
+            if weight > 0.0 {
+                self.dividers.push((i, weight));
+            }
+            before = before.max(most);
+            i = end;
+        }
     }
 
     /// Top-left corner of the bar inside the surface (logical px): bottom-centre.
@@ -1316,11 +1432,12 @@ impl Dock {
         };
         let was_pinned = g.pin.is_some();
         let origin = if was_pinned {
-            let k = self.groups[..index]
+            let section = g.section;
+            let at = self.groups[..index]
                 .iter()
-                .filter(|g| g.pin.is_some())
+                .filter(|g| g.pin.is_some() && g.section == section)
                 .count();
-            Slot::Pin(k)
+            Slot::Pin { section, at }
         } else {
             Slot::Home
         };
@@ -1419,37 +1536,66 @@ impl Dock {
             };
         }
         let x = drag.x - self.bar_origin().0;
-        let others = self
-            .groups
-            .iter()
-            .filter(|g| g.pin.is_some() && !g.leaving && g.app_id != drag.app_id);
-        let (mut k, mut pins_end) = (0, None);
+        let section = self.section_at(x);
+        let others = self.groups.iter().filter(|g| {
+            g.pin.is_some() && !g.leaving && g.section == section && g.app_id != drag.app_id
+        });
+        let (mut at, mut pins_end) = (0, None);
         for g in others {
             let width = ICON * g.presence();
             if g.rest_left + width / 2.0 < x {
-                k += 1;
+                at += 1;
             }
             pins_end = Some(g.rest_left + width);
         }
-        if drag.was_pinned {
-            return Slot::Pin(k); // past the pins (over running apps): last pin
+        let slot = Slot::Pin { section, at };
+        // A pin goes wherever it's dropped (over a section's running apps: after its pins).
+        // So does a running app dropped into another section.
+        if drag.was_pinned || section != self.running_section() {
+            return slot;
         }
-        // A running app is pinned only when dropped among the pins: left of the middle of the
-        // spacing after the last one. Its own spot right after them means "no change" — so
-        // a small accidental drag never pins anything.
-        let boundary = pins_end.map_or(FIRST_APP_LEFT + ICON / 2.0, |end| end + SPACING / 2.0);
-        if x < boundary {
-            Slot::Pin(k)
-        } else {
-            Slot::Home
+        // In its own section, a running app is pinned only when dropped among the pins: left
+        // of the middle of the spacing after the last one. Its own spot right after them
+        // means "no change" — so a small accidental drag never pins anything.
+        let start = self.section_start(section).unwrap_or(FIRST_APP_LEFT);
+        let boundary = pins_end.map_or(start + ICON / 2.0, |end| end + SPACING / 2.0);
+        if x < boundary { slot } else { Slot::Home }
+    }
+
+    /// Which section `x` (bar coordinates) is over, in the rest layout: sections meet at the
+    /// middle of the divider between them; before the first / after the last = those.
+    fn section_at(&self, x: f32) -> usize {
+        let mut shown = self.groups.iter().filter(|g| !g.leaving);
+        let Some(first) = shown.next() else {
+            return self.running_section();
+        };
+        let (mut section, mut prev_end) =
+            (first.section, first.rest_left + ICON * first.presence());
+        for g in shown {
+            if g.section != section {
+                if x < (prev_end + g.rest_left) / 2.0 {
+                    break;
+                }
+                section = g.section;
+            }
+            prev_end = g.rest_left + ICON * g.presence();
         }
+        section
+    }
+
+    /// Where `section`'s first icon sits at rest (bar coordinates), if it has any.
+    fn section_start(&self, section: usize) -> Option<f32> {
+        self.groups
+            .iter()
+            .find(|g| g.section == section && !g.leaving)
+            .map(|g| g.rest_left)
     }
 
     /// The button came up: drop the dragged icon. Returns the new pin list if it changed
     /// (the caller saves it).
-    pub fn end_drag(&mut self) -> Option<Vec<Pin>> {
+    pub fn end_drag(&mut self) -> Option<Vec<Section>> {
         let drag = self.drag.take()?;
-        let before = self.pins.clone();
+        let before = self.sections.clone();
         let Some(i) = self
             .groups
             .iter()
@@ -1463,11 +1609,11 @@ impl Dock {
         let mut phase = Phase::Land;
         match drag.slot {
             Slot::Off => {
-                self.pins.retain(|p| pin_id(p) != drag.app_id);
+                self.remove_pin(&drag.app_id);
                 phase = Phase::Poof;
             }
             Slot::Home => {}
-            Slot::Pin(_) => {
+            Slot::Pin { .. } => {
                 if self.groups[i].pin.is_none() {
                     let pin = self.pin_from_running(i);
                     // The group takes the pin's identity, so the rebuild keeps it (and its
@@ -1475,13 +1621,9 @@ impl Dock {
                     self.groups[i].app_id = pin_id(&pin);
                     self.groups[i].pin = Some(pin);
                 }
-                // The dragged icon already sits at its slot: the pins are in list order.
-                self.pins = self
-                    .groups
-                    .iter()
-                    .filter(|g| !g.leaving)
-                    .filter_map(|g| g.pin.clone())
-                    .collect();
+                // The dragged icon already sits at its slot (and in its section): the pins
+                // are in list order.
+                self.sections_from_groups();
             }
         }
         if let Some(icon) = &mut self.drag_icon {
@@ -1493,7 +1635,16 @@ impl Dock {
             }
         }
         self.rebuild();
-        (self.pins != before).then(|| self.pins.clone())
+        (self.sections != before).then(|| self.sections.clone())
+    }
+
+    /// Take `app_id`'s pin out of whichever section has it.
+    fn remove_pin(&mut self, app_id: &str) {
+        for section in &mut self.sections {
+            section.items.retain(|item| match item {
+                Item::App(pin) => pin_id(pin) != app_id,
+            });
+        }
     }
 
     /// The drag was interrupted (the mouse capture was taken away): put the icon back where
@@ -1515,7 +1666,7 @@ impl Dock {
         #[cfg(not(test))]
         {
             let exe = g.exe_path.to_lowercase();
-            let found = crate::pins::find_shortcut(&self.pins, |p| match &aumid {
+            let found = crate::pins::find_shortcut(&self.all_pins(), |p| match &aumid {
                 Some(id) => p.app_id == *id,
                 None => !exe.is_empty() && pin_runs(p, &exe),
             });
@@ -1593,9 +1744,9 @@ impl Dock {
             .position(|g| g.app_id == app_id && !g.leaving)
     }
 
-    /// Pin the running app at `index` (menu "Pin to dock"): it slides to the end of the pins.
-    /// Returns the new pin list to save.
-    pub fn pin(&mut self, index: usize) -> Option<Vec<Pin>> {
+    /// Pin the running app at `index` (menu "Pin to dock"): it slides to the end of its
+    /// section's pins. Returns the new sections to save.
+    pub fn pin(&mut self, index: usize) -> Option<Vec<Section>> {
         self.groups
             .get(index)
             .filter(|g| !g.leaving && g.pin.is_none())?;
@@ -1603,23 +1754,24 @@ impl Dock {
         // Take the pin's identity, so the rebuild keeps this icon (see `end_drag`).
         self.groups[index].app_id = pin_id(&pin);
         self.groups[index].pin = Some(pin.clone());
-        self.pins.push(pin);
+        let section = self.groups[index].section.min(self.sections.len() - 1);
+        self.sections[section].items.push(Item::App(pin));
         self.rebuild();
-        Some(self.pins.clone())
+        Some(self.sections.clone())
     }
 
     /// Unpin the app at `index` (menu "Unpin from dock"): if it's running it slides over to
-    /// the running apps, else it shrinks away. Returns the new pin list to save.
-    pub fn unpin(&mut self, index: usize) -> Option<Vec<Pin>> {
+    /// the running apps, else it shrinks away. Returns the new sections to save.
+    pub fn unpin(&mut self, index: usize) -> Option<Vec<Section>> {
         let id = self
             .groups
             .get(index)
             .filter(|g| g.pin.is_some())?
             .app_id
             .clone();
-        self.pins.retain(|p| pin_id(p) != id);
+        self.remove_pin(&id);
         self.rebuild();
-        Some(self.pins.clone())
+        Some(self.sections.clone())
     }
 
     /// What the drag window should show this frame, if anything.
@@ -1729,6 +1881,30 @@ impl Dock {
                     radiusY: PILL_HEIGHT / 2.0,
                 };
                 dc.FillRoundedRectangle(&pill, &brush);
+            }
+
+            // Dividers between sections (4.1): a thin line in the middle of the gap, fading
+            // with the room it takes.
+            for &(i, weight) in &self.dividers {
+                let (Some(prev), Some(next)) =
+                    (self.shown.get(i.wrapping_sub(1)), self.shown.get(i))
+                else {
+                    continue;
+                };
+                let x = (prev.left + prev.size + next.left) / 2.0;
+                let mid = ICON_TOP + ICON / 2.0;
+                brush.SetColor(&rgba(DIVIDER_LINE.0, DIVIDER_LINE.1 * weight));
+                let line = D2D1_ROUNDED_RECT {
+                    rect: at(
+                        x - 0.5,
+                        mid - DIVIDER_HEIGHT / 2.0,
+                        x + 0.5,
+                        mid + DIVIDER_HEIGHT / 2.0,
+                    ),
+                    radiusX: 0.5,
+                    radiusY: 0.5,
+                };
+                dc.FillRoundedRectangle(&line, &brush);
             }
 
             // The lifted icon is drawn by the drag window; its slot stays empty (the gap).
@@ -2458,7 +2634,7 @@ mod tests {
             height: HEADROOM + BAR_HEIGHT,
         });
         dock.set_magnification(1.75);
-        dock.set_pins(pins.iter().map(|a| pin(a)).collect());
+        dock.set_sections(vec![Section::apps(pins.iter().map(|a| pin(a)).collect())]);
         dock.update(&tracker(running));
         settle(&mut dock);
         dock
@@ -2470,12 +2646,17 @@ mod tests {
         (x, y)
     }
 
-    fn pin_names(pins: &[Pin]) -> Vec<&str> {
-        pins.iter().map(|p| p.name.as_str()).collect()
+    /// Every pin's name, section after section.
+    fn pin_names(sections: &[Section]) -> Vec<&str> {
+        sections
+            .iter()
+            .flat_map(Section::pins)
+            .map(|p| p.name.as_str())
+            .collect()
     }
 
     /// Press on icon `from`, drag to (`x`, `y`) in a few steps (like a real mouse), let go.
-    fn drag_and_drop(dock: &mut Dock, from: usize, x: f32, y: f32) -> Option<Vec<Pin>> {
+    fn drag_and_drop(dock: &mut Dock, from: usize, x: f32, y: f32) -> Option<Vec<Section>> {
         let (x0, y0) = icon_center(dock, from);
         assert!(dock.begin_drag(from, x0, y0));
         for step in 1..=10 {
@@ -2492,7 +2673,7 @@ mod tests {
         let (cx, cy) = icon_center(&dock, 2);
         let saved = drag_and_drop(&mut dock, 0, cx + 10.0, cy).expect("pins changed");
         assert_eq!(pin_names(&saved), ["b", "c", "a"]);
-        assert_eq!(pin_names(&dock.pins), ["b", "c", "a"]);
+        assert_eq!(pin_names(&dock.sections), ["b", "c", "a"]);
         assert_eq!(ids(&dock), [r"c:\b.exe", r"c:\c.exe", r"c:\a.exe"]);
         settle(&mut dock);
         assert!(dock.drag_icon.is_none(), "landed");
@@ -2531,7 +2712,7 @@ mod tests {
         while x < x0 + 4.0 * (ICON + SPACING) {
             dock.drag_to(x, y0);
             dock.tick(1.0 / 60.0);
-            if let Some(Slot::Pin(k)) = dock.drag.as_ref().map(|d| d.slot)
+            if let Some(Slot::Pin { at: k, .. }) = dock.drag.as_ref().map(|d| d.slot)
                 && slots.last() != Some(&k)
             {
                 slots.push(k);
@@ -2573,7 +2754,10 @@ mod tests {
             "see-through"
         );
         dock.drag_to(x, y);
-        assert_eq!(dock.drag.as_ref().unwrap().slot, Slot::Pin(0));
+        assert_eq!(
+            dock.drag.as_ref().unwrap().slot,
+            Slot::Pin { section: 0, at: 0 }
+        );
         assert!(
             dock.end_drag().is_none(),
             "back where it was: nothing to save"
@@ -2601,7 +2785,7 @@ mod tests {
         // Onto b's left half: pinned before b.
         let saved = drag_and_drop(&mut dock, 2, bx - 4.0, by).expect("pinned");
         assert_eq!(pin_names(&saved), ["a", "x", "b"]);
-        assert_eq!(saved[1].exe, r"c:\x.exe");
+        assert_eq!(saved[0].pins().nth(1).unwrap().exe, r"c:\x.exe");
         assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\x.exe", r"c:\b.exe"]);
         assert!(dock.groups[1].pin.is_some());
         assert_eq!(
@@ -2648,7 +2832,7 @@ mod tests {
         dock.drag_to(cx + 10.0, y0);
         dock.cancel_drag();
         assert!(dock.drag.is_none());
-        assert_eq!(pin_names(&dock.pins), ["a", "b", "c"]);
+        assert_eq!(pin_names(&dock.sections), ["a", "b", "c"]);
         assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\b.exe", r"c:\c.exe"]);
     }
 
@@ -2845,5 +3029,112 @@ mod tests {
         assert!(matches!(dock.click(0, false), Some(Action::Activate(h)) if h.0 as usize == 1));
         dock.flash(HWND(2 as *mut _));
         assert!(matches!(dock.click(0, false), Some(Action::Activate(h)) if h.0 as usize == 2));
+    }
+
+    // ---- Sections (4.1) ----
+
+    /// A settled dock with these sections (pins; `true` = gets the running apps) and running
+    /// apps.
+    fn dock_sections(sections: &[(&[&str], bool)], running: &[&str]) -> Dock {
+        let mut dock = dock_with(&[], &[]);
+        dock.set_sections(
+            sections
+                .iter()
+                .enumerate()
+                .map(|(i, (pins, gets_running))| Section {
+                    name: format!("s{i}"),
+                    running: *gets_running,
+                    items: pins.iter().map(|a| Item::App(pin(a))).collect(),
+                })
+                .collect(),
+        );
+        dock.update(&tracker(running));
+        settle(&mut dock);
+        dock
+    }
+
+    #[test]
+    fn a_divider_sits_between_sections_with_room_on_both_sides() {
+        let one = dock_sections(&[(&["a", "b", "c"], true)], &[]);
+        let two = dock_sections(&[(&["a", "b"], true), (&["c"], false)], &[]);
+        assert!(one.dividers.is_empty());
+        assert_eq!(two.dividers, [(2, 1.0)]);
+        assert_eq!(two.rest_width, one.rest_width + DIVIDER);
+        let gap = two.groups[2].rest_left - (two.groups[1].rest_left + ICON);
+        assert_eq!(gap, SPACING + DIVIDER);
+        // Empty sections take no room and get no divider.
+        let empty = dock_sections(&[(&["a", "b", "c"], true), (&[], false)], &[]);
+        assert!(empty.dividers.is_empty());
+    }
+
+    #[test]
+    fn running_apps_go_to_the_end_of_their_section() {
+        let dock = dock_sections(&[(&["a"], false), (&["b"], true), (&["c"], false)], &["x"]);
+        assert_eq!(
+            ids(&dock),
+            [r"c:\a.exe", r"c:\b.exe", r"c:\x.exe", r"c:\c.exe"]
+        );
+        assert_eq!(
+            dock.dividers.iter().map(|d| d.0).collect::<Vec<_>>(),
+            [1, 3]
+        );
+        // No section says so: the first one gets them.
+        let dock = dock_sections(&[(&["a"], false), (&["b"], false)], &["x"]);
+        assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\x.exe", r"c:\b.exe"]);
+    }
+
+    #[test]
+    fn a_divider_shrinks_away_with_its_sections_last_icon() {
+        let mut dock = dock_sections(&[(&["a", "b"], true), (&["c"], false)], &[]);
+        let width = dock.rest_width;
+        dock.unpin(2); // c isn't running: it shrinks away, and its divider with it
+        dock.tick(0.1);
+        let (_, weight) = dock.dividers[0];
+        assert!(weight > 0.0 && weight < 1.0, "{weight}");
+        settle(&mut dock);
+        assert!(dock.dividers.is_empty());
+        assert!(dock.rest_width < width - SLOT - DIVIDER + 0.01);
+    }
+
+    #[test]
+    fn dragging_a_pin_across_a_divider_moves_it_to_that_section() {
+        let mut dock = dock_sections(&[(&["a", "b"], true), (&["c"], false)], &[]);
+        let (cx, cy) = icon_center(&dock, 2);
+        // Onto c's left half: first in the second section.
+        let saved = drag_and_drop(&mut dock, 0, cx - 4.0, cy).expect("moved");
+        assert_eq!(pin_names(&saved[..1]), ["b"]);
+        assert_eq!(pin_names(&saved[1..]), ["a", "c"]);
+        assert_eq!(dock.groups[1].section, 1);
+        assert_eq!(dock.dividers.iter().map(|d| d.0).collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
+    fn a_running_app_dropped_into_another_section_is_pinned_there() {
+        let mut dock = dock_sections(&[(&["a"], true), (&["c"], false)], &["x"]);
+        assert_eq!(ids(&dock)[1], r"c:\x.exe");
+        let (cx, cy) = icon_center(&dock, 2);
+        let saved = drag_and_drop(&mut dock, 1, cx + 10.0, cy).expect("pinned");
+        assert_eq!(pin_names(&saved[..1]), ["a"]);
+        assert_eq!(pin_names(&saved[1..]), ["c", "x"]);
+    }
+
+    #[test]
+    fn the_section_under_a_drag_doesnt_flip_flop_at_the_divider() {
+        let mut dock = dock_sections(&[(&["a", "b"], true), (&["c", "d"], false)], &[]);
+        let (x0, y0) = icon_center(&dock, 1);
+        dock.begin_drag(1, x0, y0);
+        let mut sections = vec![];
+        let mut x = x0;
+        while x < x0 + 3.0 * SLOT {
+            dock.drag_to(x, y0);
+            dock.tick(1.0 / 60.0);
+            if let Some(Slot::Pin { section, .. }) = dock.drag.as_ref().map(|d| d.slot)
+                && sections.last() != Some(&section)
+            {
+                sections.push(section);
+            }
+            x += 1.0;
+        }
+        assert_eq!(sections, [0, 1]);
     }
 }
