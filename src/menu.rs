@@ -13,7 +13,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCSTR, Result, w};
+use windows::core::{HSTRING, PCSTR, PCWSTR, Result, w};
 
 /// A popup menu being built. Freed (with its submenus) when dropped.
 pub struct Menu(HMENU);
@@ -99,13 +99,24 @@ pub fn follow_dark_mode() {
 
 /// The "Choose your app mode" setting: dark?
 fn apps_use_dark_mode() -> bool {
+    personalize_is_dark(w!("AppsUseLightTheme"))
+}
+
+/// The "Choose your Windows mode" setting: dark? That's what the taskbar and its flyouts
+/// (where our tray icon shows) follow — separate from the app mode above.
+pub fn system_uses_dark_mode() -> bool {
+    personalize_is_dark(w!("SystemUsesLightTheme"))
+}
+
+/// Read one of the Personalize "...UseLightTheme" switches (missing = light, Windows' default).
+fn personalize_is_dark(name: PCWSTR) -> bool {
     let mut light = 1u32;
     let mut size = size_of::<u32>() as u32;
     unsafe {
         let _ = RegGetValueW(
             HKEY_CURRENT_USER,
             w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
-            w!("AppsUseLightTheme"),
+            name,
             RRF_RT_REG_DWORD,
             None,
             Some(&mut light as *mut u32 as *mut _),

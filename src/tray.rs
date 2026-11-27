@@ -15,7 +15,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
@@ -40,7 +40,12 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 
 /// Is the hidden-icons flyout open (it has the focus)?
 pub fn flyout_open() -> bool {
-    foreground_class() == FLYOUT_CLASS
+    is_flyout(unsafe { GetForegroundWindow() })
+}
+
+/// Is this window the hidden-icons flyout?
+pub fn is_flyout(hwnd: HWND) -> bool {
+    class_of(hwnd) == FLYOUT_CLASS
 }
 
 /// Is a tray sequence running right now? (The focus guard in main.rs leaves it alone.)
@@ -48,9 +53,9 @@ pub fn busy() -> bool {
     BUSY.load(Ordering::SeqCst)
 }
 
-fn foreground_class() -> String {
+fn class_of(hwnd: HWND) -> String {
     let mut class = [0u16; 64];
-    let n = unsafe { GetClassNameW(GetForegroundWindow(), &mut class) } as usize;
+    let n = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
     String::from_utf16_lossy(&class[..n])
 }
 

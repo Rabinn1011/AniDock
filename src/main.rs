@@ -30,6 +30,7 @@ mod status; // src/status.rs
 mod taskbar; // src/taskbar.rs
 mod tracker; // src/tracker.rs
 mod tray; // src/tray.rs
+mod trayicon; // src/trayicon.rs
 mod watchdog; // src/watchdog.rs
 mod winops; // src/winops.rs
 
@@ -45,7 +46,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
+    CombineRgn, CreateRectRgn, DeleteObject, MONITOR_DEFAULTTONULL, MonitorFromRect, RGN_OR,
+    SetWindowRgn,
 };
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
@@ -228,6 +230,7 @@ fn main() -> Result<()> {
         let raw = MAIN_HWND.load(Ordering::SeqCst);
         if raw != 0 {
             appbar::unregister(HWND(raw as *mut _));
+            trayicon::remove(HWND(raw as *mut _));
         }
         default_hook(info);
         unsafe {
@@ -332,6 +335,7 @@ fn main() -> Result<()> {
         request_frame();
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        trayicon::add(hwnd);
 
         // The overlay is a dev tool, so failing to create it shouldn't stop the dock.
         if args.iter().any(|a| a == "--debug-windows") {
@@ -645,7 +649,8 @@ const CMD_CLOSE: u32 = 4;
 const CMD_EXIT: u32 = 100;
 
 /// The Kiradock menu (like TranslucentTB's tray menu: the dock's own settings; just Exit
-/// for now — "Open at boot", looks per state etc. join it in Phase 3).
+/// for now — "Open at boot", looks per state etc. join it in Phase 3). Opened from our tray
+/// icon, the bar's empty ends, and as a submenu of every icon's menu.
 fn kiradock_menu() -> windows::core::Result<menu::Menu> {
     let m = menu::Menu::new()?;
     m.item(CMD_EXIT, "Exit");
@@ -728,13 +733,7 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
         (Some(f), Some(CMD_CLOSE)) => &f.windows,
         _ => &[],
     };
-    if previous == hwnd || previous.is_invalid() || closing.contains(&previous) {
-        winops::hand_focus_away(closing);
-    } else {
-        unsafe {
-            let _ = SetForegroundWindow(previous);
-        }
-    }
+    give_focus_back(hwnd, previous, closing);
     MENU_OPEN.set(false);
     // The menu ran its own message loop: the icon list may have changed. Find it again.
     let index = facts
@@ -777,6 +776,49 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
         set_pointer(None);
     }
     request_frame();
+}
+
+/// Our tray icon was clicked: the Kiradock menu, opening upwards from the icon.
+fn show_tray_menu(hwnd: HWND, at: POINT) {
+    let Ok(menu) = kiradock_menu() else {
+        return;
+    };
+    // Windows lets the owner of a clicked tray icon take the focus, which the menu needs.
+    let previous = unsafe { GetForegroundWindow() };
+    MENU_OPEN.set(true);
+    let picked = menu.show(hwnd, at);
+    drop(menu);
+    if cfg!(debug_assertions) {
+        eprintln!("{} tray menu: picked {picked:?}", log_time());
+    }
+    if picked == Some(CMD_EXIT) {
+        unsafe {
+            let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
+        }
+        return;
+    }
+    give_focus_back(hwnd, previous, &[]);
+    MENU_OPEN.set(false);
+}
+
+/// A menu closed: hand the focus back to the window that had it (`previous`) — unless that's
+/// gone or about to go (`closing`), or was the dock / hidden taskbar / hidden-icons flyout
+/// (which closes when our menu takes the focus): then to the top app window. Otherwise
+/// Windows leaves the focus on the dock, or somewhere invisible.
+fn give_focus_back(hwnd: HWND, previous: HWND, closing: &[HWND]) {
+    let usable = !previous.is_invalid()
+        && previous != hwnd
+        && !closing.contains(&previous)
+        && unsafe { IsWindowVisible(previous) }.as_bool()
+        && !is_taskbar(previous)
+        && !tray::is_flyout(previous);
+    if usable {
+        unsafe {
+            let _ = SetForegroundWindow(previous);
+        }
+    } else {
+        winops::hand_focus_away(closing);
+    }
 }
 
 /// Which part of the status island is at (`x`, `y`) (window coordinates, logical px)?
@@ -935,6 +977,35 @@ fn is_taskbar(hwnd: HWND) -> bool {
     let n = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
     let class = String::from_utf16_lossy(&class[..n]);
     class == "Shell_TrayWnd" || class == "Shell_SecondaryTrayWnd"
+}
+
+/// Is one of the taskbar's own popups showing, e.g. the Win+X menu? On Windows 11 these are
+/// XAML popup windows of Explorer's (`Xaml_WindowedPopupClass`, see 3.1); a closed one is
+/// hidden or cloaked, and a just-opening one sits off-screen for a moment.
+fn taskbar_popup_open() -> bool {
+    unsafe {
+        let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) else {
+            return false;
+        };
+        let mut explorer = 0;
+        GetWindowThreadProcessId(tray, Some(&mut explorer));
+        let mut after = None;
+        while let Ok(popup) = FindWindowExW(None, after, w!("Xaml_WindowedPopupClass"), None) {
+            after = Some(popup);
+            let mut pid = 0;
+            GetWindowThreadProcessId(popup, Some(&mut pid));
+            let mut r = RECT::default();
+            if pid == explorer
+                && IsWindowVisible(popup).as_bool()
+                && !tracker::is_cloaked(popup)
+                && GetWindowRect(popup, &mut r).is_ok()
+                && !MonitorFromRect(&r, MONITOR_DEFAULTTONULL).is_invalid()
+            {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 /// Ask for a re-scan soon; any number of requests before it runs cost one re-scan.
@@ -1139,6 +1210,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 println!("Explorer restarted; re-applying.");
                 taskbar::apply();
                 appbar::register(hwnd);
+                trayicon::add(hwnd); // the new Explorer has an empty tray
                 relayout(hwnd, GetDpiForWindow(hwnd));
                 LRESULT(0)
             }
@@ -1153,6 +1225,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Visual effects). Cheap to re-check whatever it was.
             WM_SETTINGCHANGE => {
                 menu::follow_dark_mode(); // maybe the app colour mode (light/dark) changed
+                trayicon::refresh(hwnd); // maybe the Windows mode (light/dark) changed
                 tick_clock(hwnd); // maybe the time/date format changed
                 let on = TRAIL_SETTING.load(Ordering::SeqCst) && animations_enabled();
                 DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.set_trail(on)).ok());
@@ -1166,6 +1239,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Scaling changed (Settings → Display → Scale). New DPI = low 16 bits of wparam.
             WM_DPICHANGED => {
                 relayout(hwnd, (wparam.0 & 0xFFFF) as u32);
+                trayicon::refresh(hwnd);
                 LRESULT(0)
             }
             // Appbars are asked to tell the shell when they move or get activated. But
@@ -1209,6 +1283,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_TIMER if wparam.0 == TASKBAR_FOCUS_TIMER => {
                 let _ = KillTimer(Some(hwnd), TASKBAR_FOCUS_TIMER);
                 if is_taskbar(GetForegroundWindow()) && !tray::busy() {
+                    // Win+X menu (or another taskbar popup) open: it keeps the focus on the
+                    // hidden taskbar while it's up — taking it would close the menu (found
+                    // 3.4: right-click on the sparkle, menu vanished after 600 ms). Look
+                    // again later; cheap, and only while the hidden taskbar has the focus.
+                    if taskbar_popup_open() {
+                        SetTimer(
+                            Some(hwnd),
+                            TASKBAR_FOCUS_TIMER,
+                            TASKBAR_FOCUS_GRACE_MS,
+                            None,
+                        );
+                        return LRESULT(0);
+                    }
                     if cfg!(debug_assertions) {
                         eprintln!(
                             "{} hidden taskbar kept the focus: handing it on",
@@ -1396,6 +1483,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 LRESULT(0)
             }
+            // Our tray icon was clicked (left or right): the Kiradock menu.
+            trayicon::CALLBACK_MSG => {
+                if let Some(at) = trayicon::menu_at(wparam, lparam) {
+                    show_tray_menu(hwnd, at);
+                }
+                LRESULT(0)
+            }
             // Network / volume changed (posted from Windows' threads, see quick.rs).
             quick::QUICK_MSG => {
                 refresh_quick();
@@ -1436,12 +1530,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_ENDSESSION => {
                 if wparam.0 != 0 {
                     appbar::unregister(hwnd);
+                    trayicon::remove(hwnd);
                     taskbar::restore();
                 }
                 LRESULT(0)
             }
             WM_DESTROY => {
                 appbar::unregister(hwnd); // give the screen edge back first
+                trayicon::remove(hwnd);
                 taskbar::restore(); // then the user's own taskbar setting
                 // Then release GPU objects (if busy, they're freed when the thread ends).
                 RENDERER.with(|r| r.try_borrow_mut().map(|mut r| r.take()).ok());

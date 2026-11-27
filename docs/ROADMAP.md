@@ -54,7 +54,7 @@ in the phase's "Budget check" line.
   quick buttons and tray in a bottom-right status island; show-desktop sliver in the very corner.
 - ✅ 3.2 Clock + date (click opens Windows calendar flyout)
 - ✅ 3.3 Quick buttons: volume, network, battery → open Windows' own flyouts
-- ◐ 3.4 Tray: spike first — does Windows' notification-area overflow flyout open while the taskbar is
+- ✅ 3.4 Tray: spike first — does Windows' notification-area overflow flyout open while the taskbar is
   hidden? Yes → overflow button that opens it. No → our own tray host (receive apps' tray icons
   ourselves). Then: Kiradock's own tray icon opening the Kiradock menu (TranslucentTB-style), and
   optionally tray icons shown inline in the dock.
@@ -77,6 +77,9 @@ in the phase's "Budget check" line.
 ## Milestone — go public as FOSS (after Phase 3, when v0.1 is a daily driver)
 Repo stays **private** until this milestone is done.
 - ☐ P.1 Pick license (MIT/Apache-2.0 = permissive; GPL-3.0 = forks must stay open) and add LICENSE
+- ☐ P.1b App icon redesign (user, 3.4): the four-point sparkle reads as a generic "AI assistant" glyph.
+  Design our own Kiradock mark; it's used by the Start button (dock.rs `sparkle_geometry`) and the tray
+  icon (trayicon.rs `sparkle_outline`), plus the future .exe/installer icon.
 - ☐ P.2 Name check: "Kiradock" free on GitHub / trademark search / no existing app with that name
 - ☐ P.3 Budget proof: measured idle RAM/CPU, side-by-side with Seelen UI / stock taskbar
 - ☐ P.4 README: screenshots + GIF, install, "how to restore the taskbar" note, contributing basics
@@ -409,3 +412,16 @@ Repo stays **private** until this milestone is done.
   the focused thread around SetForegroundWindow (the usual workaround). **Found + fixed:** the WLAN
   service reports background scans every ~10 s → a re-read (~60 ms debug) each time → only connection /
   disconnection / signal-change codes count now. Budget 14.1 + 1.2 MB, idle CPU 0.02–0.06%, GPU 0%.
+- 2026-11-27 — 3.4 done (part 2, `src/trayicon.rs`): **Kiradock's own tray icon** — shows in the hidden-icons
+  flyout (taskbar hidden); left/right click or Enter opens the Kiradock menu above it (`Shell_NotifyIconW`,
+  NOTIFYICON_VERSION_4 → one message per action with the icon's position). The icon is the Start sparkle
+  rasterized in code (same curves sampled into a polygon, 4×4 samples per pixel, 32-bit icon via
+  `CreateIconIndirect`): no image file, crisp at SM_CXSMICON for our DPI (20 px at 125%); twinkle white in
+  dark Windows mode, deep blue in light. Re-added on TaskbarCreated, redrawn on DPI/theme change, removed
+  on exit / session end / panic. After a menu, focus goes back to the previous window unless it was the
+  dock, hidden taskbar or the flyout (closed by then) → top app window. **Found + fixed (from 3.4 part 1):**
+  right-click on the sparkle → Win+X menu vanished after ~600 ms: the menu keeps the focus on the hidden
+  taskbar, so the focus guard took it away. Guard now waits while an Explorer `Xaml_WindowedPopupClass`
+  window is visible, uncloaked and on a monitor (re-checks every 600 ms). User: "everything looks good";
+  sparkle looks like an AI-assistant glyph → redesign before going public (P.1b). Budget 13.8 + 1.2 MB,
+  idle CPU 0%, GPU 0%, exe 0.76 MB. 48 unit tests.

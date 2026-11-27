@@ -209,7 +209,7 @@ pub fn is_app_window(hwnd: HWND) -> bool {
 
 /// "Cloaked" = DWM keeps the window alive but doesn't show it: windows on other virtual
 /// desktops, Store apps that are suspended or still starting up.
-fn is_cloaked(hwnd: HWND) -> bool {
+pub fn is_cloaked(hwnd: HWND) -> bool {
     let mut cloaked: u32 = 0;
     let ok = unsafe {
         DwmGetWindowAttribute(

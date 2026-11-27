@@ -102,7 +102,7 @@ const DETACHED_OPACITY: f32 = 0.45;
 
 // Colours (theme engine comes in 6.1).
 const PILL_RUNNING: (u32, f32) = (0xFFFFFF, 0.45);
-const PILL_FOCUSED: (u32, f32) = (0x8AB4FF, 1.0);
+pub const PILL_FOCUSED: (u32, f32) = (0x8AB4FF, 1.0);
 const HOVER: (u32, f32) = (0xFFFFFF, 0.10);
 
 /// Hover highlight fade time (seconds).
@@ -1732,13 +1732,16 @@ fn mix(a: (u32, f32), b: (u32, f32), t: f32) -> D2D1_COLOR_F {
     }
 }
 
+/// How far in the sparkle's curves are pulled: smaller = thinner, sharper points. (Shared with
+/// the tray icon, trayicon.rs, which draws the same shape without Direct2D.)
+pub const SPARKLE_PINCH: f32 = 0.16;
+
 /// The Start button's shape: a four-point sparkle ("kira") in a unit box (−1..1). Each side
 /// is a curve pulled in towards the centre, which pinches the points sharp — the classic
 /// twinkle of manga/anime highlights, built from plain curves (no image).
 fn sparkle_geometry(dc: &ID2D1DeviceContext) -> Result<ID2D1PathGeometry> {
     use windows_numerics::Vector2;
-    // How far in the curves are pulled: smaller = thinner, sharper points.
-    const PINCH: f32 = 0.16;
+    const PINCH: f32 = SPARKLE_PINCH;
     let point = |x: f32, y: f32| Vector2 { X: x, Y: y };
     unsafe {
         let geometry = dc.GetFactory()?.CreatePathGeometry()?;
