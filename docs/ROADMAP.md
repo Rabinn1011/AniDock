@@ -49,7 +49,9 @@ in the phase's "Budget check" line.
   1.6% CPU, drag 1.6–2.3% (budget < 3% animating); ~13.5–14 MB while dragging ✅ (2026-11-27)
 
 ## Phase 3 — Taskbar basics (→ v0.1 daily driver)
-- ☐ 3.1 Start button (opens Start menu), show-desktop corner
+- ✅ 3.1 Start button (opens Start menu), **Search pill** (opens Start's search), show-desktop corner.
+  Layout (user decision): Win11-like *islands* — Start + Search + apps in the centred dock; clock,
+  quick buttons and tray in a bottom-right status island; show-desktop sliver in the very corner.
 - ☐ 3.2 Clock + date (click opens Windows calendar flyout)
 - ☐ 3.3 Quick buttons: volume, network, battery → open Windows' own flyouts
 - ☐ 3.4 Tray: spike first — does Windows' notification-area overflow flyout open while the taskbar is
@@ -62,7 +64,14 @@ in the phase's "Budget check" line.
   desktop / visible window / maximized window / Start / Search / Task View opened / battery saver,
   each × clear / tinted (colour) / opaque, chosen in the Kiradock menu. Spike first: blur & acrylic
   behind our DirectComposition bar (composition backdrop brush vs. undocumented accent policy) —
-  RAM cost and robustness across Windows updates.
+  RAM cost and robustness across Windows updates. Note (3.1): on newer Win11 builds Start and Search
+  are one SearchHost.exe panel (both titled "Search") — "Start vs Search opened" needs another signal.
+- ☐ 3.8 Window previews on hover: live thumbnails of an app's windows (DWM thumbnails), click to
+  switch (user wants Windows taskbar parity — "don't take away useful features").
+- ☐ 3.9 Jump lists in the right-click menu: recent/pinned files and app tasks.
+- ☐ 3.10 Attention: icon flashes when an app wants attention (theme-neutral now; anime emote in 6.7).
+  Progress bars on icons only if feasible — apps report progress to the real taskbar; skip if it
+  turns into a headache (user OK'd).
 - Budget check: —
 
 ## Milestone — go public as FOSS (after Phase 3, when v0.1 is a daily driver)
@@ -337,3 +346,24 @@ Repo stays **private** until this milestone is done.
   until the tray icon (3.4). Live-tested: menu over Firefox (dark, rounded), pin/unpin Docker Desktop,
   Explorer New window + Close all windows, focus returns to VS Code, Exit restores the taskbar.
   37 unit tests. Phase 2 complete.
+- 2026-11-27 — Phase 2 merged (PR #3); branch `phase-3-taskbar-basics`. Roadmap additions from the user
+  (Windows taskbar parity — "don't take away useful features"): 3.8 window previews, 3.9 jump lists,
+  3.10 attention flash (+ progress bars only if feasible).
+- 2026-11-27 — 3.1 done. **User decisions:** islands layout; Start icon = our own "kira" sparkle (Direct2D
+  path: 4 quadratic curves pinched to the centre + a small white twin; no logo); a Search pill like
+  Windows' search box (fixed 108×28, doesn't magnify; DirectWrite label). Start magnifies like an icon;
+  accent pill under it while Start is open. Click = Windows key via `SendInput` (no official API; it also
+  closes Start — toggle; if our click already closed it, we don't reopen). Right-click = Win+X menu (it
+  appears where Windows' hidden Start button would be). **Search pill = Windows key too** (user's idea):
+  Win+S drew Windows' own search field where the hidden taskbar's search box sits — over our dock
+  (user's taskbar search mode = "Search box"); Start's panel has its field at the top and typing goes
+  there. Findings: on build 26300 Start *and* Search are one SearchHost.exe CoreWindow titled "Search" →
+  "Start open" = foreground exe is SearchHost or StartMenuExperienceHost. New `EVENT_SYSTEM_FOREGROUND`
+  hook → re-scan (Start isn't an app window; also keeps the focus pill fresh). Show-desktop corner
+  (`src/corner.rs`): its own tiny window over the strip's right end (reaches the corner pixel, which the
+  dock window doesn't), layered at alpha 1 (0 would stop taking the mouse), 70 on hover; click = Win+D.
+  **Known:** after Win+X → Esc the focus stays on the hidden taskbar (same as the real taskbar, but
+  invisible) — revisit if it bothers. Testing lessons: a leftover spike dock stacked under the test dock
+  (a click launched Explorer); the user's typing landed in a Win+X menu opened by a test (Task Manager
+  opened) — real-input tests only when the user is away. Budget: 12.9 + 1.1 MB (+0.9 MB DirectWrite),
+  0% CPU/GPU, exe 0.71 MB. 40 unit tests.

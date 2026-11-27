@@ -15,6 +15,7 @@
 mod anim; // src/anim.rs
 mod appbar; // src/appbar.rs
 mod config; // src/config.rs
+mod corner; // src/corner.rs
 mod debug_overlay; // src/debug_overlay.rs
 mod dock; // src/dock.rs
 mod edge_guard; // src/edge_guard.rs
@@ -51,7 +52,8 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_LWIN,
+    VK_X,
 };
 use windows::Win32::UI::Shell::ABN_POSCHANGED;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -77,6 +79,11 @@ thread_local! {
     static TRACKING_MOUSE: Cell<bool> = const { Cell::new(false) };
     /// Icon the left button went down on; the click only counts if it comes up on the same one.
     static PRESSED: Cell<Option<usize>> = const { Cell::new(None) };
+    /// The left button went down on the Start button or Search pill (the keys it presses) —
+    /// and whether Start/Search was open then (clicking our dock may close it on its own;
+    /// then we mustn't reopen it).
+    static PRESSED_SHELL: Cell<Option<&'static [VIRTUAL_KEY]>> = const { Cell::new(None) };
+    static START_WAS_OPEN: Cell<bool> = const { Cell::new(false) };
     /// Where it went down (physical px in our window): moving past the drag threshold from
     /// there turns the press into a drag.
     static PRESS_AT: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
@@ -271,6 +278,9 @@ fn main() -> Result<()> {
         {
             eprintln!("edge guard failed ({e}); taskbar may pop up at the screen edge");
         }
+        if let Err(e) = corner::create(hwnd) {
+            eprintln!("show-desktop corner failed: {e}");
+        }
 
         if !appbar::register(hwnd) {
             let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
@@ -432,6 +442,12 @@ fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
     // The guard fills the gap under the bar, full width, down to the screen edge.
     edge_guard::place(RECT {
         top: bar_bottom,
+        ..strip
+    });
+    // Show-desktop sliver in the bottom-right corner, the strip's full height (placed after
+    // the guard, so it's on top of it).
+    corner::place(RECT {
+        left: strip.right - scale(corner::WIDTH),
         ..strip
     });
     Ok((width, height, moved))
@@ -737,6 +753,24 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
     request_frame();
 }
 
+/// Is the mouse on the Start button?
+fn on_start(hwnd: HWND, lparam: LPARAM) -> bool {
+    let x = mouse_x(hwnd, lparam);
+    DOCK.with(|d| d.try_borrow().is_ok_and(|d| d.start_hit(x)))
+}
+
+/// Is the mouse on the Start button or the Search pill? Gives the keys that open it.
+///
+/// Both open Start (the Windows key): Start's panel has its search field at the top and
+/// typing goes straight into it. Win+S was tried first (3.1), but with the user's taskbar set
+/// to "Search box", Windows draws Search's input field where the hidden taskbar's search
+/// box would be — right over our dock.
+fn shell_button_at(hwnd: HWND, lparam: LPARAM) -> Option<&'static [VIRTUAL_KEY]> {
+    let x = mouse_x(hwnd, lparam);
+    let search = DOCK.with(|d| d.try_borrow().is_ok_and(|d| d.search_hit(x)));
+    (on_start(hwnd, lparam) || search).then_some(&[VK_LWIN])
+}
+
 /// Which icon is under the mouse?
 fn icon_at(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
     let x = mouse_x(hwnd, lparam);
@@ -787,6 +821,9 @@ pub fn log_time() -> String {
 fn watch_window_changes() {
     let events = [
         (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
+        // Focus moved (3.1: e.g. Start opened/closed — Start isn't an app window, so no shell
+        // event tells us; also keeps the focused-app pill fresh).
+        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
         (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
         (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
     ];
@@ -821,6 +858,11 @@ unsafe extern "system" fn on_window_event(
     _thread: u32,
     _time: u32,
 ) {
+    // Focus changes are rare (one per user action) and always worth a look.
+    if event == EVENT_SYSTEM_FOREGROUND {
+        request_rescan();
+        return;
+    }
     // Whole top-level windows only, not parts inside them (buttons, text, ...).
     if id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32 {
         return;
@@ -1111,6 +1153,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
+                if let Some(keys) = shell_button_at(hwnd, lparam) {
+                    PRESSED_SHELL.set(Some(keys));
+                    START_WAS_OPEN.set(tracker::start_menu_open());
+                    return LRESULT(0);
+                }
                 let at = icon_at(hwnd, lparam);
                 PRESSED.set(at);
                 if at.is_some() {
@@ -1135,6 +1182,18 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_LBUTTONUP => {
                 if DRAGGING.get() {
                     finish_drag(hwnd, false);
+                    return LRESULT(0);
+                }
+                // Start / Search: open it, or close it if it's open — like the Windows key
+                // (Win+S for Search). If our click already closed it, leave it closed.
+                if let Some(keys) = PRESSED_SHELL.take() {
+                    let still_open = tracker::start_menu_open();
+                    if shell_button_at(hwnd, lparam) == Some(keys)
+                        && mouse_over(hwnd)
+                        && (!START_WAS_OPEN.get() || still_open)
+                    {
+                        winops::press_keys(keys);
+                    }
                     return LRESULT(0);
                 }
                 let pressed = PRESSED.take();
@@ -1194,8 +1253,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // Temporary way to quit until we have a menu.
             // Right-click: the icon's menu, or the Kiradock menu on the bar's empty ends.
+            // On the Start button: Windows' own Win+X menu (Power User menu), as on the taskbar.
             WM_RBUTTONUP => {
-                if !DRAGGING.get() {
+                if on_start(hwnd, lparam) {
+                    winops::press_keys(&[VK_LWIN, VK_X]);
+                } else if !DRAGGING.get() {
                     show_menu(hwnd, lparam);
                 }
                 LRESULT(0)

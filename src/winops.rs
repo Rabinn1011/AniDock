@@ -11,6 +11,10 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LWIN, VK_RWIN,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, GW_HWNDNEXT, GetForegroundWindow, GetShellWindow,
@@ -98,6 +102,42 @@ fn next_app_window(hwnd: HWND) -> Option<HWND> {
         if is_app_window(h) && !unsafe { IsIconic(h) }.as_bool() {
             return Some(h);
         }
+    }
+}
+
+/// Press `keys` together and release them, like a person would: e.g. `[VK_LWIN]` opens or
+/// closes Start, `[VK_LWIN, VK_D]` shows the desktop (3.1). Windows has no official API to
+/// open Start; the Windows key *is* the interface, and it also closes Start again (toggle).
+pub fn press_keys(keys: &[VIRTUAL_KEY]) {
+    let key = |vk: VIRTUAL_KEY, up: bool| {
+        let mut flags = if up {
+            KEYEVENTF_KEYUP
+        } else {
+            KEYBD_EVENT_FLAGS(0)
+        };
+        // The Windows keys are "extended" keys (like the arrow keys).
+        if vk == VK_LWIN || vk == VK_RWIN {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        }
+    };
+    // All down in order, then up in reverse: Win↓ D↓ D↑ Win↑.
+    let inputs: Vec<INPUT> = keys
+        .iter()
+        .map(|&k| key(k, false))
+        .chain(keys.iter().rev().map(|&k| key(k, true)))
+        .collect();
+    unsafe {
+        SendInput(&inputs, size_of::<INPUT>() as i32);
     }
 }
 

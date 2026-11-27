@@ -136,6 +136,11 @@ impl Tween {
         self.from + (self.to - self.from) * (self.easing)(t)
     }
 
+    /// Where it's heading.
+    pub fn target(&self) -> f32 {
+        self.to
+    }
+
     /// Head for `to`, starting from wherever we are now (so reversing mid-way doesn't jump).
     pub fn set_target(&mut self, to: f32) {
         if to == self.to {

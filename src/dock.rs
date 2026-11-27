@@ -29,6 +29,7 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::core::Result;
 
@@ -64,6 +65,15 @@ const ICON_FETCH_SCALE: f32 = 2.0;
 /// Magnification reaches this far from the pointer (logical px, to an icon's rest centre):
 /// 2.5 slots = the icon under the pointer plus about two neighbours on each side.
 const MAGNIFY_REACH: f32 = 2.5 * (ICON + SPACING);
+/// One icon slot: the icon plus the spacing after it.
+const SLOT: f32 = ICON + SPACING;
+/// The Search pill (3.1), after Start: like the search box on Windows' own taskbar. A fixed
+/// size — only icons magnify.
+const SEARCH_W: f32 = 108.0;
+const SEARCH_H: f32 = 28.0;
+/// Where the first app icon sits at rest (bar coordinates): after the side padding, the
+/// Start button's slot and the Search pill.
+const FIRST_APP_LEFT: f32 = SIDE_PAD + SLOT + SEARCH_W + SPACING;
 /// Allowed `magnification` setting range. The headroom would fit (34 + 32) / 24 = 2.75×.
 const MAGNIFICATION_RANGE: (f32, f32) = (1.0, 2.5);
 
@@ -378,6 +388,20 @@ pub struct Dock {
     /// The unpin poof's dust (window coordinates). Separate from the hover trail's pool,
     /// which is clipped to the dock window — this one is drawn by the drag window.
     poof: Puffs,
+    /// The Start button (3.1): always the first slot, magnifies like an icon. Where it's
+    /// drawn (set by `place`), whether Windows' Start menu is open (accent pill under it),
+    /// and its hover highlight (magnification off).
+    start: Place,
+    start_open: bool,
+    start_pill: Spring,
+    start_hover: Tween,
+    /// The sparkle shape, made once on first paint (Direct2D geometry, unit size).
+    sparkle: Option<ID2D1PathGeometry>,
+    /// The Search pill: left edge as drawn (bar coordinates; slides as Start magnifies),
+    /// hover highlight, and the font for its label (made on first paint).
+    search_left: f32,
+    search_hover: Tween,
+    search_font: Option<IDWriteTextFormat>,
     /// Bar width at rest (logical px): follows the icons' presence, so it animates with them.
     /// Updated by `place`.
     rest_width: f32,
@@ -422,6 +446,19 @@ impl Default for Dock {
             drag: None,
             drag_icon: None,
             poof: Puffs::default(),
+            start: Place {
+                left: SIDE_PAD,
+                size: ICON,
+                lift: 0.0,
+                pop: 1.0,
+            },
+            start_open: false,
+            start_pill: Spring::snappy(0.0, PX),
+            start_hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
+            sparkle: None,
+            search_left: SIDE_PAD + SLOT,
+            search_hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
+            search_font: None,
             rest_width: SIDE_PAD * 2.0 + ICON,
             started: false,
             groups: Vec::new(),
@@ -535,7 +572,17 @@ impl Dock {
         // `clone_from` reuses our Vec's memory instead of allocating a new one.
         self.windows.clone_from(&tracker.windows);
         self.foreground = tracker.foreground;
-        self.rebuild()
+        let start_changed =
+            std::mem::replace(&mut self.start_open, tracker.start_open) != tracker.start_open;
+        self.start_pill.set_target(if tracker.start_open {
+            PILL_FOCUSED_WIDTH
+        } else {
+            0.0
+        });
+        match self.rebuild() {
+            Change::None if start_changed => Change::Repaint,
+            change => change,
+        }
     }
 
     /// Rebuild the icon list (pins, then running apps) and note which app has focus.
@@ -734,6 +781,9 @@ impl Dock {
     pub fn tick(&mut self, dt: f32) -> bool {
         // `|=` (not `||`) so every animation steps, even after one reports "moving".
         let mut moving = self.magnify.step(dt);
+        moving |= self.start_pill.step(dt);
+        moving |= self.start_hover.step(dt);
+        moving |= self.search_hover.step(dt);
         for g in &mut self.groups {
             moving |= g.presence.step(dt);
             moving |= g.pop.step(dt);
@@ -864,16 +914,23 @@ impl Dock {
     fn place(&mut self) {
         // Rest layout: each icon takes `presence` of a full slot (icon + spacing), so the bar
         // width follows icons growing in and shrinking out. Empty dock: one icon's worth.
-        let slots: f32 = self.groups.iter().map(AppGroup::presence).sum();
-        self.rest_width =
-            (SIDE_PAD * 2.0 + slots * (ICON + SPACING) - SPACING).max(SIDE_PAD * 2.0 + ICON);
+        // Plus one slot for the Start button.
+        let slots: f32 = self.groups.iter().map(AppGroup::presence).sum::<f32>() + 1.0;
+        self.rest_width = SIDE_PAD * 2.0 + slots * SLOT - SPACING + SEARCH_W + SPACING;
 
         // Growth of an icon right under the pointer, e.g. 0.75 at 1.75× with the effect fully on.
         let growth = (self.magnification - 1.0) * self.magnify.value();
         let pointer = self.pointer - self.bar_origin().0; // window → bar coordinates
         self.shown.clear(); // keeps the Vec's memory
-        let mut rest_left = SIDE_PAD; // where this icon sits unmagnified
         let mut extra = 0.0; // how much the icons so far have grown in total
+        // The Start button: first slot, magnifies like any icon.
+        let size = ICON * (1.0 + growth * falloff(SIDE_PAD + ICON / 2.0 - pointer));
+        self.start.left = SIDE_PAD;
+        self.start.size = size;
+        extra += size - ICON;
+        // The Search pill: doesn't grow, just moves over as Start does.
+        self.search_left = SIDE_PAD + SLOT + extra;
+        let mut rest_left = FIRST_APP_LEFT; // where this icon sits unmagnified
         for g in &mut self.groups {
             g.rest_left = rest_left;
             let base = ICON * g.presence();
@@ -893,6 +950,8 @@ impl Dock {
         // Then shift everything back by half the total, so the dock grows equally on both
         // sides and stays centred. With the pointer mid-dock, the icons left and right of it
         // grew by the same amount, so the one under the pointer ends up exactly where it was.
+        self.start.left -= extra / 2.0;
+        self.search_left -= extra / 2.0;
         for p in &mut self.shown {
             p.left -= extra / 2.0;
         }
@@ -913,6 +972,20 @@ impl Dock {
         self.shown.iter().zip(&self.groups).position(|(p, g)| {
             !g.leaving && x >= p.left - SPACING / 2.0 && x < p.left + p.size + SPACING / 2.0
         })
+    }
+
+    /// Is `x` (window coordinates) on the Start button? It owns the space halfway to the first
+    /// icon, like the icons do.
+    pub fn start_hit(&self, x: f32) -> bool {
+        let x = x - self.bar_origin().0;
+        let s = &self.start;
+        x >= s.left - SPACING / 2.0 && x < s.left + s.size + SPACING / 2.0
+    }
+
+    /// Is `x` (window coordinates) on the Search pill?
+    pub fn search_hit(&self, x: f32) -> bool {
+        let x = x - self.bar_origin().0;
+        x >= self.search_left - SPACING / 2.0 && x < self.search_left + SEARCH_W + SPACING / 2.0
     }
 
     /// The part of the window that takes the mouse (logical px). Everything else is
@@ -999,12 +1072,28 @@ impl Dock {
             self.magnify.set_target(amount);
             changed = true;
         }
+        // The Search pill doesn't magnify, so it always lights up when hovered.
+        let target = if x.is_some_and(|x| self.search_hit(x)) {
+            1.0
+        } else {
+            0.0
+        };
+        if self.search_hover.target() != target {
+            self.search_hover.set_target(target);
+            changed = true;
+        }
         if magnifying {
             // The growing icon is the hover feedback; the highlight (and its fade frames)
             // is only for magnification = off.
             return changed;
         }
         let hovered = x.and_then(|x| self.hit_test(x));
+        let on_start = x.is_some_and(|x| self.start_hit(x));
+        let target = if on_start { 1.0 } else { 0.0 };
+        if self.start_hover.target() != target {
+            self.start_hover.set_target(target);
+            changed = true;
+        }
         // `|` (not `||`): always update the hover state, even if we already know to redraw.
         changed | self.set_hovered(hovered)
     }
@@ -1213,7 +1302,7 @@ impl Dock {
         // A running app is pinned only when dropped among the pins: left of the middle of the
         // spacing after the last one. Its own spot right after them means "no change" — so
         // a small accidental drag never pins anything.
-        let boundary = pins_end.map_or(SIDE_PAD + ICON / 2.0, |end| end + SPACING / 2.0);
+        let boundary = pins_end.map_or(FIRST_APP_LEFT + ICON / 2.0, |end| end + SPACING / 2.0);
         if x < boundary {
             Slot::Pin(k)
         } else {
@@ -1417,6 +1506,50 @@ impl Dock {
             // stay crisp and the dust reads as kicked up behind them.
             self.puffs.paint(dc, &brush);
 
+            // The Start button (3.1): our own "kira" sparkle in the accent colour.
+            let s = self.start;
+            let hover = self.start_hover.value();
+            if hover > 0.0 && highlight {
+                brush.SetColor(&rgba(HOVER.0, HOVER.1 * hover));
+                let hover = D2D1_ROUNDED_RECT {
+                    rect: at(
+                        s.left - HOVER_PAD,
+                        ICON_TOP - HOVER_PAD + 2.0,
+                        s.left + ICON + HOVER_PAD,
+                        BAR_HEIGHT - 3.0,
+                    ),
+                    radiusX: 8.0,
+                    radiusY: 8.0,
+                };
+                dc.FillRoundedRectangle(&hover, &brush);
+            }
+            if self.sparkle.is_none() {
+                self.sparkle = sparkle_geometry(dc).ok();
+            }
+            if let Some(sparkle) = &self.sparkle {
+                let (l, t, r, b) = s.drawn();
+                draw_sparkle(dc, &brush, sparkle, &at(l, t, r, b));
+            }
+            self.paint_search(dc, &brush, ox, oy);
+
+            // Accent pill while Windows' Start menu is open, like a focused app's.
+            let width = self.start_pill.value();
+            if width > 0.5 {
+                brush.SetColor(&rgba(PILL_FOCUSED.0, PILL_FOCUSED.1));
+                let center_x = s.left + s.size / 2.0;
+                let pill = D2D1_ROUNDED_RECT {
+                    rect: at(
+                        center_x - width / 2.0,
+                        PILL_CENTER_Y - PILL_HEIGHT / 2.0,
+                        center_x + width / 2.0,
+                        PILL_CENTER_Y + PILL_HEIGHT / 2.0,
+                    ),
+                    radiusX: PILL_HEIGHT / 2.0,
+                    radiusY: PILL_HEIGHT / 2.0,
+                };
+                dc.FillRoundedRectangle(&pill, &brush);
+            }
+
             // The lifted icon is drawn by the drag window; its slot stays empty (the gap).
             let lifted = match (&self.drag, &self.drag_icon) {
                 (Some(drag), _) => Some(drag.app_id.as_str()),
@@ -1491,6 +1624,102 @@ impl Dock {
     }
 }
 
+impl Dock {
+    /// The Search pill: a rounded box with a magnifier and "Search", like Windows' own.
+    fn paint_search(
+        &mut self,
+        dc: &ID2D1DeviceContext,
+        brush: &ID2D1SolidColorBrush,
+        ox: f32,
+        oy: f32,
+    ) {
+        use windows_numerics::Vector2;
+        if self.search_font.is_none() {
+            self.search_font = search_font().ok();
+        }
+        let left = ox + self.search_left;
+        let top = oy + ICON_TOP + ICON / 2.0 - SEARCH_H / 2.0;
+        let hover = self.search_hover.value();
+        let box_ = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left,
+                top,
+                right: left + SEARCH_W,
+                bottom: top + SEARCH_H,
+            },
+            radiusX: SEARCH_H / 2.0,
+            radiusY: SEARCH_H / 2.0,
+        };
+        let mid = top + SEARCH_H / 2.0;
+        unsafe {
+            brush.SetColor(&rgba(0xFFFFFF, 0.07 + 0.07 * hover));
+            dc.FillRoundedRectangle(&box_, brush);
+            brush.SetColor(&rgba(0xFFFFFF, 0.12));
+            dc.DrawRoundedRectangle(&box_, brush, 1.0, None);
+            // Magnifier: a ring and a short handle down-right.
+            let (cx, cy, r) = (left + 15.0, mid - 1.0, 4.5);
+            brush.SetColor(&rgba(0xFFFFFF, 0.8));
+            let ring = D2D1_ELLIPSE {
+                point: Vector2 { X: cx, Y: cy },
+                radiusX: r,
+                radiusY: r,
+            };
+            dc.DrawEllipse(&ring, brush, 1.5, None);
+            let d = r * 0.72;
+            dc.DrawLine(
+                Vector2 {
+                    X: cx + d,
+                    Y: cy + d,
+                },
+                Vector2 {
+                    X: cx + d + 3.5,
+                    Y: cy + d + 3.5,
+                },
+                brush,
+                1.6,
+                None,
+            );
+            if let Some(font) = &self.search_font {
+                brush.SetColor(&rgba(0xFFFFFF, 0.7));
+                let text = windows::core::HSTRING::from("Search");
+                let rect = D2D_RECT_F {
+                    left: left + 27.0,
+                    top,
+                    right: left + SEARCH_W - 8.0,
+                    bottom: top + SEARCH_H,
+                };
+                dc.DrawText(
+                    &text,
+                    font,
+                    &rect,
+                    brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            }
+        }
+    }
+}
+
+/// The Search pill's label font: Segoe UI (Windows' UI font), vertically centred.
+fn search_font() -> Result<IDWriteTextFormat> {
+    unsafe {
+        let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        let font = dwrite.CreateTextFormat(
+            windows::core::w!("Segoe UI"),
+            None,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            12.5,
+            windows::core::w!("en-us"),
+        )?;
+        font.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        font.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        Ok(font)
+    }
+}
+
 /// Blend two (colour, alpha) pairs: `t` = 0 gives `a`, 1 gives `b`.
 fn mix(a: (u32, f32), b: (u32, f32), t: f32) -> D2D1_COLOR_F {
     let (ca, cb) = (rgba(a.0, a.1), rgba(b.0, b.1));
@@ -1500,6 +1729,72 @@ fn mix(a: (u32, f32), b: (u32, f32), t: f32) -> D2D1_COLOR_F {
         g: lerp(ca.g, cb.g),
         b: lerp(ca.b, cb.b),
         a: lerp(ca.a, cb.a),
+    }
+}
+
+/// The Start button's shape: a four-point sparkle ("kira") in a unit box (−1..1). Each side
+/// is a curve pulled in towards the centre, which pinches the points sharp — the classic
+/// twinkle of manga/anime highlights, built from plain curves (no image).
+fn sparkle_geometry(dc: &ID2D1DeviceContext) -> Result<ID2D1PathGeometry> {
+    use windows_numerics::Vector2;
+    // How far in the curves are pulled: smaller = thinner, sharper points.
+    const PINCH: f32 = 0.16;
+    let point = |x: f32, y: f32| Vector2 { X: x, Y: y };
+    unsafe {
+        let geometry = dc.GetFactory()?.CreatePathGeometry()?;
+        let sink = geometry.Open()?;
+        sink.BeginFigure(point(0.0, -1.0), D2D1_FIGURE_BEGIN_FILLED);
+        // Top → right → bottom → left → back to top.
+        let tips = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
+        let controls = [
+            (PINCH, -PINCH),
+            (PINCH, PINCH),
+            (-PINCH, PINCH),
+            (-PINCH, -PINCH),
+        ];
+        for ((x, y), (cx, cy)) in tips.into_iter().zip(controls) {
+            sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                point1: point(cx, cy),
+                point2: point(x, y),
+            });
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        Ok(geometry)
+    }
+}
+
+/// Draw the Start sparkle filling `rect`: a big accent sparkle, a little low-left, and a small
+/// white one twinkling at its top right.
+fn draw_sparkle(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    sparkle: &ID2D1PathGeometry,
+    rect: &D2D_RECT_F,
+) {
+    use windows_numerics::Matrix3x2;
+    let r = (rect.right - rect.left) / 2.0;
+    let (cx, cy) = (
+        (rect.left + rect.right) / 2.0,
+        (rect.top + rect.bottom) / 2.0,
+    );
+    // Scale the unit shape by `k`, centred on (x, y).
+    let place = |k: f32, x: f32, y: f32| Matrix3x2 {
+        M11: k,
+        M12: 0.0,
+        M21: 0.0,
+        M22: k,
+        M31: x,
+        M32: y,
+    };
+    unsafe {
+        dc.SetTransform(&place(r * 0.86, cx - r * 0.12, cy + r * 0.12));
+        brush.SetColor(&rgba(PILL_FOCUSED.0, PILL_FOCUSED.1));
+        dc.FillGeometry(sparkle, brush, None);
+        dc.SetTransform(&place(r * 0.34, cx + r * 0.6, cy - r * 0.6));
+        brush.SetColor(&rgba(0xFFFFFF, 0.95));
+        dc.FillGeometry(sparkle, brush, None);
+        dc.SetTransform(&Matrix3x2::identity());
     }
 }
 
@@ -1587,7 +1882,7 @@ mod tests {
 
     /// Window x of icon `i`'s centre, at rest.
     fn rest_center(dock: &Dock, i: usize) -> f32 {
-        dock.bar_origin().0 + SIDE_PAD + i as f32 * (ICON + SPACING) + ICON / 2.0
+        dock.bar_origin().0 + FIRST_APP_LEFT + i as f32 * SLOT + ICON / 2.0
     }
 
     #[test]
@@ -1663,7 +1958,7 @@ mod tests {
         dock.place();
         for (i, p) in dock.shown.iter().enumerate() {
             assert_eq!(p.size, ICON);
-            assert_eq!(p.left, SIDE_PAD + i as f32 * (ICON + SPACING));
+            assert_eq!(p.left, FIRST_APP_LEFT + i as f32 * SLOT);
         }
         assert_eq!(dock.spread, 0.0);
     }
@@ -1696,9 +1991,8 @@ mod tests {
 
     /// A fake window list: one window per app name (handle = position + 1).
     fn tracker(apps: &[&str]) -> Tracker {
-        Tracker {
-            windows: apps
-                .iter()
+        Tracker::fake(
+            apps.iter()
                 .enumerate()
                 .map(|(i, app)| AppWindow {
                     hwnd: HWND((i + 1) as *mut _),
@@ -1707,8 +2001,7 @@ mod tests {
                     title: app.to_string(),
                 })
                 .collect(),
-            foreground: None,
-        }
+        )
     }
 
     /// Run the animations until everything is at rest (at most 5 s of frames).
@@ -2212,5 +2505,61 @@ mod tests {
         assert!((f.anchor.0 - x).abs() < 0.01);
         assert!(f.anchor.1 < y && f.anchor.1 > dock.bar_origin().1 - 1.0);
         assert!(f.windows.is_empty() && f.pinned);
+    }
+
+    // ---- Start button (3.1) ----
+
+    fn ox_of(dock: &Dock) -> f32 {
+        dock.bar_origin().0
+    }
+
+    #[test]
+    fn start_comes_first_and_owns_its_slot() {
+        let mut dock = dock_with(&["a", "b"], &[]);
+        dock.magnify.snap(0.0);
+        dock.place();
+        assert_eq!(dock.start.left, SIDE_PAD);
+        assert_eq!(dock.shown[0].left, FIRST_APP_LEFT);
+        // Bar = padding + Start + 2 icons.
+        assert_eq!(
+            dock.rest_width,
+            SIDE_PAD * 2.0 + 3.0 * SLOT - SPACING + SEARCH_W + SPACING
+        );
+        // The Search pill sits between Start and the apps.
+        let search = ox_of(&dock) + SIDE_PAD + SLOT + SEARCH_W / 2.0;
+        assert!(dock.search_hit(search) && !dock.start_hit(search));
+        assert_eq!(dock.hit_test(search), None);
+        let ox = dock.bar_origin().0;
+        let start_center = ox + SIDE_PAD + ICON / 2.0;
+        assert!(dock.start_hit(start_center));
+        assert_eq!(dock.hit_test(start_center), None);
+        let first_icon = ox + FIRST_APP_LEFT + ICON / 2.0;
+        assert!(!dock.start_hit(first_icon));
+        assert_eq!(dock.hit_test(first_icon), Some(0));
+    }
+
+    #[test]
+    fn start_magnifies_like_an_icon() {
+        let mut dock = dock_with(&["a", "b"], &[]);
+        let x = dock.bar_origin().0 + SIDE_PAD + ICON / 2.0;
+        dock.pointer = x;
+        dock.magnify.snap(1.0);
+        dock.place();
+        assert!((dock.start.size - ICON * 1.75).abs() < 0.01);
+        assert!(dock.start_hit(x));
+    }
+
+    #[test]
+    fn start_pill_shows_while_start_is_open() {
+        let mut dock = dock_with(&["a"], &[]);
+        let mut t = tracker(&[]);
+        t.start_open = true;
+        assert_eq!(dock.update(&t), Change::Repaint);
+        settle(&mut dock);
+        assert_eq!(dock.start_pill.value(), PILL_FOCUSED_WIDTH);
+        t.start_open = false;
+        assert_eq!(dock.update(&t), Change::Repaint);
+        settle(&mut dock);
+        assert_eq!(dock.start_pill.value(), 0.0);
     }
 }
