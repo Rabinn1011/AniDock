@@ -52,7 +52,7 @@ in the phase's "Budget check" line.
 - ✅ 3.1 Start button (opens Start menu), **Search pill** (opens Start's search), show-desktop corner.
   Layout (user decision): Win11-like *islands* — Start + Search + apps in the centred dock; clock,
   quick buttons and tray in a bottom-right status island; show-desktop sliver in the very corner.
-- ☐ 3.2 Clock + date (click opens Windows calendar flyout)
+- ✅ 3.2 Clock + date (click opens Windows calendar flyout)
 - ☐ 3.3 Quick buttons: volume, network, battery → open Windows' own flyouts
 - ☐ 3.4 Tray: spike first — does Windows' notification-area overflow flyout open while the taskbar is
   hidden? Yes → overflow button that opens it. No → our own tray host (receive apps' tray icons
@@ -367,3 +367,16 @@ Repo stays **private** until this milestone is done.
   (a click launched Explorer); the user's typing landed in a Win+X menu opened by a test (Task Manager
   opened) — real-input tests only when the user is away. Budget: 12.9 + 1.1 MB (+0.9 MB DirectWrite),
   0% CPU/GPU, exe 0.71 MB. 40 unit tests.
+- 2026-11-27 — 3.1 follow-up (dropped): the Win+X menu opens over the sparkle/Search pill (where Windows'
+  hidden Start button would be). Tried lifting it above the dock: it isn't a classic menu on build 26300
+  but a XAML popup (`Xaml_WindowedPopupClass`, no EVENT_SYSTEM_MENUPOPUPSTART; first shown off-screen,
+  then places and animates itself) — moving it would mean fighting XAML's layout. User: leave it.
+  (With Start already open, Windows places it above the dock by itself.)
+- 2026-11-27 — 3.2 done (`src/status.rs`): the **status island** (bottom-right, same look as the bar, drawn
+  on the dock's surface — no extra window; window region = dock ∪ island via `CombineRgn`). Clock + date
+  in the user's own format (`GetTimeFormatEx`/`GetDateFormatEx`, null locale = user's), two lines,
+  right-aligned like Win11, DirectWrite text layouts measured once per change. A one-shot timer re-armed
+  to fire 50 ms after each minute turns → at most one frame a minute; also refreshed on WM_TIMECHANGE,
+  WM_SETTINGCHANGE (format) and resume from sleep. Hover brightens it (the dock doesn't magnify then);
+  click = Win+N (notification center + calendar, what the taskbar clock opens); right-click = Kiradock
+  menu. User: "looks clean". Budget 13.2 + 1.1 MB, idle CPU 0.06%, GPU 0%, exe 0.73 MB. 42 unit tests.

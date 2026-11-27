@@ -46,6 +46,9 @@ windows = { version = "0.62.2", features = [
     # Pinned apps: read the taskbar order from the registry (Phase 1.8)
     "Win32_System_Registry",
     "Win32_Storage_FileSystem", # reading .lnk shortcuts
+    # Clock: local time + the user's time/date format (Phase 3.2)
+    "Win32_Globalization",
+    "Win32_System_SystemInformation",
 ] }
 
 # Release builds: smallest + fastest binary. Lightweight is the project's top priority.

@@ -25,6 +25,7 @@ mod icons; // src/icons.rs
 mod menu; // src/menu.rs
 mod pins; // src/pins.rs
 mod render; // src/render.rs
+mod status; // src/status.rs
 mod taskbar; // src/taskbar.rs
 mod tracker; // src/tracker.rs
 mod watchdog; // src/watchdog.rs
@@ -40,7 +41,10 @@ use tracker::Tracker;
 use windows::Win32::Foundation::{
     HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
+};
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
 };
@@ -53,7 +57,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_LWIN,
-    VK_X,
+    VK_N, VK_X,
 };
 use windows::Win32::UI::Shell::ABN_POSCHANGED;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -70,6 +74,10 @@ thread_local! {
     static RENDERER: RefCell<Option<Renderer>> = const { RefCell::new(None) };
     static TRACKER: RefCell<Option<Tracker>> = const { RefCell::new(None) };
     static DOCK: RefCell<Dock> = RefCell::new(Dock::default());
+    /// The status island in the bottom-right corner: clock and date (3.2).
+    static STATUS: RefCell<status::Status> = RefCell::new(status::Status::default());
+    /// The left button went down on the status island.
+    static PRESSED_STATUS: Cell<bool> = const { Cell::new(false) };
     /// Guards against re-entering layout: talking to the shell can deliver messages to us
     /// while we're still in the middle of positioning.
     static IN_LAYOUT: Cell<bool> = const { Cell::new(false) };
@@ -94,7 +102,7 @@ thread_local! {
     /// The drag window (ghost.rs), while a drag or its landing / poof plays.
     static GHOST: RefCell<Option<ghost::Ghost>> = const { RefCell::new(None) };
     /// The window region last set (physical px), to skip setting an identical one.
-    static LAST_REGION: Cell<Option<RECT>> = const { Cell::new(None) };
+    static LAST_REGION: Cell<Option<(RECT, RECT)>> = const { Cell::new(None) };
     /// Something changed: draw a frame at the next opportunity.
     static NEEDS_FRAME: Cell<bool> = const { Cell::new(false) };
     /// An animation is running: keep drawing a frame per screen refresh until it settles.
@@ -165,6 +173,9 @@ const RELAYOUT_LATER_MSG: u32 = WM_APP + 3;
 /// Timer ID for `--test-panic`.
 #[cfg(debug_assertions)]
 const TEST_PANIC_TIMER: usize = 1;
+
+/// Timer ID for the clock: fires just after each minute turns (re-armed every time).
+const CLOCK_TIMER: usize = 2;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -318,6 +329,7 @@ fn main() -> Result<()> {
             }
         }
         TRACKER.with(|t| *t.borrow_mut() = Some(tracker));
+        tick_clock(hwnd);
         #[cfg(debug_assertions)]
         if args.iter().any(|a| a == "--test-panic") {
             SetTimer(Some(hwnd), TEST_PANIC_TIMER, 2000, None);
@@ -753,6 +765,11 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
     request_frame();
 }
 
+/// Is (`x`, `y`) (window coordinates, logical px) on the status island?
+fn on_status(x: f32, y: f32) -> bool {
+    STATUS.with(|s| s.try_borrow().is_ok_and(|s| s.hit(x, y)))
+}
+
 /// Is the mouse on the Start button?
 fn on_start(hwnd: HWND, lparam: LPARAM) -> bool {
     let x = mouse_x(hwnd, lparam);
@@ -966,11 +983,20 @@ fn render_frame() {
         DOCK.with(|d| {
             let mut dock = d.try_borrow_mut().ok()?;
             dock.set_surface(renderer.size());
-            let moving = dock.tick(dt);
-            // The region clips drawing too, so set it *before* this frame goes on screen:
-            // otherwise a growing icon would be cut off for one frame.
-            update_region(&dock);
-            let drawn = renderer.draw_with(|dc, _| dock.paint(dc));
+            let mut moving = dock.tick(dt);
+            STATUS.with(|s| {
+                let mut status = s.try_borrow_mut().ok()?;
+                status.set_surface(renderer.size());
+                moving |= status.tick(dt);
+                // The region clips drawing too, so set it *before* this frame goes on screen:
+                // otherwise a growing icon would be cut off for one frame.
+                update_region(&dock, &status);
+                Some(())
+            })?;
+            let drawn = renderer.draw_with(|dc, _| {
+                dock.paint(dc)?;
+                STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))
+            });
             update_ghost(&dock);
             Some((drawn, moving, dock.ghost_view().is_some()))
         })
@@ -1015,28 +1041,45 @@ fn count_frame(was_animating: bool, animating: bool, now: Instant) {
 /// DirectComposition shows of us. Regions are in physical pixels relative to the window. Once
 /// set, Windows owns the region object (we must not delete it). Setting one costs ~1.3 ms, so
 /// we skip it when nothing changed (most frames).
-fn update_region(dock: &Dock) {
+fn update_region(dock: &Dock, status: &status::Status) {
     let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let r = dock.hot_rect();
     // Round outwards, so the region never clips the antialiased edge of what we draw.
-    let rect = RECT {
+    let physical = |r: D2D_RECT_F| RECT {
         left: (r.left * scale).floor() as i32,
         top: (r.top * scale).floor() as i32,
         right: (r.right * scale).ceil() as i32,
         bottom: (r.bottom * scale).ceil() as i32,
     };
-    if LAST_REGION.replace(Some(rect)) == Some(rect) {
+    // The dock and the status island (3.2): two rectangles, joined.
+    let rects = (physical(dock.hot_rect()), physical(status.rect()));
+    if LAST_REGION.replace(Some(rects)) == Some(rects) {
         return;
     }
     let started = Instant::now();
     unsafe {
-        let region = CreateRectRgn(rect.left, rect.top, rect.right, rect.bottom);
+        let (a, b) = rects;
+        let region = CreateRectRgn(a.left, a.top, a.right, a.bottom);
+        let island = CreateRectRgn(b.left, b.top, b.right, b.bottom);
+        CombineRgn(Some(region), Some(region), Some(island), RGN_OR);
+        let _ = DeleteObject(island.into()); // copied into `region`; ours to free
         // `false` = don't repaint: DirectComposition draws us, not WM_PAINT.
         SetWindowRgn(hwnd, Some(region), false);
     }
     if cfg!(debug_assertions) && std::env::var_os("KIRADOCK_LOG_REGION").is_some() {
-        eprintln!("region: {rect:?} in {:?}", started.elapsed());
+        eprintln!("region: {rects:?} in {:?}", started.elapsed());
+    }
+}
+
+/// Clock: re-read the time (redraw if the text changed) and wake again just after the next
+/// minute turns. Also called when the time, the locale or the power state changed.
+fn tick_clock(hwnd: HWND) {
+    let changed = STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.refresh()));
+    if changed {
+        request_frame();
+    }
+    unsafe {
+        SetTimer(Some(hwnd), CLOCK_TIMER, status::ms_to_next_minute(), None);
     }
 }
 
@@ -1063,6 +1106,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Visual effects). Cheap to re-check whatever it was.
             WM_SETTINGCHANGE => {
                 menu::follow_dark_mode(); // maybe the app colour mode (light/dark) changed
+                tick_clock(hwnd); // maybe the time/date format changed
                 let on = TRAIL_SETTING.load(Ordering::SeqCst) && animations_enabled();
                 DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.set_trail(on)).ok());
                 DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -1113,6 +1157,21 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // `#[cfg]` removes this match arm from release builds entirely).
             #[cfg(debug_assertions)]
             WM_TIMER if wparam.0 == TEST_PANIC_TIMER => panic!("--test-panic"),
+            WM_TIMER if wparam.0 == CLOCK_TIMER => {
+                tick_clock(hwnd);
+                LRESULT(0)
+            }
+            // The system time was changed, or the PC woke up: the clock is stale.
+            WM_TIMECHANGE => {
+                tick_clock(hwnd);
+                LRESULT(0)
+            }
+            WM_POWERBROADCAST => {
+                if wparam.0 as u32 == PBT_APMRESUMEAUTOMATIC {
+                    tick_clock(hwnd);
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
             // Mouse over the dock: magnify around it (or highlight the icon under it).
             WM_MOUSEMOVE => {
                 if !TRACKING_MOUSE.get() {
@@ -1130,7 +1189,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     start_drag(hwnd, i, lparam);
                     return LRESULT(0);
                 }
-                set_pointer(Some(mouse_x(hwnd, lparam)));
+                // Over the status island: highlight it, and the dock isn't hovered.
+                let (x, y) = (mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
+                let on_status = on_status(x, y);
+                if STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.set_hover(on_status))) {
+                    request_frame();
+                }
+                set_pointer((!on_status).then_some(x));
                 LRESULT(0)
             }
             // Also sent when the region shrinks away from under a still mouse.
@@ -1150,9 +1215,16 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 PRESSED.set(None);
                 set_pointer(None);
+                if STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.set_hover(false))) {
+                    request_frame();
+                }
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
+                if on_status(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam)) {
+                    PRESSED_STATUS.set(true);
+                    return LRESULT(0);
+                }
                 if let Some(keys) = shell_button_at(hwnd, lparam) {
                     PRESSED_SHELL.set(Some(keys));
                     START_WAS_OPEN.set(tracker::start_menu_open());
@@ -1182,6 +1254,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_LBUTTONUP => {
                 if DRAGGING.get() {
                     finish_drag(hwnd, false);
+                    return LRESULT(0);
+                }
+                // The clock: Windows' notification center + calendar (Win+N), which is what
+                // clicking the taskbar's own clock opens.
+                if PRESSED_STATUS.replace(false) {
+                    if on_status(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam)) && mouse_over(hwnd) {
+                        winops::press_keys(&[VK_LWIN, VK_N]);
+                    }
                     return LRESULT(0);
                 }
                 // Start / Search: open it, or close it if it's open — like the Windows key
