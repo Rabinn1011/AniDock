@@ -554,3 +554,8 @@ Repo stays **private** until this milestone is done.
   flip-flop, test); a pin dropped in another section moves there, a running app dropped there is pinned
   there. User's live config split into Apps | Dev. Budget 16.3 + 1.2 MB, idle CPU 0.06%, GPU 0%, exe
   0.99 MB. 77 unit tests.
+- 2026-11-27 — Follow-up (user): **dragging never pins** any more — an unpinned running app flies back to its
+  place wherever it's dropped (it used to get pinned when dropped among the pins, a 2.5 decision; with
+  sections that pinned apps by accident). Pinning = right-click → Pin to dock only. Considered and left out:
+  remembering an unpinned app's spot without pinning it. Later: a "Pin apps" page in the Phase 7 settings
+  window (installed apps with pin toggle + section picker).

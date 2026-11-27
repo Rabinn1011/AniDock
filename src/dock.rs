@@ -21,7 +21,8 @@
 //!
 //! Dragging (2.5): press on an icon and move — the icon lifts into its own little window
 //! (ghost.rs) and follows the mouse, while a gap opens in the dock where it would land. Drop
-//! it in the pins to reorder (a running, unpinned app dropped there gets pinned); drag a pin
+//! it among the pins to reorder, or across a divider into another section (4.1); a running,
+//! unpinned app just flies back — dragging never pins (the right-click menu does); drag a pin
 //! a bar's height above the dock and it turns see-through — let go to unpin it, in a puff of
 //! dust. Main.rs saves the new pin list. Whenever icons change places in the list, they
 //! *slide* to their new spots (`AppGroup::shift`, see `rebuild`) instead of jumping.
@@ -1528,38 +1529,27 @@ impl Dock {
         let Some(drag) = &self.drag else {
             return Slot::Home;
         };
+        // A running, unpinned app always goes back to its own place: dragging only arranges
+        // pins, it never pins anything (user, 4.1 — pinning is the right-click menu's job,
+        // like "Pin to taskbar"; it used to pin on a drop among the pins since 2.5).
+        if !drag.was_pinned {
+            return Slot::Home;
+        }
         if self.detached(drag.y) {
-            return if drag.was_pinned {
-                Slot::Off
-            } else {
-                Slot::Home // a running, unpinned app has nothing to unpin
-            };
+            return Slot::Off;
         }
         let x = drag.x - self.bar_origin().0;
         let section = self.section_at(x);
-        let others = self.groups.iter().filter(|g| {
-            g.pin.is_some() && !g.leaving && g.section == section && g.app_id != drag.app_id
-        });
-        let (mut at, mut pins_end) = (0, None);
-        for g in others {
-            let width = ICON * g.presence();
-            if g.rest_left + width / 2.0 < x {
-                at += 1;
-            }
-            pins_end = Some(g.rest_left + width);
-        }
-        let slot = Slot::Pin { section, at };
         // A pin goes wherever it's dropped (over a section's running apps: after its pins).
-        // So does a running app dropped into another section.
-        if drag.was_pinned || section != self.running_section() {
-            return slot;
-        }
-        // In its own section, a running app is pinned only when dropped among the pins: left
-        // of the middle of the spacing after the last one. Its own spot right after them
-        // means "no change" — so a small accidental drag never pins anything.
-        let start = self.section_start(section).unwrap_or(FIRST_APP_LEFT);
-        let boundary = pins_end.map_or(start + ICON / 2.0, |end| end + SPACING / 2.0);
-        if x < boundary { slot } else { Slot::Home }
+        let at = self
+            .groups
+            .iter()
+            .filter(|g| {
+                g.pin.is_some() && !g.leaving && g.section == section && g.app_id != drag.app_id
+            })
+            .filter(|g| g.rest_left + ICON * g.presence() / 2.0 < x)
+            .count();
+        Slot::Pin { section, at }
     }
 
     /// Which section `x` (bar coordinates) is over, in the rest layout: sections meet at the
@@ -1581,14 +1571,6 @@ impl Dock {
             prev_end = g.rest_left + ICON * g.presence();
         }
         section
-    }
-
-    /// Where `section`'s first icon sits at rest (bar coordinates), if it has any.
-    fn section_start(&self, section: usize) -> Option<f32> {
-        self.groups
-            .iter()
-            .find(|g| g.section == section && !g.leaving)
-            .map(|g| g.rest_left)
     }
 
     /// The button came up: drop the dragged icon. Returns the new pin list if it changed
@@ -1614,14 +1596,7 @@ impl Dock {
             }
             Slot::Home => {}
             Slot::Pin { .. } => {
-                if self.groups[i].pin.is_none() {
-                    let pin = self.pin_from_running(i);
-                    // The group takes the pin's identity, so the rebuild keeps it (and its
-                    // icon) rather than swapping in a new one.
-                    self.groups[i].app_id = pin_id(&pin);
-                    self.groups[i].pin = Some(pin);
-                }
-                // The dragged icon already sits at its slot (and in its section): the pins
+                // (Only pins get here: see `drag_slot`.) The dragged icon already sits at its slot (and in its section): the pins
                 // are in list order.
                 self.sections_from_groups();
             }
@@ -2779,20 +2754,15 @@ mod tests {
     }
 
     #[test]
-    fn dropping_a_running_app_among_the_pins_pins_it() {
+    fn dropping_a_running_app_among_the_pins_doesnt_pin_it() {
         let mut dock = dock_with(&["a", "b"], &["x"]);
         let (bx, by) = icon_center(&dock, 1);
-        // Onto b's left half: pinned before b.
-        let saved = drag_and_drop(&mut dock, 2, bx - 4.0, by).expect("pinned");
-        assert_eq!(pin_names(&saved), ["a", "x", "b"]);
-        assert_eq!(saved[0].pins().nth(1).unwrap().exe, r"c:\x.exe");
-        assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\x.exe", r"c:\b.exe"]);
-        assert!(dock.groups[1].pin.is_some());
-        assert_eq!(
-            dock.groups[1].windows.len(),
-            1,
-            "its window still belongs to it"
-        );
+        // Onto b's left half: no gap opens there, nothing is saved, it flies back home.
+        assert!(drag_and_drop(&mut dock, 2, bx - 4.0, by).is_none());
+        assert_eq!(pin_names(&dock.sections), ["a", "b"]);
+        assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\b.exe", r"c:\x.exe"]);
+        assert!(dock.groups[2].pin.is_none());
+        assert_eq!(dock.drag_icon.as_ref().unwrap().phase, Phase::Land);
     }
 
     #[test]
@@ -3109,13 +3079,13 @@ mod tests {
     }
 
     #[test]
-    fn a_running_app_dropped_into_another_section_is_pinned_there() {
+    fn a_running_app_dropped_into_another_section_stays_unpinned() {
         let mut dock = dock_sections(&[(&["a"], true), (&["c"], false)], &["x"]);
         assert_eq!(ids(&dock)[1], r"c:\x.exe");
         let (cx, cy) = icon_center(&dock, 2);
-        let saved = drag_and_drop(&mut dock, 1, cx + 10.0, cy).expect("pinned");
-        assert_eq!(pin_names(&saved[..1]), ["a"]);
-        assert_eq!(pin_names(&saved[1..]), ["c", "x"]);
+        assert!(drag_and_drop(&mut dock, 1, cx + 10.0, cy).is_none());
+        assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\x.exe", r"c:\c.exe"]);
+        assert_eq!(dock.groups[1].section, 0, "back in its own section");
     }
 
     #[test]

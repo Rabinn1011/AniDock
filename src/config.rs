@@ -191,9 +191,9 @@ const HEADER: &str = "\
 #        pinned show up at its end (default: the first section).
 # [[section.item]] = what a section holds, in order. kind = 'app' is a pinned app: it needs a
 #        `name` and a `shortcut` (a .lnk in the pins folder next to this file) or an `exe`.
-#        `app_id` / `exe` are how running windows are matched to it. Dragging icons in the
-#        dock (reorder, across a divider, drag a running app in to pin it, drag a pin off to
-#        unpin) rewrites this file.
+#        `app_id` / `exe` are how running windows are matched to it. Dragging pins in the
+#        dock (reorder, across a divider, drag one off to unpin) and right-click → Pin / Unpin
+#        rewrite this file.
 
 ";
 
