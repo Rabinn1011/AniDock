@@ -26,6 +26,7 @@ use windows::Win32::NetworkManagement::IpHelper::{
     MIB_IPFORWARD_ROW2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, NotifyIpInterfaceChange,
     NotifyRouteChange2,
 };
+use windows::Win32::NetworkManagement::Ndis::{IfOperStatusUp, MediaConnectStateConnected};
 use windows::Win32::NetworkManagement::WiFi::*;
 use windows::Win32::Networking::WinSock::AF_UNSPEC;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
@@ -181,13 +182,17 @@ impl Watchers {
             );
         }
         let net = match read_net(self.wlan) {
-            Some(quality) => {
+            Link::Wifi(quality) => {
                 self.bars = wifi_bars(quality, self.bars);
                 Net::Wifi(self.bars)
             }
-            None => {
+            Link::Wired => {
                 self.bars = 0;
-                net_without_wifi()
+                Net::Ethernet
+            }
+            Link::None => {
+                self.bars = 0;
+                Net::None
             }
         };
         State {
@@ -372,7 +377,7 @@ fn read_battery() -> Option<Battery> {
 }
 
 /// The interface carrying internet traffic: the one Windows would route a packet to a public
-/// address through (nothing is sent — it's a routing-table lookup).
+/// address through (nothing is sent — it's a routing-table lookup) — if its link is really up.
 fn internet_interface() -> Option<MIB_IF_ROW2> {
     let mut index = 0u32;
     let public = u32::from_ne_bytes([8, 8, 8, 8]);
@@ -383,24 +388,37 @@ fn internet_interface() -> Option<MIB_IF_ROW2> {
         InterfaceIndex: index,
         ..Default::default()
     };
-    unsafe { GetIfEntry2(&mut row) }.is_ok().then_some(row)
+    let ok = unsafe { GetIfEntry2(&mut row) }.is_ok();
+    // A route can outlive its link for a while (Wi-Fi switched off): only a link that's up
+    // and connected counts.
+    let up =
+        row.OperStatus == IfOperStatusUp && row.MediaConnectState == MediaConnectStateConnected;
+    (ok && up).then_some(row)
 }
 
-/// If the internet goes over Wi-Fi: its signal quality (0..=100).
-fn read_net(wlan: Option<HANDLE>) -> Option<u8> {
-    let row = internet_interface()?;
-    (row.Type == IF_TYPE_IEEE80211).then(|| {
-        wlan.and_then(|h| wifi_signal(h, &row.InterfaceGuid))
-            .unwrap_or(100)
-    })
+/// What carries the internet right now.
+#[derive(Debug, PartialEq)]
+enum Link {
+    /// Wi-Fi, with its signal quality (0..=100).
+    Wifi(u8),
+    /// Ethernet, or another wired / virtual link.
+    Wired,
+    None,
 }
 
-/// Not on Wi-Fi: Ethernet (or another wired/virtual link), or no connection.
-fn net_without_wifi() -> Net {
-    if internet_interface().is_some() {
-        Net::Ethernet
-    } else {
-        Net::None
+fn read_net(wlan: Option<HANDLE>) -> Link {
+    let Some(row) = internet_interface() else {
+        return Link::None;
+    };
+    if row.Type != IF_TYPE_IEEE80211 {
+        return Link::Wired;
+    }
+    match wlan {
+        // The Wi-Fi service says it isn't connected: no network. (Until 3.7 this fell back to
+        // "full signal" — switching Wi-Fi off kept showing 4 bars; found by the user.)
+        Some(h) => wifi_signal(h, &row.InterfaceGuid).map_or(Link::None, Link::Wifi),
+        // No Wi-Fi service to ask (it's stopped): the link is up, assume a good signal.
+        None => Link::Wifi(100),
     }
 }
 

@@ -449,7 +449,6 @@ Repo stays **private** until this milestone is done.
   `--watchdog` / `--restore-taskbar` skip it. Tested: second copy exits in 45 ms (no second watchdog); user
   ticked + unticked → Run value written / removed. Budget 14.2 + 1.2 MB, idle CPU 0.04%, GPU 0%, exe
   0.77 MB. 50 unit tests.
-
 - 2026-11-27 — 3.7a done. **Spike (blur behind our bar):** (1) undocumented accent policy
   (`SetWindowCompositionAttribute`, what TranslucentTB uses): acrylic works, plain blur draws black on this
   build, and it **ignores the window region** (rounded or two-piece) — it would blur our whole full-width
@@ -468,3 +467,9 @@ Repo stays **private** until this milestone is done.
   corner is near-black. **Also:** hover trail on the status island too (user request) — sweep logic moved to
   `fx::Sweep`, island has its own puff pool. Budget 14.2 + 1.1 MB, idle CPU 0.08%, GPU 0%, exe 0.79 MB
   (first run failed at 1.27% CPU — user was hovering; re-run clean). 53 unit tests.
+- 2026-11-27 — 3.7a follow-ups (user requests): **status colours** on the island — battery fill green while
+  plugged in, amber ≤ 20 %, red ≤ 10 % (on battery; the % text follows when low); a red cross on the network
+  icon when disconnected. **Fixed (from 3.3):** switching Wi-Fi off kept 4 bars — the internet route outlived
+  the link and "Wi-Fi not connected" fell back to full signal. Now a link counts only if it's up and connected
+  (`OperStatus` / `MediaConnectState`), and Wi-Fi the WLAN service calls disconnected = no network. User
+  re-tested: off → red cross, on → bars back. 54 unit tests. Drawing / read-path only: no idle cost.

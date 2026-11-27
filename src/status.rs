@@ -57,7 +57,11 @@ const CHEVRON_W: f32 = 14.0;
 /// Colours (theme engine comes in 6.1).
 const INK: (u32, f32) = (0xFFFFFF, 0.92);
 const DIM: (u32, f32) = (0xFFFFFF, 0.28);
-const LOW_BATTERY: (u32, f32) = (0xFF6B6B, 1.0);
+/// Status colours (user request, 3.7): red = critical / disconnected, amber = getting low,
+/// green = charging. Soft tones that read on the dark (or blurred) bar.
+const RED: (u32, f32) = (0xFF6B6B, 1.0);
+const AMBER: (u32, f32) = (0xFFB84D, 1.0);
+const GREEN: (u32, f32) = (0x5BD97A, 1.0);
 
 /// The buttons in the island, left to right.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -369,7 +373,13 @@ impl Status {
                 draw_battery(dc, &factory, &brush, battery, x, mid)?;
                 x += BATTERY_W;
                 if let Some((layout, _)) = &self.battery_text {
-                    brush.SetColor(&rgba(INK.0, INK.1));
+                    // The percentage turns amber / red with the battery when it's low.
+                    let (c, a) = match battery_colour(battery) {
+                        RED => RED,
+                        AMBER => AMBER,
+                        _ => INK,
+                    };
+                    brush.SetColor(&rgba(c, a));
                     let origin = Vector2 {
                         X: x + TEXT_GAP,
                         Y: mid - LINE / 2.0,
@@ -532,7 +542,8 @@ fn draw_net(
                 dc.FillGeometry(&lit, brush, None);
             }
             _ => {
-                brush.SetColor(&rgba(INK.0, INK.1));
+                // Not connected: the cross in red, so it stands out from a working network.
+                brush.SetColor(&rgba(RED.0, RED.1));
                 cross(dc, brush, cx + 5.0, cy + 3.5, 2.5);
             }
         }
@@ -585,7 +596,18 @@ fn draw_speaker(
     Ok(())
 }
 
-/// Battery outline with a fill for the charge (red when low and unplugged) and a lightning
+/// The battery's fill colour: green while plugged in, red at 10 % or less, amber at 20 % or
+/// less (on battery), white otherwise.
+fn battery_colour(battery: quick::Battery) -> (u32, f32) {
+    match battery.percent {
+        _ if battery.plugged => GREEN,
+        0..=10 => RED,
+        11..=20 => AMBER,
+        _ => INK,
+    }
+}
+
+/// Battery outline with a fill for the charge (coloured by `battery_colour`) and a lightning
 /// bolt while plugged in. `left` = its left edge.
 fn draw_battery(
     dc: &ID2D1DeviceContext,
@@ -617,8 +639,7 @@ fn draw_battery(
         };
         dc.FillRectangle(&nub, brush);
 
-        let low = battery.percent <= 10 && !battery.plugged;
-        let (c, a) = if low { LOW_BATTERY } else { INK };
+        let (c, a) = battery_colour(battery);
         brush.SetColor(&rgba(c, a));
         let inner = body_w - 4.0;
         let fill = D2D_RECT_F {
@@ -731,6 +752,17 @@ mod tests {
             height: 80.0,
         });
         s
+    }
+
+    #[test]
+    fn battery_colours() {
+        let b = |percent, plugged| quick::Battery { percent, plugged };
+        assert_eq!(battery_colour(b(5, true)), GREEN); // charging beats low
+        assert_eq!(battery_colour(b(100, true)), GREEN);
+        assert_eq!(battery_colour(b(10, false)), RED);
+        assert_eq!(battery_colour(b(11, false)), AMBER);
+        assert_eq!(battery_colour(b(20, false)), AMBER);
+        assert_eq!(battery_colour(b(21, false)), INK);
     }
 
     #[test]
