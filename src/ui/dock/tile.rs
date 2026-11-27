@@ -1,14 +1,15 @@
-//! One icon's state (`AppGroup`), where it's drawn (`Place`), its launch bounce, and
-//! how pins are matched to running programs.
+//! One tile's state (`Tile`: an app icon or a widget), where it's drawn (`Place`), its launch
+//! bounce, and how pins are matched to running programs.
 
 use super::*;
 
-impl AppGroup {
+impl Tile {
     pub(super) fn new(app_id: String, exe_path: String, pin: Option<Pin>) -> Self {
         Self {
             app_id,
             exe_path,
             pin,
+            widget: None,
             section: 0,
             windows: Vec::new(),
             last_active: None,
@@ -32,6 +33,28 @@ impl AppGroup {
             alert: Tween::new(0.0, ALERT_FADE, ease_out_cubic),
             pulse: None,
         }
+    }
+
+    /// A widget's tile: `id` is its identity in the dock (see `Tile::app_id`).
+    pub(super) fn widget(id: String, item: &WidgetItem) -> Self {
+        let live = widgets::Live::new(widgets::create(&item.widget), std::time::Instant::now());
+        Self {
+            widget: Some(WidgetTile {
+                item: item.clone(),
+                live,
+            }),
+            ..Self::new(id, String::new(), None)
+        }
+    }
+
+    /// Width at rest (logical px): an icon's, or the widget's own.
+    pub(super) fn width(&self) -> f32 {
+        self.widget.as_ref().map_or(ICON, |w| w.live.widget.width())
+    }
+
+    /// Saved in a section (a pin or a widget), as opposed to a running app that just shows up.
+    pub(super) fn is_item(&self) -> bool {
+        self.pin.is_some() || self.widget.is_some()
     }
 
     /// Glow opacity right now (0 = no glow): pulsing, then steady, scaled by the fade.

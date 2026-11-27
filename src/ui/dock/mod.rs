@@ -1,5 +1,7 @@
-//! The dock's contents: pinned apps first (config order), then other running apps in
-//! first-seen order — one icon per app.
+//! The dock's contents: its sections' pins and widgets (config order), plus the other running
+//! apps in first-seen order — one icon per app. Each of those is a `Tile`: an app icon or a
+//! widget (4.2). Tiles share everything about being in the dock (sections, sliding in and
+//! out, hover, hit-testing); widgets are just wider, don't magnify, and draw themselves.
 //!
 //! Windows are grouped by app ID (see `tracker::app_id`), so three Explorer windows are one
 //! icon. A window belongs to a pin if their app IDs match or — for windows without a real
@@ -14,7 +16,7 @@
 //! apart and the bar widens to match, growing equally on both sides, so the icon under the
 //! pointer stays under it. Icons grow upwards into the transparent headroom above the bar.
 //!
-//! Two layouts exist at once: the *rest* layout (`AppGroup::x`, where icons sit unmagnified)
+//! Two layouts exist at once: the *rest* layout (`Tile::x`, where icons sit unmagnified)
 //! and the *shown* layout (`Dock::shown`, magnified), recomputed from the rest layout and the
 //! pointer every frame. The pointer is measured against the rest layout (stable: it doesn't
 //! move as icons grow), hit-testing against the shown one (what the user sees).
@@ -25,7 +27,7 @@
 //! unpinned app just flies back — dragging never pins (the right-click menu does); drag a pin
 //! a bar's height above the dock and it turns see-through — let go to unpin it, in a puff of
 //! dust. The app saves the new sections. Whenever icons change places in the list, they
-//! *slide* to their new spots (`AppGroup::shift`, see `rebuild`) instead of jumping.
+//! *slide* to their new spots (`Tile::shift`, see `rebuild`) instead of jumping.
 //!
 //! Files: this one has the constants and the types (so every file below can use their
 //! fields); the behaviour is split by area —
@@ -34,23 +36,23 @@
 //!   actions.rs   clicks, pin / unpin, facts for menus and previews
 //!   drag.rs      drag and drop
 //!   attention.rs flashing windows (3.10)
-//!   group.rs     one icon's state, launch bounce, matching pins to programs
+//!   tile.rs      one tile's state, launch bounce, matching pins to programs
 //!   paint.rs     drawing
 //!   tests/       unit tests, one file per area
 
 mod actions;
 mod attention;
 mod drag;
-mod group;
 mod layout;
 mod model;
 mod paint;
 #[cfg(test)]
 mod tests;
+mod tile;
 
 pub use paint::SPARKLE_PINCH;
 // Shared with the other dock files (they all `use super::*`).
-use group::{pin_id, pin_runs};
+use tile::{pin_id, pin_runs};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -64,9 +66,10 @@ use crate::anim::{Spring, Tween, ease_out_cubic};
 use crate::apps::icons::{self, Pixels};
 use crate::apps::tracker::{AppWindow, Tracker, is_path_id};
 use crate::apps::winops::Action;
-use crate::config::{Item, Pin, Section};
+use crate::config::{Item, Pin, Section, WidgetItem};
 use crate::render::rgba;
 use crate::ui::ghost;
+use crate::widgets;
 
 // Sizes in logical pixels.
 /// Height of the bar itself — same as Windows 11's own taskbar (was 56 until 2.2; the user
@@ -147,13 +150,18 @@ const HOVER_FADE: f32 = 0.12;
 /// scaling, and settling sooner means fewer frames (= less CPU) at the end of each motion.
 const PX: f32 = 0.25;
 
-struct AppGroup {
-    /// Identity: the pin's app ID (or exe) for pins, the windows' app ID otherwise.
+/// One thing in the dock row: an app's icon, or a widget (then `widget` is set and the app
+/// fields stay empty: no pin, no windows, no icon).
+struct Tile {
+    /// Identity: the pin's app ID (or exe) for pins, the windows' app ID otherwise;
+    /// `widget:<name>` (`widget:<name>#2`, ... for more of the same) for widgets.
     app_id: String,
     exe_path: String,
     /// Set for pinned apps; they stay in the dock with no windows open.
     pin: Option<Pin>,
-    /// Which section (4.1) it's in: an index into `Dock::sections`. Groups are kept in
+    /// Set for widgets (4.2).
+    widget: Option<WidgetTile>,
+    /// Which section (4.1) it's in: an index into `Dock::sections`. Tiles are kept in
     /// section order, so each section's icons sit side by side.
     section: usize,
     /// The app's windows, in first-seen order (the click-cycle order).
@@ -199,6 +207,13 @@ struct AppGroup {
     alert: Tween,
     /// Seconds into the attention pulses; `None` = not pulsing (steady glow, or none).
     pulse: Option<f32>,
+}
+
+/// A widget tile's widget, and the config item it came from (written back when the dock saves
+/// its sections).
+struct WidgetTile {
+    item: WidgetItem,
+    live: widgets::Live,
 }
 
 /// What `Dock::update` found changed.
@@ -266,7 +281,7 @@ pub struct PreviewFacts {
 /// Where a dragged icon would go if dropped now.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Slot {
-    /// Into a section's pins, at this position (counting that section's other pins).
+    /// Into a section, at this position (counting that section's other pins and widgets).
     Pin { section: usize, at: usize },
     /// An unpinned app's own place among the running apps: no change.
     Home,
@@ -276,7 +291,7 @@ enum Slot {
 
 /// A drag in progress: the mouse button is held on a lifted icon.
 struct Drag {
-    /// The dragged app (its group's `app_id`).
+    /// The dragged app (its tile's `app_id`).
     app_id: String,
     was_pinned: bool,
     /// The pointer (window coordinates, logical px — may be far outside the window).
@@ -343,13 +358,15 @@ pub struct Dock {
     search_left: f32,
     search_hover: Tween,
     search_font: Option<IDWriteTextFormat>,
+    /// The widgets' shared fonts (made on first paint, like `search_font`).
+    widget_fonts: Option<widgets::Fonts>,
     /// Bar width at rest (logical px): follows the icons' presence, so it animates with them.
     /// Updated by `place`.
     rest_width: f32,
     /// Set after the first `update`: the dock's initial state appears without animation.
     started: bool,
-    groups: Vec<AppGroup>,
-    /// Index of the group that has the focused window, if any.
+    tiles: Vec<Tile>,
+    /// Index of the tile that has the focused window, if any.
     focused: Option<usize>,
     /// Windows that flashed for attention (3.10), oldest first, until they get the focus or
     /// stop flashing.
@@ -368,7 +385,7 @@ pub struct Dock {
     pointer: f32,
     /// How much magnification is on, 0..1: grows in when the mouse arrives, out when it leaves.
     magnify: Spring,
-    /// Shown (magnified) layout, one per group; rebuilt by `place`. Kept between frames so
+    /// Shown (magnified) layout, one per tile; rebuilt by `place`. Kept between frames so
     /// its memory is reused (no allocation per frame).
     shown: Vec<Place>,
     /// Total extra width of the magnified icons: the bar grows by this, half on each side.
@@ -405,9 +422,10 @@ impl Default for Dock {
             search_left: SIDE_PAD + SLOT,
             search_hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
             search_font: None,
+            widget_fonts: None,
             rest_width: SIDE_PAD * 2.0 + ICON,
             started: false,
-            groups: Vec::new(),
+            tiles: Vec::new(),
             focused: None,
             attention: Vec::new(),
             flash_off: Vec::new(),

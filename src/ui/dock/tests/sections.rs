@@ -9,7 +9,7 @@ fn a_divider_sits_between_sections_with_room_on_both_sides() {
     assert!(one.dividers.is_empty());
     assert_eq!(two.dividers, [(2, 1.0)]);
     assert_eq!(two.rest_width, one.rest_width + DIVIDER);
-    let gap = two.groups[2].rest_left - (two.groups[1].rest_left + ICON);
+    let gap = two.tiles[2].rest_left - (two.tiles[1].rest_left + ICON);
     assert_eq!(gap, SPACING + DIVIDER);
     // Empty sections take no room and get no divider.
     let empty = dock_sections(&[(&["a", "b", "c"], true), (&[], false)], &[]);
@@ -53,7 +53,7 @@ fn dragging_a_pin_across_a_divider_moves_it_to_that_section() {
     let saved = drag_and_drop(&mut dock, 0, cx - 4.0, cy).expect("moved");
     assert_eq!(pin_names(&saved[..1]), ["b"]);
     assert_eq!(pin_names(&saved[1..]), ["a", "c"]);
-    assert_eq!(dock.groups[1].section, 1);
+    assert_eq!(dock.tiles[1].section, 1);
     assert_eq!(dock.dividers.iter().map(|d| d.0).collect::<Vec<_>>(), [1]);
 }
 
@@ -64,7 +64,7 @@ fn a_running_app_dropped_into_another_section_stays_unpinned() {
     let (cx, cy) = icon_center(&dock, 2);
     assert!(drag_and_drop(&mut dock, 1, cx + 10.0, cy).is_none());
     assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\x.exe", r"c:\c.exe"]);
-    assert_eq!(dock.groups[1].section, 0, "back in its own section");
+    assert_eq!(dock.tiles[1].section, 0, "back in its own section");
 }
 
 #[test]

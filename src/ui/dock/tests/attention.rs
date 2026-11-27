@@ -12,14 +12,14 @@ fn flashing_window_glows_until_it_gets_the_focus() {
 
     assert!(dock.flash(b));
     dock.tick(ALERT_PULSE_PERIOD / 2.0); // top of the first pulse
-    assert!(dock.groups[1].glow() > ALERT_STEADY);
-    assert_eq!(dock.groups[0].glow(), 0.0, "only the flashing app");
+    assert!(dock.tiles[1].glow() > ALERT_STEADY);
+    assert_eq!(dock.tiles[0].glow(), 0.0, "only the flashing app");
     settle(&mut dock); // pulses end: the frames stop...
     assert!(
-        (dock.groups[1].glow() - ALERT_STEADY).abs() < 1e-4,
+        (dock.tiles[1].glow() - ALERT_STEADY).abs() < 1e-4,
         "...but it stays lit"
     );
-    assert_eq!(dock.groups[1].pill_width.value(), PILL_FOCUSED_WIDTH);
+    assert_eq!(dock.tiles[1].pill_width.value(), PILL_FOCUSED_WIDTH);
     // It keeps blinking (an app flashing until it's looked at): no new pulse, no frames.
     assert!(!dock.flash(b));
     assert!(!dock.tick(1.0 / 60.0));
@@ -27,7 +27,7 @@ fn flashing_window_glows_until_it_gets_the_focus() {
     t.foreground = Some(b);
     dock.update(&t);
     settle(&mut dock);
-    assert_eq!(dock.groups[1].glow(), 0.0, "focus ends it");
+    assert_eq!(dock.tiles[1].glow(), 0.0, "focus ends it");
     assert!(dock.attention.is_empty());
 
     // The focused window flashing doesn't light anything.
@@ -59,7 +59,7 @@ fn flash_stops_on_a_redraw_but_not_on_a_retitle() {
     assert!(dock.settle_flash_off());
     assert!(dock.attention.is_empty());
     settle(&mut dock);
-    assert_eq!(dock.groups[0].glow(), 0.0);
+    assert_eq!(dock.tiles[0].glow(), 0.0);
 }
 
 #[test]

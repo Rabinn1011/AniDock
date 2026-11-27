@@ -1,7 +1,7 @@
 //! Unit tests for the dock, one file per area. Shared helpers live here.
 
-use super::group::squirrel_target;
 use super::layout::falloff;
+use super::tile::squirrel_target;
 use super::*;
 
 mod apps;
@@ -11,14 +11,15 @@ mod layout;
 mod menu;
 mod sections;
 mod start;
+mod widgets;
 
 /// A dock with `n` dummy icons in a 1000 px wide surface, magnification fully on with
 /// the pointer at `pointer` (window x), so the layout is what you'd see mid-hover.
 fn magnified_dock(n: usize, pointer: f32) -> Dock {
     let mut dock = Dock::default();
     for i in 0..n {
-        dock.groups
-            .push(AppGroup::new(format!("app{i}"), String::new(), None));
+        dock.tiles
+            .push(Tile::new(format!("app{i}"), String::new(), None));
     }
     dock.set_targets(); // first call: everything snaps into its rest slot
     dock.set_magnification(1.75);
@@ -63,7 +64,7 @@ fn settle(dock: &mut Dock) {
 }
 
 fn ids(dock: &Dock) -> Vec<&str> {
-    dock.groups.iter().map(|g| g.app_id.as_str()).collect()
+    dock.tiles.iter().map(|g| g.app_id.as_str()).collect()
 }
 
 fn pin(app: &str) -> Pin {
@@ -90,7 +91,7 @@ fn dock_with(pins: &[&str], running: &[&str]) -> Dock {
 
 /// Window coordinates of icon `i`'s centre as drawn now.
 fn icon_center(dock: &Dock, i: usize) -> (f32, f32) {
-    let (x, y, _) = dock.slot_center(&dock.groups[i].app_id).unwrap();
+    let (x, y, _) = dock.slot_center(&dock.tiles[i].app_id).unwrap();
     (x, y)
 }
 

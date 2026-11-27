@@ -16,12 +16,16 @@ impl Dock {
     /// Compute the shown (magnified) layout from the rest layout and the pointer.
     pub(super) fn place(&mut self) {
         self.place_dividers();
-        // Rest layout: each icon takes `presence` of a full slot (icon + spacing), so the bar
-        // width follows icons growing in and shrinking out. Empty dock: one icon's worth.
-        // Plus one slot for the Start button, and the dividers' extra room.
-        let slots: f32 = self.groups.iter().map(AppGroup::presence).sum::<f32>() + 1.0;
+        // Rest layout: each tile takes `presence` of a full slot (its width + spacing), so the
+        // bar width follows tiles growing in and shrinking out. Plus one slot for the Start
+        // button (an empty dock is just that), and the dividers' extra room.
+        let tiles: f32 = self
+            .tiles
+            .iter()
+            .map(|t| t.presence() * (t.width() + SPACING))
+            .sum();
         let dividers: f32 = self.dividers.iter().map(|&(_, w)| w).sum::<f32>() * DIVIDER;
-        self.rest_width = SIDE_PAD * 2.0 + slots * SLOT - SPACING + SEARCH_W + SPACING + dividers;
+        self.rest_width = SIDE_PAD * 2.0 + SLOT + tiles - SPACING + SEARCH_W + SPACING + dividers;
 
         // Growth of an icon right under the pointer, e.g. 0.75 at 1.75× with the effect fully on.
         let growth = (self.magnification - 1.0) * self.magnify.value();
@@ -37,16 +41,21 @@ impl Dock {
         self.search_left = SIDE_PAD + SLOT + extra;
         let mut rest_left = FIRST_APP_LEFT; // where this icon sits unmagnified
         let mut dividers = self.dividers.iter().peekable();
-        for (i, g) in self.groups.iter_mut().enumerate() {
+        for (i, g) in self.tiles.iter_mut().enumerate() {
             // A divider before this icon: its room comes first.
             if let Some(&(_, weight)) = dividers.next_if(|&&(at, _)| at == i) {
                 rest_left += weight * DIVIDER;
             }
             g.rest_left = rest_left;
-            let base = ICON * g.presence();
-            // An icon sliding to a new place (`shift`) magnifies by where it's drawn.
+            let base = g.width() * g.presence();
+            // An icon sliding to a new place (`shift`) magnifies by where it's drawn. Widgets
+            // keep their size (user, 4.2) and just move over as icons before them grow.
             let center = rest_left + g.shift.value() + base / 2.0;
-            let size = base * (1.0 + growth * falloff(center - pointer));
+            let size = if g.widget.is_some() {
+                base
+            } else {
+                base * (1.0 + growth * falloff(center - pointer))
+            };
             // Every icon to the left grew by its share: shift right by all of that.
             self.shown.push(Place {
                 left: rest_left + g.shift.value() + extra,
@@ -55,7 +64,7 @@ impl Dock {
                 pop: g.pop.value().max(0.0),
             });
             extra += size - base;
-            rest_left += g.presence() * (ICON + SPACING);
+            rest_left += g.presence() * (g.width() + SPACING);
         }
         // Then shift everything back by half the total, so the dock grows equally on both
         // sides and stays centred. With the pointer mid-dock, the icons left and right of it
@@ -78,13 +87,13 @@ impl Dock {
         self.dividers.clear();
         let mut before = 0.0f32; // most present icon so far, in earlier sections
         let mut i = 0;
-        while i < self.groups.len() {
+        while i < self.tiles.len() {
             // One run: this icon and the ones after it in the same section.
-            let section = self.groups[i].section;
+            let section = self.tiles[i].section;
             let mut end = i;
             let mut most = 0.0f32;
-            while end < self.groups.len() && self.groups[end].section == section {
-                most = most.max(self.groups[end].presence());
+            while end < self.tiles.len() && self.tiles[end].section == section {
+                most = most.max(self.tiles[end].presence());
                 end += 1;
             }
             let weight = most.min(before);
@@ -107,7 +116,7 @@ impl Dock {
     /// gaps between icons. Icons on their way out can't be clicked.
     pub fn hit_test(&self, x: f32) -> Option<usize> {
         let x = x - self.bar_origin().0;
-        self.shown.iter().zip(&self.groups).position(|(p, g)| {
+        self.shown.iter().zip(&self.tiles).position(|(p, g)| {
             !g.leaving && x >= p.left - SPACING / 2.0 && x < p.left + p.size + SPACING / 2.0
         })
     }
@@ -162,7 +171,7 @@ impl Dock {
     pub(super) fn hot_rect_inner(&self) -> D2D_RECT_F {
         let busy = self.drag.is_some()
             || self.drag_icon.is_some()
-            || self.groups.iter().any(|g| g.shift.is_moving());
+            || self.tiles.iter().any(|g| g.shift.is_moving());
         if busy {
             return D2D_RECT_F {
                 left: 0.0,
@@ -178,17 +187,13 @@ impl Dock {
         } else {
             (0.0, 1.0)
         };
-        let lift = if self.groups.iter().any(|g| g.bounce.is_some()) {
+        let lift = if self.tiles.iter().any(|g| g.bounce.is_some()) {
             BOUNCE_HEIGHT
         } else {
             0.0
         };
         // An icon popping in overshoots its size for a moment.
-        let pop = self
-            .groups
-            .iter()
-            .map(|g| g.pop.value())
-            .fold(1.0, f32::max);
+        let pop = self.tiles.iter().map(|g| g.pop.value()).fold(1.0, f32::max);
         // Tallest icon top above the bar's top edge (icons grow up from their bottom).
         let rise = (ICON * scale * pop + lift - (ICON_TOP + ICON)).max(0.0);
         D2D_RECT_F {
@@ -214,7 +219,7 @@ impl Dock {
     /// Where the icon of `app_id` is drawn right now: centre (window coordinates) and size.
     pub(super) fn slot_center(&self, app_id: &str) -> Option<(f32, f32, f32)> {
         let i = self
-            .groups
+            .tiles
             .iter()
             .position(|g| g.app_id == app_id && !g.leaving)?;
         let (ox, oy) = self.bar_origin();
@@ -248,12 +253,14 @@ impl Dock {
             self.search_hover.set_target(target);
             changed = true;
         }
+        let hovered = x.and_then(|x| self.hit_test(x));
         if magnifying {
             // The growing icon is the hover feedback; the highlight (and its fade frames)
-            // is only for magnification = off.
-            return changed;
+            // is only for magnification = off — except on widgets, which don't grow (like
+            // the Search pill).
+            let widget = hovered.filter(|&i| self.tiles[i].widget.is_some());
+            return changed | self.set_hovered(widget);
         }
-        let hovered = x.and_then(|x| self.hit_test(x));
         let on_start = x.is_some_and(|x| self.start_hit(x));
         let target = if on_start { 1.0 } else { 0.0 };
         if self.start_hover.target() != target {
@@ -269,7 +276,7 @@ impl Dock {
         if std::mem::replace(&mut self.hovered, hovered) == hovered {
             return false;
         }
-        for (i, g) in self.groups.iter_mut().enumerate() {
+        for (i, g) in self.tiles.iter_mut().enumerate() {
             g.hover
                 .set_target(if hovered == Some(i) { 1.0 } else { 0.0 });
         }

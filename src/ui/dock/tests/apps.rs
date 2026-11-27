@@ -11,21 +11,17 @@ fn closed_apps_shrink_away_in_place_then_go() {
 
     dock.update(&tracker(&["a", "c"])); // b closed
     assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\b.exe", r"c:\c.exe"]);
-    assert!(dock.groups[1].leaving);
+    assert!(dock.tiles[1].leaving);
     assert_eq!(
         dock.hit_test(dock.bar_origin().0 + dock.shown[1].left + 1.0),
         None
     );
     dock.tick(0.1);
-    assert!(dock.groups[1].presence() < 1.0, "shrinking");
+    assert!(dock.tiles[1].presence() < 1.0, "shrinking");
     assert!(dock.shown[2].left < c_before, "c slides into the gap");
     settle(&mut dock);
-    assert_eq!(dock.groups[1].presence(), 0.0);
-    assert_eq!(
-        dock.groups[1].pill_width.value(),
-        0.0,
-        "no pill left behind"
-    );
+    assert_eq!(dock.tiles[1].presence(), 0.0);
+    assert_eq!(dock.tiles[1].pill_width.value(), 0.0, "no pill left behind");
 
     dock.update(&tracker(&["a", "c"])); // next update drops it
     assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\c.exe"]);
@@ -36,25 +32,25 @@ fn new_apps_grow_in_and_reopened_ones_grow_back() {
     let mut dock = Dock::default();
     dock.update(&tracker(&["a", "b"]));
     assert_eq!(
-        dock.groups[1].presence(),
+        dock.tiles[1].presence(),
         1.0,
         "first update: no intro animation"
     );
     settle(&mut dock);
 
     dock.update(&tracker(&["a", "b", "c"]));
-    assert_eq!(dock.groups[2].presence(), 0.0, "starts invisible");
+    assert_eq!(dock.tiles[2].presence(), 0.0, "starts invisible");
     let width_before = dock.rest_width;
     settle(&mut dock);
-    assert_eq!(dock.groups[2].presence(), 1.0);
+    assert_eq!(dock.tiles[2].presence(), 1.0);
     assert!(dock.rest_width > width_before);
 
     dock.update(&tracker(&["a", "c"])); // b closes...
     dock.tick(0.05);
     dock.update(&tracker(&["a", "b", "c"])); // ...and reopens mid-shrink
-    assert!(!dock.groups.iter().any(|g| g.leaving));
+    assert!(!dock.tiles.iter().any(|g| g.leaving));
     settle(&mut dock);
-    assert_eq!(dock.groups[1].presence(), 1.0);
+    assert_eq!(dock.tiles[1].presence(), 1.0);
 }
 
 #[test]
@@ -89,24 +85,24 @@ fn launch_bounce_hops_until_the_window_appears() {
         dock.tick(1.0 / 60.0); // one second: still waiting for the app
         highest = highest.max(dock.shown[0].lift);
     }
-    assert!(dock.groups[0].bounce.is_some());
+    assert!(dock.tiles[0].bounce.is_some());
     assert!(highest > BOUNCE_HEIGHT * 0.95 && highest <= BOUNCE_HEIGHT);
     // The bounce reaches above the bar, so the hot rect must too.
     assert!(dock.hot_rect().top < dock.bar_origin().1);
 
     dock.update(&tracker(&["a", "a2"])); // unrelated app: still bouncing
-    assert!(!dock.groups[0].bounce.as_ref().unwrap().done);
+    assert!(!dock.tiles[0].bounce.as_ref().unwrap().done);
     let mut t = tracker(&["a", "a"]); // a second "a" window: launched
     t.windows[1].hwnd = HWND(9 as *mut _);
     dock.update(&t);
     // Finishes the current hop (lands), then stops — within one hop.
     let mut frames = 0;
-    while dock.groups[0].bounce.is_some() {
+    while dock.tiles[0].bounce.is_some() {
         dock.tick(1.0 / 60.0);
         frames += 1;
         assert!(frames <= (BOUNCE_PERIOD * 60.0) as i32 + 1, "didn't land");
     }
-    assert!(dock.groups[0].lift() == 0.0);
+    assert!(dock.tiles[0].lift() == 0.0);
 }
 
 #[test]
@@ -114,7 +110,7 @@ fn growing_and_bouncing_icons_stay_inside_the_hot_rect() {
     for presence in [0.15, 0.5, 0.85] {
         let mut dock = magnified_dock(7, 0.0);
         for i in [2, 3, 5] {
-            dock.groups[i].presence.snap(presence);
+            dock.tiles[i].presence.snap(presence);
         }
         dock.launching(4);
         let (ox, oy) = dock.bar_origin();

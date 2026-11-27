@@ -200,6 +200,8 @@ pub(super) fn check_fullscreen(hwnd: HWND) {
             let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
             let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
             request_frame();
+            // The widgets paused while we were hidden: catch up now.
+            tick_widgets(hwnd);
         }
     }
 }

@@ -209,6 +209,11 @@ const MENU_FRAME_TIMER: usize = 5;
 /// ~530 ms (the caret blink time), so 700 ms is past one blink without feeling laggy.
 const FLASH_OFF_TIMER: usize = 6;
 const FLASH_OFF_MS: u32 = 700;
+/// Timer ID (4.2): the next widget is due (see `tick_widgets`). Windows may move it by up
+/// to `WIDGET_TOLERANCE_MS` to batch it with other wake-ups (saves power; widgets don't
+/// mind a 1 s reading taken 0.1 s late).
+const WIDGET_TIMER: usize = 7;
+const WIDGET_TOLERANCE_MS: u32 = 100;
 
 /// Shell hook codes (wParam of the "SHELLHOOK" message) for flashing (3.10): `HSHELL_FLASH`
 /// = `HSHELL_REDRAW | HSHELL_HIGHBIT` (the `windows` crate only has the parts).
@@ -378,6 +383,7 @@ pub fn run(args: &[String]) -> Result<()> {
         watch_locations();
         preview::set_source(preview_facts);
         tick_clock(hwnd);
+        tick_widgets(hwnd);
         QUICK.with(|q| *q.borrow_mut() = Some(quick::Watchers::start(hwnd)));
         refresh_quick();
         #[cfg(debug_assertions)]

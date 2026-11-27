@@ -1,4 +1,4 @@
-//! Drawing the bar: Start sparkle, Search pill, dividers, icons, pills, glows.
+//! Drawing the bar: Start sparkle, Search pill, dividers, icons, pills, glows, widgets.
 
 use super::*;
 
@@ -131,13 +131,30 @@ impl Dock {
                 _ => None,
             };
 
+            if self.widget_fonts.is_none() && self.tiles.iter().any(|t| t.widget.is_some()) {
+                self.widget_fonts = widgets::Fonts::new()
+                    .inspect_err(|e| eprintln!("widget fonts: {e}"))
+                    .ok();
+            }
+
             // `zip` walks both lists side by side. Rust allows borrowing two different fields
             // of `self` (one mutably) at the same time.
-            for (group, place) in self.groups.iter_mut().zip(&self.shown) {
+            for (group, place) in self.tiles.iter_mut().zip(&self.shown) {
                 if lifted == Some(group.app_id.as_str()) {
                     continue;
                 }
                 let x = place.left;
+                if let Some(w) = &group.widget {
+                    if let Some(fonts) = &self.widget_fonts {
+                        let canvas = widgets::Canvas {
+                            dc,
+                            brush: &brush,
+                            fonts,
+                        };
+                        paint_widget(&canvas, w, group.hover.value(), place, &at);
+                    }
+                    continue;
+                }
                 let hover = group.hover.value();
                 if hover > 0.0 && highlight {
                     brush.SetColor(&rgba(HOVER.0, HOVER.1 * hover));
@@ -321,6 +338,63 @@ pub(super) fn search_font() -> Result<IDWriteTextFormat> {
     }
 }
 
+/// A widget tile: hover highlight (always — widgets don't magnify), then the widget itself in
+/// its rect. While its slot grows in or shrinks out, the widget is scaled to match (and pops a
+/// little, like an icon).
+pub(super) fn paint_widget(
+    canvas: &widgets::Canvas,
+    w: &WidgetTile,
+    hover: f32,
+    place: &Place,
+    at: &impl Fn(f32, f32, f32, f32) -> D2D_RECT_F,
+) {
+    use windows_numerics::Matrix3x2;
+    let width = w.live.widget.width();
+    let scale = place.size / width * place.pop;
+    if scale < 0.01 {
+        return;
+    }
+    let (dc, brush) = (canvas.dc, canvas.brush);
+    let left = place.left + (place.size - width) / 2.0;
+    let rect = at(left, ICON_TOP - 4.0, left + width, ICON_TOP + ICON + 4.0);
+    let (cx, cy) = (
+        (rect.left + rect.right) / 2.0,
+        (rect.top + rect.bottom) / 2.0,
+    );
+    unsafe {
+        let scaled = scale < 0.999;
+        if scaled {
+            // Scale about the rect's centre: move the centre to the origin, scale, move back.
+            dc.SetTransform(&Matrix3x2 {
+                M11: scale,
+                M12: 0.0,
+                M21: 0.0,
+                M22: scale,
+                M31: cx * (1.0 - scale),
+                M32: cy * (1.0 - scale),
+            });
+        }
+        if hover > 0.0 {
+            brush.SetColor(&rgba(HOVER.0, HOVER.1 * hover));
+            let plate = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: rect.left - HOVER_PAD + 2.0,
+                    top: rect.top - 2.0,
+                    right: rect.right + HOVER_PAD - 2.0,
+                    bottom: rect.bottom + 2.0,
+                },
+                radiusX: 8.0,
+                radiusY: 8.0,
+            };
+            dc.FillRoundedRectangle(&plate, brush);
+        }
+        w.live.widget.draw(canvas, rect);
+        if scaled {
+            dc.SetTransform(&Matrix3x2::identity());
+        }
+    }
+}
+
 /// Blend two (colour, alpha) pairs: `t` = 0 gives `a`, 1 gives `b`.
 pub(super) fn mix(a: (u32, f32), b: (u32, f32), t: f32) -> D2D1_COLOR_F {
     blend(rgba(a.0, a.1), rgba(b.0, b.1), t)
@@ -410,7 +484,7 @@ pub(super) fn draw_sparkle(
 pub(super) fn draw_icon(
     dc: &ID2D1DeviceContext,
     brush: &ID2D1SolidColorBrush,
-    group: &AppGroup,
+    group: &Tile,
     rect: &D2D_RECT_F,
 ) {
     unsafe {

@@ -8,7 +8,8 @@ impl Dock {
     /// its bounce. Returns true if it started (needs frames).
     pub fn launching(&mut self, index: usize) -> bool {
         let focused = self.focused == Some(index);
-        let Some(g) = self.groups.get_mut(index) else {
+        // Widgets don't bounce (a click on the CPU widget opens Task Manager — not *it*).
+        let Some(g) = self.tiles.get_mut(index).filter(|g| g.widget.is_none()) else {
             return false;
         };
         match &mut g.bounce {
@@ -36,9 +37,14 @@ impl Dock {
     ///  - focused, one window      → minimize it
     ///  - focused, several windows → focus the next one (cycle)
     ///
+    /// A widget does its own thing (`Widget::click`).
+    ///
     /// Only decides; the caller performs the returned action (see `winops::Action`).
     pub fn click(&self, index: usize, new_instance: bool) -> Option<Action> {
-        let group = self.groups.get(index)?;
+        let group = self.tiles.get(index)?;
+        if let Some(w) = &group.widget {
+            return w.live.widget.click();
+        }
         let first = match group.windows.first() {
             Some(&first) if !new_instance => first,
             _ => {
@@ -74,9 +80,13 @@ impl Dock {
     }
 
     /// What the right-click menu (2.6) needs to know about the icon at `index`. `None` for an
-    /// icon on its way out.
+    /// icon on its way out, and for widgets (they get the Kiradock menu until 4.4 gives them
+    /// their own).
     pub fn menu_facts(&self, index: usize) -> Option<MenuFacts> {
-        let g = self.groups.get(index).filter(|g| !g.leaving)?;
+        let g = self
+            .tiles
+            .get(index)
+            .filter(|g| !g.leaving && g.widget.is_none())?;
         let (x, y, size) = self.slot_center(&g.app_id)?;
         Some(MenuFacts {
             app_id: g.app_id.clone(),
@@ -89,16 +99,17 @@ impl Dock {
 
     /// Which app the icon at `index` is (`None` for one on its way out).
     pub fn app_id_at(&self, index: usize) -> Option<&str> {
-        let g = self.groups.get(index).filter(|g| !g.leaving)?;
+        let g = self.tiles.get(index).filter(|g| !g.leaving)?;
         Some(&g.app_id)
     }
 
-    /// What the hover preview (3.8) shows for `app_id`, if it's in the dock.
+    /// What the hover preview (3.8) shows for `app_id`, if it's an app in the dock (widgets
+    /// have no preview).
     pub fn preview_facts(&self, app_id: &str) -> Option<PreviewFacts> {
         let g = self
-            .groups
+            .tiles
             .iter()
-            .find(|g| g.app_id == app_id && !g.leaving)?;
+            .find(|g| g.app_id == app_id && !g.leaving && g.widget.is_none())?;
         let (x, _, _) = self.slot_center(app_id)?;
         let title = |h: &HWND| {
             let w = self.windows.iter().find(|w| w.hwnd == *h);
@@ -127,7 +138,7 @@ impl Dock {
 
     /// The icon of `app_id` right now (by identity: indexes go stale while a menu is open).
     pub fn index_of(&self, app_id: &str) -> Option<usize> {
-        self.groups
+        self.tiles
             .iter()
             .position(|g| g.app_id == app_id && !g.leaving)
     }
@@ -135,14 +146,14 @@ impl Dock {
     /// Pin the running app at `index` (menu "Pin to dock"): it slides to the end of its
     /// section's pins. Returns the new sections to save.
     pub fn pin(&mut self, index: usize) -> Option<Vec<Section>> {
-        self.groups
+        self.tiles
             .get(index)
-            .filter(|g| !g.leaving && g.pin.is_none())?;
+            .filter(|g| !g.leaving && !g.is_item())?;
         let pin = self.pin_from_running(index);
         // Take the pin's identity, so the rebuild keeps this icon (see `end_drag`).
-        self.groups[index].app_id = pin_id(&pin);
-        self.groups[index].pin = Some(pin.clone());
-        let section = self.groups[index].section.min(self.sections.len() - 1);
+        self.tiles[index].app_id = pin_id(&pin);
+        self.tiles[index].pin = Some(pin.clone());
+        let section = self.tiles[index].section.min(self.sections.len() - 1);
         self.sections[section].items.push(Item::App(pin));
         self.rebuild();
         Some(self.sections.clone())
@@ -152,7 +163,7 @@ impl Dock {
     /// the running apps, else it shrinks away. Returns the new sections to save.
     pub fn unpin(&mut self, index: usize) -> Option<Vec<Section>> {
         let id = self
-            .groups
+            .tiles
             .get(index)
             .filter(|g| g.pin.is_some())?
             .app_id
@@ -167,6 +178,7 @@ impl Dock {
         for section in &mut self.sections {
             section.items.retain(|item| match item {
                 Item::App(pin) => pin_id(pin) != app_id,
+                Item::Widget(_) => true,
             });
         }
     }
@@ -174,7 +186,7 @@ impl Dock {
     /// A pin for the running app at `index`. Prefers a shortcut left over from when it was
     /// pinned before (unpinning keeps it); else app ID + exe from its windows.
     pub(super) fn pin_from_running(&self, index: usize) -> Pin {
-        let g = &self.groups[index];
+        let g = &self.tiles[index];
         let aumid = (!is_path_id(&g.app_id)).then(|| g.app_id.clone());
         // Not in unit tests: they must not read the real pins folder.
         #[cfg(not(test))]

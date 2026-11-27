@@ -1,5 +1,5 @@
 //! Frames and the window: when to draw (`request_frame`), drawing one (`render_frame`),
-//! the clickable region, the window's size and place on screen, the clock tick.
+//! the clickable region, the window's size and place on screen, the clock and widget ticks.
 
 use super::*;
 
@@ -234,6 +234,51 @@ pub(super) fn refresh_quick() {
     }
     if changed {
         request_frame();
+    }
+}
+
+/// Widgets (4.2): update the ones that are due, redraw if one changed what it shows, and set
+/// the timer for the next. One timer for all widgets — the dock sleeps in between.
+///
+/// Paused while a fullscreen app hides the dock (no timer at all; the dock calls this again
+/// when it comes back). No widgets = no timer either.
+pub(super) fn tick_widgets(hwnd: HWND) {
+    if FULLSCREEN.get() {
+        unsafe {
+            let _ = KillTimer(Some(hwnd), WIDGET_TIMER);
+        }
+        return;
+    }
+    let now = Instant::now();
+    let Some((changed, next)) = DOCK.with(|d| Some(d.try_borrow_mut().ok()?.update_widgets(now)))
+    else {
+        // The dock is busy (we were re-entered mid-paint): try again in a moment.
+        unsafe { SetTimer(Some(hwnd), WIDGET_TIMER, 50, None) };
+        return;
+    };
+    if changed {
+        request_frame();
+    }
+    unsafe {
+        match next {
+            Some(next) => {
+                // Round up, so we never wake just before it's due.
+                let ms = next
+                    .saturating_duration_since(now)
+                    .as_micros()
+                    .div_ceil(1000) as u32;
+                SetCoalescableTimer(
+                    Some(hwnd),
+                    WIDGET_TIMER,
+                    ms.max(USER_TIMER_MINIMUM),
+                    None,
+                    WIDGET_TOLERANCE_MS,
+                );
+            }
+            None => {
+                let _ = KillTimer(Some(hwnd), WIDGET_TIMER);
+            }
+        }
     }
 }
 

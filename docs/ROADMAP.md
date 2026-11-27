@@ -94,7 +94,7 @@ Repo stays **private** until this milestone is done.
 
 ## Phase 4 — Sections & widget framework
 - ✅ 4.1 Layout model: dock → sections → items (apps or widgets), stored in config
-- ☐ 4.2 `Widget` trait: update cadence, measure, draw, click; shared low-rate scheduler
+- ✅ 4.2 `Widget` trait: update cadence, measure, draw, click; shared low-rate scheduler
 - ☐ 4.3 Section headers/dividers; collapse/expand a section
 - ☐ 4.4 Add/remove/reorder widgets and sections via right-click menu (pre-settings UI)
 - ☐ 4.5 Config hot reload (edit TOML → dock updates live)
@@ -574,3 +574,13 @@ Repo stays **private** until this milestone is done.
   taskbar ~1.35 s, dock 2.5–3.1 s; the extra second was ShellExecute itself — passing the verb "open"
   costs ~0.8 s before Windows even starts the app, no verb (= default action) ~0.2 s. Now null verb:
   dock 1.37–1.53 s, same as the taskbar. Budget 15.5 + 1.2 MB, idle CPU 0.04%, GPU 0%.
+- 2026-11-27 — 4.2 widgets: `src/widgets/` — `Widget` trait (every / update / width / draw / click),
+  shared drawing helpers (fonts, "label over value"), and the scheduler: one coalescable timer for all
+  widgets, set to the next one due; widgets due within 250 ms share a wake-up; a frame only when a
+  widget's text changes; paused while a fullscreen app hides the dock. First widget: CPU % (1 Hz,
+  GetSystemTimes; click → Task Manager). Dock: `AppGroup` → `Tile` (an app icon or a widget); widgets
+  get sections, dividers, slide in/out and drop targets for pins for free; they don't magnify and
+  always light up on hover (user). Config: `kind = "widget"`, `widget = "cpu"`; unknown names show a
+  "?" tile instead of breaking the file. User's config got a "System" section with the CPU widget.
+  Widgets aren't draggable yet (4.4 menu). 90 tests. Budget with the live CPU widget: 16.0–16.1 + 1.2
+  MB, idle CPU 0.04–0.06%, GPU ~0%, exe 0.99 MB.

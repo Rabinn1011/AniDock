@@ -1,5 +1,6 @@
-//! What's in the dock: sections and pins from the config, windows from the tracker, turned
-//! into icons (`rebuild`), and their animations pointed at the new state (`set_targets`, `tick`).
+//! What's in the dock: sections, pins and widgets from the config, windows from the tracker,
+//! turned into tiles (`rebuild`), and their animations pointed at the new state (`set_targets`,
+//! `tick`). Also the dock's side of the widget scheduler (`update_widgets`).
 
 use super::*;
 
@@ -27,16 +28,34 @@ impl Dock {
             .collect()
     }
 
-    /// Re-derive each section's pins from the icons' order (after a drag or a pin).
-    pub(super) fn sections_from_groups(&mut self) {
+    /// Re-derive each section's items from the tiles' order (after a drag or a pin).
+    pub(super) fn sections_from_tiles(&mut self) {
         for (s, section) in self.sections.iter_mut().enumerate() {
             section.items = self
-                .groups
+                .tiles
                 .iter()
                 .filter(|g| g.section == s && !g.leaving)
-                .filter_map(|g| g.pin.clone().map(Item::App))
+                .filter_map(|g| match (&g.pin, &g.widget) {
+                    (Some(pin), _) => Some(Item::App(pin.clone())),
+                    (None, Some(w)) => Some(Item::Widget(w.item.clone())),
+                    (None, None) => None, // a running app: not saved
+                })
                 .collect();
         }
+    }
+
+    /// Update the widgets that are due (see `widgets::run_due`). Returns whether one changed
+    /// what it shows (→ draw a frame) and when the next is due (`None` = no widgets).
+    pub fn update_widgets(
+        &mut self,
+        now: std::time::Instant,
+    ) -> (bool, Option<std::time::Instant>) {
+        let live = self
+            .tiles
+            .iter_mut()
+            .filter(|t| !t.leaving)
+            .filter_map(|t| t.widget.as_mut().map(|w| &mut w.live));
+        widgets::run_due(live, now)
     }
 
     pub fn set_magnification(&mut self, magnification: f32) {
@@ -68,30 +87,31 @@ impl Dock {
         }
     }
 
-    /// Rebuild the icon list (pins, then running apps) and note which app has focus.
+    /// Rebuild the tile list (pins and widgets, then running apps) and note which app has
+    /// focus.
     pub(super) fn rebuild(&mut self) -> Change {
         // (app, running?) per icon, to tell what kind of change happened.
-        let snapshot = |groups: &[AppGroup]| -> Vec<(String, bool)> {
-            groups
+        let snapshot = |tiles: &[Tile]| -> Vec<(String, bool)> {
+            tiles
                 .iter()
                 .map(|g| (g.app_id.clone(), !g.windows.is_empty()))
                 .collect()
         };
-        let before = snapshot(&self.groups);
+        let before = snapshot(&self.tiles);
         // Where each icon sat, to slide the ones that change places (below).
         let rest_before: Vec<(String, f32)> = self
-            .groups
+            .tiles
             .iter()
             .map(|g| (g.app_id.clone(), g.rest_left))
             .collect();
-        // `mem::take` moves the groups out (leaving an empty Vec) so we can rebuild the list
+        // `mem::take` moves the tiles out (leaving an empty Vec) so we can rebuild the list
         // while still reusing the old entries (and their loaded icons). Each keeps its old
         // position, so a closing app can shrink away where it was.
-        let mut old: Vec<(usize, AppGroup)> = std::mem::take(&mut self.groups)
+        let mut old: Vec<(usize, Tile)> = std::mem::take(&mut self.tiles)
             .into_iter()
             .enumerate()
             .collect();
-        let mut reuse = |app_id: &str| -> Option<AppGroup> {
+        let mut reuse = |app_id: &str| -> Option<Tile> {
             let i = old.iter().position(|(_, g)| g.app_id == app_id)?;
             let (_, mut g) = old.remove(i);
             g.windows.clear();
@@ -99,23 +119,39 @@ impl Dock {
             Some(g)
         };
 
-        // Pins, section by section.
+        // Pins and widgets, section by section.
+        let mut widget_names: Vec<&str> = Vec::new(); // to number repeats: cpu, cpu#2, ...
         for (s, section) in self.sections.iter().enumerate() {
-            for pin in section.pins() {
-                let app_id = pin_id(pin);
-                let mut group =
-                    reuse(&app_id).unwrap_or_else(|| AppGroup::new(app_id, pin.exe.clone(), None));
-                group.pin = Some(pin.clone());
-                group.section = s;
-                self.groups.push(group);
+            for item in &section.items {
+                let mut tile = match item {
+                    Item::App(pin) => {
+                        let app_id = pin_id(pin);
+                        let mut tile = reuse(&app_id)
+                            .unwrap_or_else(|| Tile::new(app_id, pin.exe.clone(), None));
+                        tile.pin = Some(pin.clone());
+                        tile
+                    }
+                    Item::Widget(w) => {
+                        widget_names.push(&w.widget);
+                        let n = widget_names.iter().filter(|&&n| n == w.widget).count();
+                        let id = match n {
+                            1 => format!("widget:{}", w.widget),
+                            n => format!("widget:{}#{n}", w.widget),
+                        };
+                        // Reused, a widget keeps its state (e.g. the CPU's last reading).
+                        reuse(&id).unwrap_or_else(|| Tile::widget(id, w))
+                    }
+                };
+                tile.section = s;
+                self.tiles.push(tile);
             }
         }
         // Each window goes to its pin, else to a running app's icon (made on first sight).
         let home = self.running_section();
-        let mut running: Vec<AppGroup> = Vec::new();
+        let mut running: Vec<Tile> = Vec::new();
         for win in &self.windows {
             let owner = self
-                .groups
+                .tiles
                 .iter_mut()
                 .chain(running.iter_mut())
                 .find(|g| g.owns(win));
@@ -124,7 +160,7 @@ impl Dock {
                 continue;
             }
             let mut group = reuse(&win.app_id)
-                .unwrap_or_else(|| AppGroup::new(win.app_id.clone(), win.exe_path.clone(), None));
+                .unwrap_or_else(|| Tile::new(win.app_id.clone(), win.exe_path.clone(), None));
             group.pin = None;
             group.section = home;
             group.windows.push(win.hwnd);
@@ -132,11 +168,11 @@ impl Dock {
         }
         // Running apps go at the end of their section, before the next section's pins.
         let at = self
-            .groups
+            .tiles
             .iter()
             .position(|g| g.section > home)
-            .unwrap_or(self.groups.len());
-        self.groups.splice(at..at, running);
+            .unwrap_or(self.tiles.len());
+        self.tiles.splice(at..at, running);
         // Whatever is left in `old` belongs to apps that closed. They stay a moment to shrink
         // away (`leaving`), back at their old position; once fully shrunk, the next update
         // drops them — and their GPU icons are freed when `old` goes out of scope here. (Rust
@@ -153,24 +189,24 @@ impl Dock {
             // stale handles would keep its "running" pill showing after the icon is gone.
             g.windows.clear();
             g.last_active = None;
-            let at = at.min(self.groups.len());
+            let at = at.min(self.tiles.len());
             // Keep the sections in order: one that ends up among another section's icons
             // (its neighbours moved) joins them, so no stray divider appears around it.
-            let before = at.checked_sub(1).map(|i| self.groups[i].section);
-            let after = self.groups.get(at).map(|n| n.section);
+            let before = at.checked_sub(1).map(|i| self.tiles[i].section);
+            let after = self.tiles.get(at).map(|n| n.section);
             g.section = g
                 .section
                 .max(before.unwrap_or(0))
                 .min(after.unwrap_or(usize::MAX));
-            self.groups.insert(at, g);
+            self.tiles.insert(at, g);
         }
         self.place_dragged();
 
         let focused_before = self.focused;
         let foreground = self.foreground;
         self.focused = foreground.and_then(|fg| {
-            let i = self.groups.iter().position(|g| g.windows.contains(&fg))?;
-            self.groups[i].last_active = Some(fg);
+            let i = self.tiles.iter().position(|g| g.windows.contains(&fg))?;
+            self.tiles[i].last_active = Some(fg);
             Some(i)
         });
         // Attention ends once the window has the focus (like Windows: clicking it, Alt+Tab,
@@ -182,7 +218,7 @@ impl Dock {
         // A bouncing app has answered once it has a new window, or (apps that reuse their
         // open window, e.g. Shift+click on Discord) once it takes focus.
         let focused = self.focused;
-        for (i, g) in self.groups.iter_mut().enumerate() {
+        for (i, g) in self.tiles.iter_mut().enumerate() {
             if let Some(b) = &mut g.bounce
                 && (g.windows.len() > b.windows_at_start
                     || (focused == Some(i) && !b.focused_at_start))
@@ -199,7 +235,7 @@ impl Dock {
         // anyone's rest spot at this instant — new icons start at zero width and closing
         // ones stay in place — so only real reorders slide.
         let mut slid = false;
-        for g in &mut self.groups {
+        for g in &mut self.tiles {
             if let Some((_, was)) = rest_before.iter().find(|(id, _)| *id == g.app_id) {
                 let jump = was - g.rest_left;
                 if jump.abs() > 0.01 {
@@ -212,7 +248,7 @@ impl Dock {
             self.place();
         }
 
-        let after = snapshot(&self.groups);
+        let after = snapshot(&self.tiles);
         let same_icons = after
             .iter()
             .map(|(id, _)| id)
@@ -237,8 +273,8 @@ impl Dock {
             .as_ref()
             .filter(|d| d.slot == Slot::Off)
             .map(|d| d.app_id.as_str());
-        for (i, g) in self.groups.iter_mut().enumerate() {
-            // New icons start at presence 0 (`AppGroup::new`), so they grow in.
+        for (i, g) in self.tiles.iter_mut().enumerate() {
+            // New icons start at presence 0 (`Tile::new`), so they grow in.
             let target = if g.leaving || off == Some(g.app_id.as_str()) {
                 0.0
             } else {
@@ -280,7 +316,7 @@ impl Dock {
         moving |= self.start_pill.step(dt);
         moving |= self.start_hover.step(dt);
         moving |= self.search_hover.step(dt);
-        for g in &mut self.groups {
+        for g in &mut self.tiles {
             moving |= g.presence.step(dt);
             moving |= g.pop.step(dt);
             moving |= g.shift.step(dt);

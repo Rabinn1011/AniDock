@@ -90,10 +90,12 @@ kiradock.exe  (always running, the dock)          src/
  │               the dock's looks per state
  ├─ anim/        springs, tweens, easing; dust.rs = hover-trail / poof particles
  │               (Phase 6: fixed-capacity particle pool + the anime effect library, see §8)
- ├─ ui/          what's on screen: dock/ (sections → items, magnification, drag, paint),
+ ├─ ui/          what's on screen: dock/ (sections → tiles = apps + widgets, magnification,
+ │               drag, paint),
  │               status/ (clock, quick buttons, tray chevron), preview/, ghost, menu, corner
  ├─ config.rs    user config (sections, pins, looks, behavior)
- ├─ widgets/     (Phase 4–5) Widget trait + built-ins (cpu, ram, net, disk, battery, media, ...)
+ ├─ widgets/     Widget trait, the shared scheduler (one timer for all), built-ins: cpu
+ │               (Phase 5: ram, net, disk, battery, media, ...); each is one dock tile
  └─ theme/       (Phase 6) theme tokens, loading, hot reload
  Rule of thumb: one folder per area; files stay under ~500 lines; tests in their own file(s).
 

@@ -53,22 +53,34 @@ impl Section {
         }
     }
 
-    /// The pinned apps in it, in order.
+    /// The pinned apps in it, in order (its widgets left out).
     pub fn pins(&self) -> impl Iterator<Item = &Pin> {
-        // Every item is an app for now; with widgets (4.2) this becomes a filter.
-        self.items.iter().map(|item| match item {
-            Item::App(pin) => pin,
+        // `filter_map` = keep only the items the closure returns `Some` for, unwrapped.
+        self.items.iter().filter_map(|item| match item {
+            Item::App(pin) => Some(pin),
+            Item::Widget(_) => None,
         })
     }
 }
 
 /// One thing in a section. `tag = "kind"` means the file says which kind it is in a `kind`
-/// key next to the item's own keys: `kind = "app"` + the pin's `name`, `shortcut`, ...
-/// Widgets (CPU, RAM, ...) join as more kinds in 4.2.
+/// key next to the item's own keys: `kind = "app"` + the pin's `name`, `shortcut`, ...;
+/// `kind = "widget"` + `widget = "cpu"`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Item {
     App(Pin),
+    Widget(WidgetItem),
+}
+
+/// A widget in a section (4.2): which one, by name (see `widgets::create` for the list).
+///
+/// The name is a plain string rather than one enum value per widget on purpose: a name this
+/// version doesn't know (a typo, or a config from a newer version) is skipped with a message
+/// instead of making the whole file fail to load — which would leave the dock without pins.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct WidgetItem {
+    pub widget: String,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -194,6 +206,7 @@ const HEADER: &str = "\
 #        `app_id` / `exe` are how running windows are matched to it. Dragging pins in the
 #        dock (reorder, across a divider, drag one off to unpin) and right-click → Pin / Unpin
 #        rewrite this file.
+#        kind = 'widget' is a widget: widget = 'cpu' (CPU usage; click it for Task Manager).
 
 ";
 
@@ -335,10 +348,13 @@ mod tests {
         config.sections.push(Section {
             name: "Tools".into(),
             running: false,
-            items: vec![],
+            items: vec![Item::Widget(WidgetItem {
+                widget: "cpu".into(),
+            })],
         });
         let text = toml::to_string_pretty(&config).unwrap();
         assert!(text.contains("[[section.item]]") && text.contains("kind = \"app\""));
+        assert!(text.contains("kind = \"widget\"") && text.contains("widget = \"cpu\""));
         assert!(!text.contains("pinned"));
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back.sections, config.sections);

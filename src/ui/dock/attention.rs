@@ -19,7 +19,7 @@ impl Dock {
             return false;
         }
         let Some(g) = self
-            .groups
+            .tiles
             .iter_mut()
             .find(|g| !g.leaving && g.windows.contains(&hwnd))
         else {

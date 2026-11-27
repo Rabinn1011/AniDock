@@ -6,9 +6,13 @@ use super::*;
 impl Dock {
     /// Lift the icon at `index` off the dock: the mouse (`x`, `y`, window coordinates) moved
     /// far enough with the button held. Returns false if it can't be dragged (an icon on its
-    /// way out).
+    /// way out, or a widget — moving those comes with their menu in 4.4).
     pub fn begin_drag(&mut self, index: usize, x: f32, y: f32) -> bool {
-        let Some(g) = self.groups.get(index).filter(|g| !g.leaving) else {
+        let Some(g) = self
+            .tiles
+            .get(index)
+            .filter(|g| !g.leaving && g.widget.is_none())
+        else {
             return false;
         };
         let Some((cx, cy, size)) = self.slot_center(&g.app_id) else {
@@ -17,9 +21,9 @@ impl Dock {
         let was_pinned = g.pin.is_some();
         let origin = if was_pinned {
             let section = g.section;
-            let at = self.groups[..index]
+            let at = self.tiles[..index]
                 .iter()
-                .filter(|g| g.pin.is_some() && g.section == section)
+                .filter(|g| g.is_item() && g.section == section)
                 .count();
             Slot::Pin { section, at }
         } else {
@@ -54,7 +58,7 @@ impl Dock {
     /// A copy of the dragged icon's pixels, for the drag window.
     pub fn drag_pixels(&self) -> Option<Pixels> {
         let drag = self.drag.as_ref()?;
-        let g = self.groups.iter().find(|g| g.app_id == drag.app_id)?;
+        let g = self.tiles.iter().find(|g| g.app_id == drag.app_id)?;
         g.pixels.clone()
     }
 
@@ -123,14 +127,15 @@ impl Dock {
         }
         let x = drag.x - self.bar_origin().0;
         let section = self.section_at(x);
-        // A pin goes wherever it's dropped (over a section's running apps: after its pins).
+        // A pin goes wherever it's dropped (over a section's running apps: after its pins and
+        // widgets).
         let at = self
-            .groups
+            .tiles
             .iter()
             .filter(|g| {
-                g.pin.is_some() && !g.leaving && g.section == section && g.app_id != drag.app_id
+                g.is_item() && !g.leaving && g.section == section && g.app_id != drag.app_id
             })
-            .filter(|g| g.rest_left + ICON * g.presence() / 2.0 < x)
+            .filter(|g| g.rest_left + g.width() * g.presence() / 2.0 < x)
             .count();
         Slot::Pin { section, at }
     }
@@ -138,12 +143,14 @@ impl Dock {
     /// Which section `x` (bar coordinates) is over, in the rest layout: sections meet at the
     /// middle of the divider between them; before the first / after the last = those.
     pub(super) fn section_at(&self, x: f32) -> usize {
-        let mut shown = self.groups.iter().filter(|g| !g.leaving);
+        let mut shown = self.tiles.iter().filter(|g| !g.leaving);
         let Some(first) = shown.next() else {
             return self.running_section();
         };
-        let (mut section, mut prev_end) =
-            (first.section, first.rest_left + ICON * first.presence());
+        let (mut section, mut prev_end) = (
+            first.section,
+            first.rest_left + first.width() * first.presence(),
+        );
         for g in shown {
             if g.section != section {
                 if x < (prev_end + g.rest_left) / 2.0 {
@@ -151,7 +158,7 @@ impl Dock {
                 }
                 section = g.section;
             }
-            prev_end = g.rest_left + ICON * g.presence();
+            prev_end = g.rest_left + g.width() * g.presence();
         }
         section
     }
@@ -162,7 +169,7 @@ impl Dock {
         let drag = self.drag.take()?;
         let before = self.sections.clone();
         let Some(i) = self
-            .groups
+            .tiles
             .iter()
             .position(|g| g.app_id == drag.app_id && !g.leaving)
         else {
@@ -181,12 +188,12 @@ impl Dock {
             Slot::Pin { .. } => {
                 // (Only pins get here: see `drag_slot`.) The dragged icon already sits at its slot (and in its section): the pins
                 // are in list order.
-                self.sections_from_groups();
+                self.sections_from_tiles();
             }
         }
         if let Some(icon) = &mut self.drag_icon {
             icon.phase = phase;
-            icon.app_id.clone_from(&self.groups[i].app_id);
+            icon.app_id.clone_from(&self.tiles[i].app_id);
             if phase == Phase::Poof {
                 icon.vanish.set_target(0.0);
                 self.poof.burst(icon.x.value(), icon.y.value());
@@ -216,29 +223,29 @@ impl Dock {
             return; // Home and Off: it stays where the rebuild put it
         };
         let Some(d) = self
-            .groups
+            .tiles
             .iter()
             .position(|g| g.app_id == drag.app_id && !g.leaving)
         else {
             return;
         };
-        let mut g = self.groups.remove(d);
+        let mut g = self.tiles.remove(d);
         g.section = section;
-        // Before the k-th of the section's other pins, or right after its last one, or (no
-        // pins there yet) at the start of the section.
-        let pins: Vec<usize> = (0..self.groups.len())
-            .filter(|&i| self.groups[i].pin.is_some() && self.groups[i].section == section)
+        // Before the k-th of the section's other items (pins, widgets), or right after its
+        // last one, or (none there yet) at the start of the section.
+        let items: Vec<usize> = (0..self.tiles.len())
+            .filter(|&i| self.tiles[i].is_item() && self.tiles[i].section == section)
             .collect();
-        let at = match (pins.get(k), pins.last()) {
+        let at = match (items.get(k), items.last()) {
             (Some(&i), _) => i,
             (None, Some(&last)) => last + 1,
             (None, None) => self
-                .groups
+                .tiles
                 .iter()
                 .position(|o| o.section >= section)
-                .unwrap_or(self.groups.len()),
+                .unwrap_or(self.tiles.len()),
         };
-        self.groups.insert(at, g);
+        self.tiles.insert(at, g);
     }
 
     /// Animate the lifted icon: fade while dragging, fly into its slot after a drop in the

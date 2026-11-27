@@ -20,6 +20,7 @@ mod config; // config.toml
 mod render; // GPU drawing + the dock's look (blur / tint)
 mod shell; // standing in for the Windows taskbar
 mod ui; // what's on screen: dock, status island, previews, menus
+mod widgets; // CPU and friends: the Widget trait, its scheduler, the built-in widgets
 
 use shell::{taskbar, watchdog};
 use windows::core::Result;

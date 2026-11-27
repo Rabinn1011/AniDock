@@ -12,7 +12,7 @@ fn dragging_a_pin_reorders_and_saves() {
     assert_eq!(ids(&dock), [r"c:\b.exe", r"c:\c.exe", r"c:\a.exe"]);
     settle(&mut dock);
     assert!(dock.drag_icon.is_none(), "landed");
-    assert!(dock.groups.iter().all(|g| g.shift.value() == 0.0));
+    assert!(dock.tiles.iter().all(|g| g.shift.value() == 0.0));
 }
 
 #[test]
@@ -24,7 +24,7 @@ fn neighbours_slide_instead_of_jumping() {
     // Past b's centre: b moves into a's old slot...
     let (bx, _) = icon_center(&dock, 1);
     dock.drag_to(bx + 5.0, y0);
-    assert_eq!(dock.groups[0].app_id, r"c:\b.exe");
+    assert_eq!(dock.tiles[0].app_id, r"c:\b.exe");
     // ...gliding from where it was drawn, not jumping.
     assert!((dock.shown[0].left - b_left).abs() < 0.5);
     for _ in 0..5 {
@@ -32,7 +32,7 @@ fn neighbours_slide_instead_of_jumping() {
     }
     let left = dock.shown[0].left;
     assert!(
-        left < b_left - 1.0 && left > dock.groups[0].rest_left,
+        left < b_left - 1.0 && left > dock.tiles[0].rest_left,
         "{left}"
     );
 }
@@ -108,9 +108,9 @@ fn unpinning_a_running_app_keeps_its_icon() {
     assert_eq!(pin_names(&saved.unwrap()), ["b"]);
     // Still open, so it's now a running app after the pins, growing back in.
     assert_eq!(ids(&dock), [r"c:\b.exe", r"c:\a.exe"]);
-    assert!(dock.groups[1].pin.is_none() && !dock.groups[1].leaving);
+    assert!(dock.tiles[1].pin.is_none() && !dock.tiles[1].leaving);
     settle(&mut dock);
-    assert_eq!(dock.groups[1].presence(), 1.0);
+    assert_eq!(dock.tiles[1].presence(), 1.0);
 }
 
 #[test]
@@ -121,7 +121,7 @@ fn dropping_a_running_app_among_the_pins_doesnt_pin_it() {
     assert!(drag_and_drop(&mut dock, 2, bx - 4.0, by).is_none());
     assert_eq!(pin_names(&dock.sections), ["a", "b"]);
     assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\b.exe", r"c:\x.exe"]);
-    assert!(dock.groups[2].pin.is_none());
+    assert!(dock.tiles[2].pin.is_none());
     assert_eq!(dock.drag_icon.as_ref().unwrap().phase, Phase::Land);
 }
 
