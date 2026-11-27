@@ -29,6 +29,7 @@ mod menu; // src/menu.rs
 mod pins; // src/pins.rs
 mod quick; // src/quick.rs
 mod render; // src/render.rs
+mod scene; // src/scene.rs
 mod status; // src/status.rs
 mod taskbar; // src/taskbar.rs
 mod tracker; // src/tracker.rs
@@ -61,7 +62,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcess, INFINITE, TerminateProcess,
 };
-use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
@@ -113,6 +114,8 @@ thread_local! {
     static DRAGGING: Cell<bool> = const { Cell::new(false) };
     /// A fullscreen app is in front: the dock is hidden (3.5).
     static FULLSCREEN: Cell<bool> = const { Cell::new(false) };
+    /// The window-moved hook, while a "Maximized window" look is set (see `watch_locations`).
+    static LOCATION_HOOK: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     /// A right-click menu is open (the dock has the focus on purpose).
     static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
     /// The drag window (ghost.rs), while a drag or its landing / poof plays.
@@ -198,6 +201,11 @@ const TASKBAR_FOCUS_TIMER: usize = 3;
 /// How long the hidden taskbar may keep the focus: Win+B / Win+X sequences pass through it
 /// on their way to the flyout or menu.
 const TASKBAR_FOCUS_GRACE_MS: u32 = 600;
+
+/// Timer ID: windows moved (maybe maximized / restored) — look at the screen once they've
+/// settled. Every move restarts it, so a burst of moves costs one check.
+const SCENE_TIMER: usize = 4;
+const SCENE_SETTLE_MS: u32 = 60;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -340,7 +348,9 @@ fn main() -> Result<()> {
             let mut dock = d.borrow_mut();
             dock.set_pins(config.pinned);
             dock.set_magnification(config.dock.magnification);
+            look::set_animate(animations_enabled());
             look::choose(config.dock.look);
+            look::set_overrides(config.dock.look_when);
             TRAIL_SETTING.store(config.dock.hover_trail, Ordering::SeqCst);
             dock.set_trail(config.dock.hover_trail && animations_enabled());
             STATUS.with(|s| {
@@ -369,6 +379,8 @@ fn main() -> Result<()> {
             }
         }
         TRACKER.with(|t| *t.borrow_mut() = Some(tracker));
+        update_scene();
+        watch_locations();
         tick_clock(hwnd);
         QUICK.with(|q| *q.borrow_mut() = Some(quick::Watchers::start(hwnd)));
         refresh_quick();
@@ -672,19 +684,39 @@ const CMD_UNPIN: u32 = 3;
 const CMD_CLOSE: u32 = 4;
 const CMD_EXIT: u32 = 100;
 const CMD_BOOT: u32 = 101;
-/// Appearance → look number i is CMD_LOOK + i.
+/// Appearance → Desktop → look number i is CMD_LOOK + i.
 const CMD_LOOK: u32 = 200;
+/// Appearance → state s (in `State::MENU` order) → CMD_STATE_LOOK + 10·s, + 0 = Don't change,
+/// + 1 + i = look i of `Look::ALL`.
+const CMD_STATE_LOOK: u32 = 300;
 
 /// The Kiradock menu (like TranslucentTB's tray menu: the dock's own settings; just Exit
 /// for now — "Open at boot", looks per state etc. join it in Phase 3). Opened from our tray
 /// icon, the bar's empty ends, and as a submenu of every icon's menu.
 fn kiradock_menu() -> windows::core::Result<menu::Menu> {
     let m = menu::Menu::new()?;
-    let looks = menu::Menu::new()?;
+    // Appearance: the desktop's look is the base; every state can have its own (3.7b).
+    let appearance = menu::Menu::new()?;
+    let desktop = menu::Menu::new()?;
     for (i, look) in look::Look::ALL.into_iter().enumerate() {
-        looks.check_item(CMD_LOOK + i as u32, look.label(), look == look::chosen());
+        desktop.check_item(CMD_LOOK + i as u32, look.label(), look == look::chosen());
     }
-    m.submenu("Appearance", looks);
+    appearance.submenu("Desktop", desktop);
+    appearance.separator();
+    let overrides = look::overrides();
+    for (s, state) in look::State::MENU.into_iter().enumerate() {
+        let base = CMD_STATE_LOOK + 10 * s as u32;
+        let picked = overrides.get(state);
+        let sub = menu::Menu::new()?;
+        sub.check_item(base, "Don't change", picked.is_none());
+        sub.separator();
+        for &look in state.looks() {
+            let i = look::Look::ALL.iter().position(|&l| l == look).unwrap_or(0);
+            sub.check_item(base + 1 + i as u32, look.label(), picked == Some(look));
+        }
+        appearance.submenu(state.label(), sub);
+    }
+    m.submenu("Appearance", appearance);
     m.check_item(CMD_BOOT, "Open at boot", autostart::enabled());
     m.separator();
     m.item(CMD_EXIT, "Exit");
@@ -700,6 +732,20 @@ fn kiradock_command(picked: Option<u32>) {
             let chosen = look::Look::ALL[(cmd - CMD_LOOK) as usize];
             look::choose(chosen);
             config::save_look(chosen);
+            request_frame();
+        }
+        Some(cmd)
+            if (CMD_STATE_LOOK..CMD_STATE_LOOK + 10 * look::State::MENU.len() as u32)
+                .contains(&cmd) =>
+        {
+            let state = look::State::MENU[((cmd - CMD_STATE_LOOK) / 10) as usize];
+            let pick = (cmd - CMD_STATE_LOOK) % 10;
+            let look = pick
+                .checked_sub(1) // 0 = Don't change
+                .and_then(|i| look::Look::ALL.get(i as usize).copied());
+            look::choose_for(state, look);
+            config::save_overrides(look::overrides());
+            watch_locations();
             request_frame();
         }
         _ => {}
@@ -950,6 +996,11 @@ fn watch_window_changes() {
         (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
         (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
         (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+        // Minimized / restored, or dragged somewhere (maybe to another monitor, or snapped
+        // maximized): the dock's look may depend on it (3.7b).
+        // (Two hooks: the IDs in between are scrolling, dialogs etc. — too chatty.)
+        (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+        (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
     ];
     for (first, last) in events {
         let hook = unsafe {
@@ -998,11 +1049,25 @@ unsafe extern "system" fn on_window_event(
         }
         return;
     }
+    if matches!(
+        event,
+        EVENT_SYSTEM_MOVESIZEEND | EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND
+    ) {
+        request_rescan(); // rare (one per user action); the re-scan looks at the scene too
+        return;
+    }
     // Whole top-level windows only, not parts inside them (buttons, text, ...).
     if id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32 {
         return;
     }
     if unsafe { GetAncestor(hwnd, GA_ROOT) } != hwnd {
+        return;
+    }
+    if event == EVENT_OBJECT_LOCATIONCHANGE {
+        // A window moved or changed size (maximize / restore have no event of their own).
+        // Look once things have settled.
+        let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+        unsafe { SetTimer(Some(main), SCENE_TIMER, SCENE_SETTLE_MS, None) };
         return;
     }
     let tracked = TRACKER.with(|t| {
@@ -1028,6 +1093,55 @@ fn is_taskbar(hwnd: HWND) -> bool {
     let n = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
     let class = String::from_utf16_lossy(&class[..n]);
     class == "Shell_TrayWnd" || class == "Shell_SecondaryTrayWnd"
+}
+
+/// Watch window moves only while a "Maximized window" look is set: maximizing a window has no
+/// event of its own, only "window moved", and that event fires for every mouse movement too
+/// (the cursor counts as a moving object). Without such a look we don't need to know.
+fn watch_locations() {
+    let wanted = look::overrides().get(look::State::Maximized).is_some();
+    let hook = LOCATION_HOOK.get();
+    if wanted == hook.is_some() {
+        return;
+    }
+    unsafe {
+        match hook {
+            Some(hook) => {
+                let _ = UnhookWinEvent(hook);
+                LOCATION_HOOK.set(None);
+            }
+            None => {
+                let hook = SetWinEventHook(
+                    EVENT_OBJECT_LOCATIONCHANGE,
+                    EVENT_OBJECT_LOCATIONCHANGE,
+                    None,
+                    Some(on_window_event),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                );
+                if hook.is_invalid() {
+                    eprintln!("window-moved hook failed; maximize changes show on next focus");
+                } else {
+                    LOCATION_HOOK.set(Some(hook));
+                }
+            }
+        }
+    }
+    if cfg!(debug_assertions) {
+        eprintln!("{} watching window moves: {wanted}", log_time());
+    }
+}
+
+/// Look at what's on screen and switch the dock's look if it calls for another (3.7b).
+fn update_scene() {
+    let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    let scene = TRACKER.with(|t| Some(scene::now(t.try_borrow().ok()?.as_ref()?, main)));
+    if let Some(scene) = scene
+        && look::set_scene(scene)
+    {
+        request_frame();
+    }
 }
 
 /// Step aside while a fullscreen app is in front on our monitor (hide the dock and the
@@ -1130,6 +1244,7 @@ fn resync() -> bool {
     });
     // Focus changes come through here: has a fullscreen app come to the front, or left it?
     check_fullscreen(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _));
+    update_scene();
     // The window doesn't change size with the icons (it spans the monitor), so a different
     // set of apps is just a redraw (which also updates the region).
     if change != Change::None {
@@ -1177,6 +1292,7 @@ fn render_frame() {
             let mut dock = d.try_borrow_mut().ok()?;
             dock.set_surface(renderer.size());
             let mut moving = dock.tick(dt);
+            moving |= look::tick(dt); // fading from one look to another
             STATUS.with(|s| {
                 let mut status = s.try_borrow_mut().ok()?;
                 status.set_surface(renderer.size());
@@ -1186,8 +1302,9 @@ fn render_frame() {
                 update_region(&dock, &status);
                 // The blur under the bar and the island (Acrylic / Mica), in step with them.
                 let shapes = [Some(dock.bar_rect()), Some(status.rect())];
-                let blur = look::current().blur();
-                if let Err(e) = renderer.set_backdrops(blur, shapes, dock::BAR_RADIUS) {
+                let style = look::style();
+                let (blur, opacity) = (style.blur, style.blur_opacity);
+                if let Err(e) = renderer.set_backdrops(blur, opacity, shapes, dock::BAR_RADIUS) {
                     eprintln!("backdrop failed: {e}");
                 }
                 Some(())
@@ -1331,6 +1448,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Visual effects). Cheap to re-check whatever it was.
             WM_SETTINGCHANGE => {
                 menu::follow_dark_mode(); // maybe the app colour mode (light/dark) changed
+                look::set_animate(animations_enabled());
                 trayicon::refresh(hwnd); // maybe the Windows mode (light/dark) changed
                 if look::refresh() {
                     request_frame(); // transparency effects switched: blur on/off
@@ -1414,6 +1532,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     }
                     winops::hand_focus_away(&[]);
                 }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == SCENE_TIMER => {
+                let _ = KillTimer(Some(hwnd), SCENE_TIMER);
+                update_scene();
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == CLOCK_TIMER => {

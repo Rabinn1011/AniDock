@@ -306,10 +306,10 @@ impl Status {
                 radiusX: 18.0,
                 radiusY: 18.0,
             };
-            let look = crate::look::current();
-            brush.SetColor(&look.fill());
+            let look = crate::look::style();
+            brush.SetColor(&look.fill);
             dc.FillRoundedRectangle(&island, &brush);
-            brush.SetColor(&look.outline());
+            brush.SetColor(&look.outline);
             dc.DrawRoundedRectangle(&island, &brush, 1.0, None);
 
             // Hover-trail dust: on the island, behind the highlights and icons (as on the dock).

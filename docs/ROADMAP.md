@@ -60,7 +60,7 @@ in the phase's "Budget check" line.
   optionally tray icons shown inline in the dock.
 - ✅ 3.5 Fullscreen detection: dock steps aside for games/video (`ABN_FULLSCREENAPP`)
 - ✅ 3.6 Start with Windows toggle ("Open at boot" in the Kiradock menu); single-instance guard
-- ◐ 3.7 Dock look per state (like TranslucentTB's feature set — our own implementation, no GPL code):
+- ✅ 3.7 Dock look per state (like TranslucentTB's feature set — our own implementation, no GPL code):
   desktop / visible window / maximized window / Start / Search / Task View opened / battery saver,
   each × clear / tinted (colour) / opaque, chosen in the Kiradock menu. Spike first: blur & acrylic
   behind our DirectComposition bar (composition backdrop brush vs. undocumented accent policy) —
@@ -68,7 +68,7 @@ in the phase's "Budget check" line.
   are one SearchHost.exe panel (both titled "Search") — "Start vs Search opened" needs another signal.
   - ✅ 3.7a Looks: Acrylic (blur behind) / Mica (blurred wallpaper) / Tinted / Clear / Opaque, picked in
     Kiradock menu → Appearance; renderer moved to Windows.UI.Composition for the blur.
-  - ☐ 3.7b Per-state: detect desktop / visible window / maximized / Start-Search / Task View / energy
+  - ✅ 3.7b Per-state: detect desktop / visible window / maximized / Start-Search / Task View / energy
     saver, and a look per state.
 - ☐ 3.8 Window previews on hover: live thumbnails of an app's windows (DWM thumbnails), click to
   switch (user wants Windows taskbar parity — "don't take away useful features").
@@ -473,3 +473,19 @@ Repo stays **private** until this milestone is done.
   the link and "Wi-Fi not connected" fell back to full signal. Now a link counts only if it's up and connected
   (`OperStatus` / `MediaConnectState`), and Wi-Fi the WLAN service calls disconnected = no network. User
   re-tested: off → red cross, on → bars back. 54 unit tests. Drawing / read-path only: no idle cost.
+- 2026-11-27 — 3.7b done. **User decisions:** the Desktop look is the base, every other state overrides it
+  or says "Don't change" (the default for all, so nothing changes until opted in); a short fade between looks.
+  Kiradock menu → Appearance → Desktop / Window open / Maximized window / Start / Search open / Task View /
+  Energy saver (no blurred looks offered there: blur is off in energy saver); saved as `[dock.look_when]`.
+  Highest state that applies *and* has a look wins: energy saver > Task View > Start/Search > maximized >
+  window open > desktop (`look::resolve`). **Detection** (`src/scene.rs`, from scratch each time): window
+  open / maximized = a tracked window on the dock's monitor that isn't minimized (`IsZoomed`); Start/Search =
+  the tracker's existing SearchHost check; Task View = foreground `XamlExplorerHostIslandWindow` titled "Task
+  View" (Alt+Tab is the same class, titled differently; title is translated — 8.4). Re-checked on focus
+  changes / re-scans, plus new WinEvent hooks for minimize start/end and drag end. Maximize/restore has no
+  event of its own, only `EVENT_OBJECT_LOCATIONCHANGE`, which also fires for every cursor move → hooked only
+  while a Maximized look is set, debounced by a 60 ms timer. Measured (release, ~500 scripted moves/s for
+  10 s): under the 15.6 ms CPU-time resolution either way, hook on or off. **Fade:** 150 ms ease-out mix of
+  fill/outline colours and the blur layer's opacity (`SpriteVisual::SetOpacity`), ~10 frames then idle; mid-
+  fade changes start from what's on screen; instant when "Animation effects" is off. User tested every state:
+  "everything works flawlessly". Budget 14.6 + 1.1 MB, idle CPU 0.04%, GPU 0%, exe 0.83 MB. 58 unit tests.

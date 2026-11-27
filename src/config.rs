@@ -38,6 +38,9 @@ pub struct DockSettings {
     /// How the bar is filled (3.7): acrylic / mica / tinted / clear / opaque.
     #[serde(default)]
     pub look: crate::look::Look,
+    /// Looks per state (3.7b), `[dock.look_when]`: a state left out keeps `look`.
+    #[serde(default)]
+    pub look_when: crate::look::Overrides,
 }
 
 // serde's `default = "..."` needs a function name, not a value.
@@ -57,6 +60,7 @@ impl Default for DockSettings {
             magnification: default_magnification(),
             hover_trail: yes(),
             look: Default::default(),
+            look_when: Default::default(),
         }
     }
 }
@@ -111,6 +115,8 @@ const HEADER: &str = "\
 #        hover_trail = dust clouds behind the mouse when sweeping across the dock (true/false).
 #        look = 'acrylic' (blur behind), 'mica' (blurred wallpaper), 'tinted', 'clear' or
 #        'opaque' — also in the Kiradock menu → Appearance.
+# [dock.look_when] a different look while: window_open, maximized, start_search, task_view,
+#        energy_saver (e.g. maximized = 'opaque'). Left out = same as `look`.
 #
 # [[pinned]] entries are shown first in the dock, in this order. Each needs a `name` and a
 # `shortcut` (a .lnk in the pins folder next to this file) or an `exe`. `app_id` / `exe` are
@@ -158,6 +164,11 @@ pub fn save_pins(pinned: &[Pin]) {
 /// Save the dock's look (picked in the Kiradock menu).
 pub fn save_look(look: crate::look::Look) {
     modify(|config| config.dock.look = look);
+}
+
+/// Save the per-state looks.
+pub fn save_overrides(overrides: crate::look::Overrides) {
+    modify(|config| config.dock.look_when = overrides);
 }
 
 /// Read the config file, change it with `change`, write it back. If the file has an error,

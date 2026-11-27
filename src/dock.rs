@@ -1477,10 +1477,10 @@ impl Dock {
             };
             // Fill and edge from the dock's look (3.7; Acrylic/Mica: the blur is underneath,
             // put there by the renderer at `bar_rect`).
-            let look = crate::look::current();
-            brush.SetColor(&look.fill());
+            let look = crate::look::style();
+            brush.SetColor(&look.fill);
             dc.FillRoundedRectangle(&bar, &brush);
-            brush.SetColor(&look.outline());
+            brush.SetColor(&look.outline);
             dc.DrawRoundedRectangle(&bar, &brush, 1.0, None);
 
             let (mut dpi, mut _dpi_y) = (96.0, 96.0);

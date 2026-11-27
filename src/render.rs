@@ -63,6 +63,8 @@ pub struct Renderer {
     behind: CompositionBackdropBrush,
     wallpaper: Option<CompositionBackdropBrush>,
     blur: Option<Blur>,
+    /// How strongly the blur layers show (fading between looks, 3.7b).
+    blur_opacity: f32,
     // Not used after setup, but they must stay alive or the window goes blank.
     // (A leading `_` tells Rust "I know this field is never read".)
     _queue: windows::System::DispatcherQueueController,
@@ -207,6 +209,7 @@ impl Renderer {
                 behind,
                 wallpaper,
                 blur: None,
+                blur_opacity: 1.0,
                 _queue: queue,
                 _compositor: compositor,
                 _target: target,
@@ -275,15 +278,17 @@ impl Renderer {
         blur == Blur::Behind || self.wallpaper.is_some()
     }
 
-    /// Place the blur layers: which blur (`None` = no blur), and one rounded rectangle per
-    /// layer (logical px, window coordinates; `None` = hide that layer). Only changes are
-    /// passed on to the compositor.
+    /// Place the blur layers: which blur (`None` = no blur) and how strongly (0..1), and one
+    /// rounded rectangle per layer (logical px, window coordinates; `None` = hide that layer).
+    /// Only changes are passed on to the compositor.
     pub fn set_backdrops(
         &mut self,
         blur: Option<Blur>,
+        opacity: f32,
         shapes: [Option<D2D_RECT_F>; 2],
         radius: f32,
     ) -> Result<()> {
+        let blur = blur.filter(|_| opacity > 0.0);
         let brush = match blur {
             Some(Blur::Behind) => Some(&self.behind),
             Some(Blur::Wallpaper) => self.wallpaper.as_ref(),
@@ -300,6 +305,12 @@ impl Renderer {
             self.blur = blur;
             for backdrop in &self.backdrops {
                 backdrop.sprite.SetBrush(brush.as_ref())?;
+            }
+        }
+        if opacity != self.blur_opacity {
+            self.blur_opacity = opacity;
+            for backdrop in &self.backdrops {
+                backdrop.sprite.SetOpacity(opacity)?;
             }
         }
         let k = self.dpi / 96.0; // composition works in physical pixels
