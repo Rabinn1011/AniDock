@@ -14,18 +14,29 @@
 
 mod anim; // src/anim.rs
 mod appbar; // src/appbar.rs
+mod autostart; // src/autostart.rs
 mod config; // src/config.rs
+mod corner; // src/corner.rs
 mod debug_overlay; // src/debug_overlay.rs
 mod dock; // src/dock.rs
 mod edge_guard; // src/edge_guard.rs
+mod fullscreen; // src/fullscreen.rs
 mod fx; // src/fx.rs
 mod ghost; // src/ghost.rs
 mod icons; // src/icons.rs
+mod jumplist; // src/jumplist.rs
+mod look; // src/look.rs
 mod menu; // src/menu.rs
 mod pins; // src/pins.rs
+mod preview; // src/preview.rs
+mod quick; // src/quick.rs
 mod render; // src/render.rs
+mod scene; // src/scene.rs
+mod status; // src/status.rs
 mod taskbar; // src/taskbar.rs
 mod tracker; // src/tracker.rs
+mod tray; // src/tray.rs
+mod trayicon; // src/trayicon.rs
 mod watchdog; // src/watchdog.rs
 mod winops; // src/winops.rs
 
@@ -37,29 +48,38 @@ use dock::{Change, Dock};
 use render::Renderer;
 use tracker::Tracker;
 use windows::Win32::Foundation::{
-    HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
+    ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0,
+    WAIT_TIMEOUT, WPARAM,
 };
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRectRgn, DeleteObject, MONITOR_DEFAULTTONULL, MonitorFromRect, RGN_OR,
+    SetWindowRgn,
+};
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
 };
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{GetCurrentProcess, INFINITE, TerminateProcess};
-use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows::Win32::System::Threading::{
+    CreateMutexW, GetCurrentProcess, INFINITE, TerminateProcess,
+};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    GetAsyncKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VIRTUAL_KEY, VK_A, VK_LBUTTON, VK_LWIN, VK_N, VK_X,
 };
-use windows::Win32::UI::Shell::ABN_POSCHANGED;
+use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Result, w};
 
-/// Gap above and below the bar inside the reserved strip (logical pixels). Bar height and
-/// headroom live in dock.rs.
-const GAP: i32 = 4;
+/// Gap above and below the bar inside the reserved strip (logical pixels): maximized windows
+/// stop just above the bar, and the bar sits just off the screen edge (user tried 4/4, 0/0,
+/// 0/2 and picked 1/1). Bar height and headroom live in dock.rs.
+const GAP: i32 = 1;
 
 // The window procedure is a plain function Windows calls, so it can't receive our state as an
 // argument. Thread-locals are the simple way to share it: only the UI thread touches them.
@@ -68,6 +88,14 @@ thread_local! {
     static RENDERER: RefCell<Option<Renderer>> = const { RefCell::new(None) };
     static TRACKER: RefCell<Option<Tracker>> = const { RefCell::new(None) };
     static DOCK: RefCell<Dock> = RefCell::new(Dock::default());
+    /// The status island in the bottom-right corner: clock and date (3.2).
+    static STATUS: RefCell<status::Status> = RefCell::new(status::Status::default());
+    /// The left button went down on this part of the status island.
+    static PRESSED_STATUS: Cell<Option<status::Part>> = const { Cell::new(None) };
+    /// The hidden-icons flyout was open when the `^` was pressed (then the click closes it).
+    static TRAY_WAS_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// Network / volume / battery watchers for the island's quick icons (3.3).
+    static QUICK: RefCell<Option<quick::Watchers>> = const { RefCell::new(None) };
     /// Guards against re-entering layout: talking to the shell can deliver messages to us
     /// while we're still in the middle of positioning.
     static IN_LAYOUT: Cell<bool> = const { Cell::new(false) };
@@ -77,17 +105,31 @@ thread_local! {
     static TRACKING_MOUSE: Cell<bool> = const { Cell::new(false) };
     /// Icon the left button went down on; the click only counts if it comes up on the same one.
     static PRESSED: Cell<Option<usize>> = const { Cell::new(None) };
+    /// The left button went down on the Start button or Search pill (the keys it presses) —
+    /// and whether Start/Search was open then (clicking our dock may close it on its own;
+    /// then we mustn't reopen it).
+    static PRESSED_SHELL: Cell<Option<&'static [VIRTUAL_KEY]>> = const { Cell::new(None) };
+    static START_WAS_OPEN: Cell<bool> = const { Cell::new(false) };
     /// Where it went down (physical px in our window): moving past the drag threshold from
     /// there turns the press into a drag.
     static PRESS_AT: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     /// An icon is being dragged (we hold the mouse capture).
     static DRAGGING: Cell<bool> = const { Cell::new(false) };
+    /// A fullscreen app is in front: the dock is hidden (3.5).
+    static FULLSCREEN: Cell<bool> = const { Cell::new(false) };
+    /// The app whose icon is under the mouse (for the hover preview, 3.8).
+    static HOVER_APP: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The click that closed an icon's menu (on that same icon): when it was, so the press
+    /// that follows is ignored (see `show_menu`).
+    static SWALLOW_PRESS: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The window-moved hook, while a "Maximized window" look is set (see `watch_locations`).
+    static LOCATION_HOOK: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     /// A right-click menu is open (the dock has the focus on purpose).
     static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
     /// The drag window (ghost.rs), while a drag or its landing / poof plays.
     static GHOST: RefCell<Option<ghost::Ghost>> = const { RefCell::new(None) };
     /// The window region last set (physical px), to skip setting an identical one.
-    static LAST_REGION: Cell<Option<RECT>> = const { Cell::new(None) };
+    static LAST_REGION: Cell<Option<(RECT, RECT)>> = const { Cell::new(None) };
     /// Something changed: draw a frame at the next opportunity.
     static NEEDS_FRAME: Cell<bool> = const { Cell::new(false) };
     /// An animation is running: keep drawing a frame per screen refresh until it settles.
@@ -159,6 +201,31 @@ const RELAYOUT_LATER_MSG: u32 = WM_APP + 3;
 #[cfg(debug_assertions)]
 const TEST_PANIC_TIMER: usize = 1;
 
+/// Timer ID for the clock: fires just after each minute turns (re-armed every time).
+const CLOCK_TIMER: usize = 2;
+
+/// Timer ID: the hidden taskbar got the focus a moment ago — check whether it still has it.
+const TASKBAR_FOCUS_TIMER: usize = 3;
+/// How long the hidden taskbar may keep the focus: Win+B / Win+X sequences pass through it
+/// on their way to the flyout or menu.
+const TASKBAR_FOCUS_GRACE_MS: u32 = 600;
+
+/// Timer ID: windows moved (maybe maximized / restored) — look at the screen once they've
+/// settled. Every move restarts it, so a burst of moves costs one check.
+const SCENE_TIMER: usize = 4;
+/// Timer ID: draws frames while a menu is open (see `settle_for_menu`).
+const MENU_FRAME_TIMER: usize = 5;
+/// Timer ID (3.10): a flashing window went "off" — if it hasn't flashed "on" again by the time
+/// this fires, it stopped flashing (see `Dock::flash_maybe_off`). Windows blinks every
+/// ~530 ms (the caret blink time), so 700 ms is past one blink without feeling laggy.
+const FLASH_OFF_TIMER: usize = 6;
+const FLASH_OFF_MS: u32 = 700;
+
+/// Shell hook codes (wParam of the "SHELLHOOK" message) for flashing (3.10): `HSHELL_FLASH`
+/// = `HSHELL_REDRAW | HSHELL_HIGHBIT` (the `windows` crate only has the parts).
+const HSHELL_FLASH: usize = (HSHELL_REDRAW | HSHELL_HIGHBIT) as usize;
+const SCENE_SETTLE_MS: u32 = 60;
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--restore-taskbar") {
@@ -173,6 +240,16 @@ fn main() -> Result<()> {
         if let Some(pid) = args.get(i + 1).and_then(|p| p.parse().ok()) {
             watchdog::run(pid);
         }
+        return Ok(());
+    }
+    // One dock at a time (3.6): a second copy would stack a second bar on the edge. A named
+    // mutex is Windows' usual "am I already running?" check — creating one that exists still
+    // succeeds but reports ERROR_ALREADY_EXISTS. Windows frees it when we exit (crash
+    // included), so a stale one can't block the next start. `Local\` = this sign-in session.
+    // The handle is never closed: it has to live as long as the process.
+    let _single = unsafe { CreateMutexW(None, false, w!(r"Local\Kiradock.Dock")) };
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        println!("Kiradock is already running.");
         return Ok(());
     }
     // Default: hide the taskbar completely. Auto-hide alone lets Windows pop the taskbar up
@@ -198,6 +275,7 @@ fn main() -> Result<()> {
         let raw = MAIN_HWND.load(Ordering::SeqCst);
         if raw != 0 {
             appbar::unregister(HWND(raw as *mut _));
+            trayicon::remove(HWND(raw as *mut _));
         }
         default_hook(info);
         unsafe {
@@ -271,6 +349,9 @@ fn main() -> Result<()> {
         {
             eprintln!("edge guard failed ({e}); taskbar may pop up at the screen edge");
         }
+        if let Err(e) = corner::create(hwnd) {
+            eprintln!("show-desktop corner failed: {e}");
+        }
 
         if !appbar::register(hwnd) {
             let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
@@ -286,8 +367,15 @@ fn main() -> Result<()> {
             let mut dock = d.borrow_mut();
             dock.set_pins(config.pinned);
             dock.set_magnification(config.dock.magnification);
+            look::set_animate(animations_enabled());
+            look::choose(config.dock.look);
+            look::set_overrides(config.dock.look_when);
             TRAIL_SETTING.store(config.dock.hover_trail, Ordering::SeqCst);
             dock.set_trail(config.dock.hover_trail && animations_enabled());
+            STATUS.with(|s| {
+                s.borrow_mut()
+                    .set_trail(config.dock.hover_trail && animations_enabled())
+            });
             dock.update(&tracker);
         });
 
@@ -295,10 +383,12 @@ fn main() -> Result<()> {
         let dpi = GetDpiForWindow(hwnd);
         let (width, height, _) = layout(hwnd, dpi)?;
         let renderer = Renderer::new(hwnd, width as u32, height as u32, dpi as f32)?;
+        look::set_wallpaper_supported(renderer.supports(look::Blur::Wallpaper));
         RENDERER.with(|r| *r.borrow_mut() = Some(renderer));
         request_frame();
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        trayicon::add(hwnd);
 
         // The overlay is a dev tool, so failing to create it shouldn't stop the dock.
         if args.iter().any(|a| a == "--debug-windows") {
@@ -308,6 +398,12 @@ fn main() -> Result<()> {
             }
         }
         TRACKER.with(|t| *t.borrow_mut() = Some(tracker));
+        update_scene();
+        watch_locations();
+        preview::set_source(preview_facts);
+        tick_clock(hwnd);
+        QUICK.with(|q| *q.borrow_mut() = Some(quick::Watchers::start(hwnd)));
+        refresh_quick();
         #[cfg(debug_assertions)]
         if args.iter().any(|a| a == "--test-panic") {
             SetTimer(Some(hwnd), TEST_PANIC_TIMER, 2000, None);
@@ -432,6 +528,12 @@ fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
     // The guard fills the gap under the bar, full width, down to the screen edge.
     edge_guard::place(RECT {
         top: bar_bottom,
+        ..strip
+    });
+    // Show-desktop sliver in the bottom-right corner, the strip's full height (placed after
+    // the guard, so it's on top of it).
+    corner::place(RECT {
+        left: strip.right - scale(corner::WIDTH),
         ..strip
     });
     Ok((width, height, moved))
@@ -601,18 +703,98 @@ const CMD_PIN: u32 = 2;
 const CMD_UNPIN: u32 = 3;
 const CMD_CLOSE: u32 = 4;
 const CMD_EXIT: u32 = 100;
+const CMD_BOOT: u32 = 101;
+/// Jump-list entry number i (3.9) is CMD_JUMP + i.
+const CMD_JUMP: u32 = 1000;
+/// Appearance → Desktop → look number i is CMD_LOOK + i.
+const CMD_LOOK: u32 = 200;
+/// Appearance → state s (in `State::MENU` order) → CMD_STATE_LOOK + 10·s, + 0 = Don't change,
+/// + 1 + i = look i of `Look::ALL`.
+const CMD_STATE_LOOK: u32 = 300;
 
 /// The Kiradock menu (like TranslucentTB's tray menu: the dock's own settings; just Exit
-/// for now — "Open at boot", looks per state etc. join it in Phase 3).
+/// for now — "Open at boot", looks per state etc. join it in Phase 3). Opened from our tray
+/// icon, the bar's empty ends, and as a submenu of every icon's menu.
 fn kiradock_menu() -> windows::core::Result<menu::Menu> {
-    let m = menu::Menu::new()?;
+    let mut m = menu::Menu::new()?;
+    // Appearance: the desktop's look is the base; every state can have its own (3.7b).
+    let mut appearance = menu::Menu::new()?;
+    let desktop = menu::Menu::new()?;
+    for (i, look) in look::Look::ALL.into_iter().enumerate() {
+        desktop.check_item(CMD_LOOK + i as u32, look.label(), look == look::chosen());
+    }
+    appearance.submenu("Desktop", desktop);
+    appearance.separator();
+    let overrides = look::overrides();
+    for (s, state) in look::State::MENU.into_iter().enumerate() {
+        let base = CMD_STATE_LOOK + 10 * s as u32;
+        let picked = overrides.get(state);
+        let sub = menu::Menu::new()?;
+        sub.check_item(base, "Don't change", picked.is_none());
+        sub.separator();
+        for &look in state.looks() {
+            let i = look::Look::ALL.iter().position(|&l| l == look).unwrap_or(0);
+            sub.check_item(base + 1 + i as u32, look.label(), picked == Some(look));
+        }
+        appearance.submenu(state.label(), sub);
+    }
+    m.submenu("Appearance", appearance);
+    m.check_item(CMD_BOOT, "Open at boot", autostart::enabled());
+    m.separator();
     m.item(CMD_EXIT, "Exit");
     Ok(m)
 }
 
-/// The menu for one icon: launch, pin/unpin, close, then the Kiradock submenu.
-fn icon_menu(facts: &dock::MenuFacts) -> windows::core::Result<menu::Menu> {
-    let m = menu::Menu::new()?;
+/// Settings picked in the Kiradock menu (wherever it was opened from). Exit is handled by the
+/// callers (they must stop touching the dock afterwards).
+fn kiradock_command(picked: Option<u32>) {
+    match picked {
+        Some(CMD_BOOT) => autostart::set(!autostart::enabled()),
+        Some(cmd) if (CMD_LOOK..CMD_LOOK + look::Look::ALL.len() as u32).contains(&cmd) => {
+            let chosen = look::Look::ALL[(cmd - CMD_LOOK) as usize];
+            look::choose(chosen);
+            config::save_look(chosen);
+            request_frame();
+        }
+        Some(cmd)
+            if (CMD_STATE_LOOK..CMD_STATE_LOOK + 10 * look::State::MENU.len() as u32)
+                .contains(&cmd) =>
+        {
+            let state = look::State::MENU[((cmd - CMD_STATE_LOOK) / 10) as usize];
+            let pick = (cmd - CMD_STATE_LOOK) % 10;
+            let look = pick
+                .checked_sub(1) // 0 = Don't change
+                .and_then(|i| look::Look::ALL.get(i as usize).copied());
+            look::choose_for(state, look);
+            config::save_overrides(look::overrides());
+            watch_locations();
+            request_frame();
+        }
+        _ => {}
+    }
+}
+
+/// The menu for one icon: its jump list (3.9), launch, pin/unpin, close, then the Kiradock
+/// submenu.
+fn icon_menu(
+    facts: &dock::MenuFacts,
+    jump: Option<&jumplist::JumpList>,
+) -> windows::core::Result<menu::Menu> {
+    let mut m = menu::Menu::new()?;
+    if let Some(jump) = jump.filter(|j| !j.sections.is_empty()) {
+        let mut id = CMD_JUMP;
+        for (n, section) in jump.sections.iter().enumerate() {
+            if n > 0 {
+                m.separator();
+            }
+            m.heading(&section.name);
+            for entry in &section.entries {
+                m.icon_item(id, &entry.title, entry.icon.as_ref());
+                id += 1;
+            }
+        }
+        m.separator();
+    }
     let running = !facts.windows.is_empty();
     if facts.can_launch {
         m.item(CMD_LAUNCH, if running { "New window" } else { "Open" });
@@ -642,8 +824,23 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
     resync();
     let facts =
         icon_at(hwnd, lparam).and_then(|i| DOCK.with(|d| d.try_borrow().ok()?.menu_facts(i)));
+    // Its jump list (3.9), read now (a few ms; nothing kept afterwards). Apps without an
+    // AppUserModelID (keyed by exe path) have none we can find.
+    let jump = facts
+        .as_ref()
+        .filter(|f| !tracker::is_path_id(&f.app_id))
+        .map(|f| {
+            let started = Instant::now();
+            let dpi = unsafe { GetDpiForWindow(hwnd) };
+            let jump = jumplist::load(&f.app_id, menu::icon_size(dpi));
+            if cfg!(debug_assertions) {
+                let n = jump.entries().count();
+                eprintln!("jump list: {n} entries in {:?}", started.elapsed());
+            }
+            jump
+        });
     let built = match &facts {
-        Some(facts) => icon_menu(facts),
+        Some(facts) => icon_menu(facts, jump.as_ref()),
         None => kiradock_menu(),
     };
     let Ok(menu) = built else {
@@ -669,11 +866,32 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
     // it back afterwards.
     let previous = unsafe { GetForegroundWindow() };
     MENU_OPEN.set(true);
+    settle_for_menu(hwnd);
     let picked = menu.show(hwnd, at);
+    menu_closed(hwnd);
     drop(menu);
     if cfg!(debug_assertions) {
         eprintln!("{} menu: picked {picked:?}", log_time());
     }
+    // Closed by clicking the same icon again? A click outside a menu closes it *and* still
+    // reaches the window under the mouse — here that click would minimize the app (user,
+    // 3.9). On the Windows taskbar it only closes the jump list, so: ignore that one press.
+    if picked.is_none()
+        && let Some(f) = &facts
+        && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0
+    {
+        let mut pos = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut pos) };
+        let x = (pos.x - ox) as f32 / scale;
+        let same = DOCK.with(|d| {
+            let d = d.try_borrow().ok()?;
+            Some(d.hit_test(x)? == d.index_of(&f.app_id)?)
+        });
+        if same == Some(true) && mouse_over(hwnd) {
+            SWALLOW_PRESS.set(Some(Instant::now()));
+        }
+    }
+    kiradock_command(picked);
     if picked == Some(CMD_EXIT) {
         unsafe {
             let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
@@ -686,14 +904,15 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
         (Some(f), Some(CMD_CLOSE)) => &f.windows,
         _ => &[],
     };
-    if previous == hwnd || previous.is_invalid() || closing.contains(&previous) {
-        winops::hand_focus_away(closing);
-    } else {
-        unsafe {
-            let _ = SetForegroundWindow(previous);
-        }
-    }
+    give_focus_back(hwnd, previous, closing);
     MENU_OPEN.set(false);
+    // A jump-list entry: open it (no dock icon needed for that).
+    if let Some(entry) = picked
+        .and_then(|cmd| cmd.checked_sub(CMD_JUMP))
+        .and_then(|i| jump.as_ref()?.entries().nth(i as usize))
+    {
+        winops::launch_in(&entry.target, &entry.args, &entry.dir);
+    }
     // The menu ran its own message loop: the icon list may have changed. Find it again.
     let index = facts
         .as_ref()
@@ -735,6 +954,101 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
         set_pointer(None);
     }
     request_frame();
+}
+
+/// A menu is about to open. While it's open, Windows runs the menu's own message loop, not
+/// ours, so our frame loop stops and any animation would freeze mid-way — the dock stayed
+/// magnified with dust hanging under it (user, 3.9). So: let go of the hover (icons shrink
+/// back, as when the mouse leaves; the Windows taskbar also settles while its jump list is
+/// open), and draw frames from a timer — timers still arrive inside the menu's loop — until
+/// everything is at rest. Then the timer stops itself.
+fn settle_for_menu(hwnd: HWND) {
+    set_pointer(None);
+    let changed = STATUS.with(|s| {
+        s.try_borrow_mut()
+            .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
+    });
+    if changed {
+        request_frame();
+    }
+    // About once per screen refresh; Present waits for the refresh anyway.
+    unsafe { SetTimer(Some(hwnd), MENU_FRAME_TIMER, 15, None) };
+}
+
+/// The menu closed: our own loop draws again.
+fn menu_closed(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), MENU_FRAME_TIMER);
+    }
+}
+
+/// Our tray icon was clicked: the Kiradock menu, opening upwards from the icon.
+fn show_tray_menu(hwnd: HWND, at: POINT) {
+    let Ok(menu) = kiradock_menu() else {
+        return;
+    };
+    // Windows lets the owner of a clicked tray icon take the focus, which the menu needs.
+    let previous = unsafe { GetForegroundWindow() };
+    MENU_OPEN.set(true);
+    settle_for_menu(hwnd);
+    let picked = menu.show(hwnd, at);
+    menu_closed(hwnd);
+    drop(menu);
+    if cfg!(debug_assertions) {
+        eprintln!("{} tray menu: picked {picked:?}", log_time());
+    }
+    kiradock_command(picked);
+    if picked == Some(CMD_EXIT) {
+        unsafe {
+            let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
+        }
+        return;
+    }
+    give_focus_back(hwnd, previous, &[]);
+    MENU_OPEN.set(false);
+}
+
+/// A menu closed: hand the focus back to the window that had it (`previous`) — unless that's
+/// gone or about to go (`closing`), or was the dock / hidden taskbar / hidden-icons flyout
+/// (which closes when our menu takes the focus): then to the top app window. Otherwise
+/// Windows leaves the focus on the dock, or somewhere invisible.
+fn give_focus_back(hwnd: HWND, previous: HWND, closing: &[HWND]) {
+    let usable = !previous.is_invalid()
+        && previous != hwnd
+        && !closing.contains(&previous)
+        && unsafe { IsWindowVisible(previous) }.as_bool()
+        && !is_taskbar(previous)
+        && !tray::is_flyout(previous);
+    if usable {
+        unsafe {
+            let _ = SetForegroundWindow(previous);
+        }
+    } else {
+        winops::hand_focus_away(closing);
+    }
+}
+
+/// Which part of the status island is at (`x`, `y`) (window coordinates, logical px)?
+fn status_part(x: f32, y: f32) -> Option<status::Part> {
+    STATUS.with(|s| s.try_borrow().ok()?.hit(x, y))
+}
+
+/// Is the mouse on the Start button?
+fn on_start(hwnd: HWND, lparam: LPARAM) -> bool {
+    let x = mouse_x(hwnd, lparam);
+    DOCK.with(|d| d.try_borrow().is_ok_and(|d| d.start_hit(x)))
+}
+
+/// Is the mouse on the Start button or the Search pill? Gives the keys that open it.
+///
+/// Both open Start (the Windows key): Start's panel has its search field at the top and
+/// typing goes straight into it. Win+S was tried first (3.1), but with the user's taskbar set
+/// to "Search box", Windows draws Search's input field where the hidden taskbar's search
+/// box would be — right over our dock.
+fn shell_button_at(hwnd: HWND, lparam: LPARAM) -> Option<&'static [VIRTUAL_KEY]> {
+    let x = mouse_x(hwnd, lparam);
+    let search = DOCK.with(|d| d.try_borrow().is_ok_and(|d| d.search_hit(x)));
+    (on_start(hwnd, lparam) || search).then_some(&[VK_LWIN])
 }
 
 /// Which icon is under the mouse?
@@ -787,8 +1101,16 @@ pub fn log_time() -> String {
 fn watch_window_changes() {
     let events = [
         (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
+        // Focus moved (3.1: e.g. Start opened/closed — Start isn't an app window, so no shell
+        // event tells us; also keeps the focused-app pill fresh).
+        (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
         (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
         (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+        // Minimized / restored, or dragged somewhere (maybe to another monitor, or snapped
+        // maximized): the dock's look may depend on it (3.7b).
+        // (Two hooks: the IDs in between are scrolling, dialogs etc. — too chatty.)
+        (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+        (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
     ];
     for (first, last) in events {
         let hook = unsafe {
@@ -821,11 +1143,41 @@ unsafe extern "system" fn on_window_event(
     _thread: u32,
     _time: u32,
 ) {
+    // Focus changes are rare (one per user action) and always worth a look.
+    if event == EVENT_SYSTEM_FOREGROUND {
+        request_rescan();
+        if is_taskbar(hwnd) {
+            let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+            unsafe {
+                SetTimer(
+                    Some(main),
+                    TASKBAR_FOCUS_TIMER,
+                    TASKBAR_FOCUS_GRACE_MS,
+                    None,
+                );
+            }
+        }
+        return;
+    }
+    if matches!(
+        event,
+        EVENT_SYSTEM_MOVESIZEEND | EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND
+    ) {
+        request_rescan(); // rare (one per user action); the re-scan looks at the scene too
+        return;
+    }
     // Whole top-level windows only, not parts inside them (buttons, text, ...).
     if id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32 {
         return;
     }
     if unsafe { GetAncestor(hwnd, GA_ROOT) } != hwnd {
+        return;
+    }
+    if event == EVENT_OBJECT_LOCATIONCHANGE {
+        // A window moved or changed size (maximize / restore have no event of their own).
+        // Look once things have settled.
+        let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+        unsafe { SetTimer(Some(main), SCENE_TIMER, SCENE_SETTLE_MS, None) };
         return;
     }
     let tracked = TRACKER.with(|t| {
@@ -842,6 +1194,131 @@ unsafe extern "system" fn on_window_event(
             );
         }
         request_rescan();
+    }
+}
+
+/// Is `hwnd` Windows' (hidden) taskbar?
+fn is_taskbar(hwnd: HWND) -> bool {
+    let mut class = [0u16; 32];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
+    let class = String::from_utf16_lossy(&class[..n]);
+    class == "Shell_TrayWnd" || class == "Shell_SecondaryTrayWnd"
+}
+
+/// Watch window moves only while a "Maximized window" look is set: maximizing a window has no
+/// event of its own, only "window moved", and that event fires for every mouse movement too
+/// (the cursor counts as a moving object). Without such a look we don't need to know.
+fn watch_locations() {
+    let wanted = look::overrides().get(look::State::Maximized).is_some();
+    let hook = LOCATION_HOOK.get();
+    if wanted == hook.is_some() {
+        return;
+    }
+    unsafe {
+        match hook {
+            Some(hook) => {
+                let _ = UnhookWinEvent(hook);
+                LOCATION_HOOK.set(None);
+            }
+            None => {
+                let hook = SetWinEventHook(
+                    EVENT_OBJECT_LOCATIONCHANGE,
+                    EVENT_OBJECT_LOCATIONCHANGE,
+                    None,
+                    Some(on_window_event),
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+                );
+                if hook.is_invalid() {
+                    eprintln!("window-moved hook failed; maximize changes show on next focus");
+                } else {
+                    LOCATION_HOOK.set(Some(hook));
+                }
+            }
+        }
+    }
+    if cfg!(debug_assertions) {
+        eprintln!("{} watching window moves: {wanted}", log_time());
+    }
+}
+
+/// Look at what's on screen and switch the dock's look if it calls for another (3.7b).
+fn update_scene() {
+    let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    let scene = TRACKER.with(|t| Some(scene::now(t.try_borrow().ok()?.as_ref()?, main)));
+    if let Some(scene) = scene
+        && look::set_scene(scene)
+    {
+        request_frame();
+    }
+}
+
+/// Step aside while a fullscreen app is in front on our monitor (hide the dock and the
+/// show-desktop corner, like the Windows taskbar), and come back when it isn't. Hidden windows
+/// draw nothing, so a game pays nothing for us.
+fn check_fullscreen(hwnd: HWND) {
+    let now = fullscreen::in_front(hwnd);
+    if FULLSCREEN.replace(now) == now {
+        return;
+    }
+    if cfg!(debug_assertions) {
+        let what = if now {
+            "in front: hiding"
+        } else {
+            "gone: showing"
+        };
+        eprintln!("{} fullscreen app {what}", log_time());
+    }
+    corner::step_aside(now);
+    if now {
+        preview::hide();
+    }
+    unsafe {
+        if now {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            // A hidden window gets no WM_MOUSELEAVE: drop the hover by hand.
+            set_pointer(None);
+            STATUS.with(|s| {
+                s.try_borrow_mut()
+                    .map(|mut s| s.set_hover(None) | s.set_pointer(None))
+                    .ok()
+            });
+        } else {
+            // Back on top: the fullscreen app may have been topmost too.
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            request_frame();
+        }
+    }
+}
+
+/// Is one of the taskbar's own popups showing, e.g. the Win+X menu? On Windows 11 these are
+/// XAML popup windows of Explorer's (`Xaml_WindowedPopupClass`, see 3.1); a closed one is
+/// hidden or cloaked, and a just-opening one sits off-screen for a moment.
+fn taskbar_popup_open() -> bool {
+    unsafe {
+        let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) else {
+            return false;
+        };
+        let mut explorer = 0;
+        GetWindowThreadProcessId(tray, Some(&mut explorer));
+        let mut after = None;
+        while let Ok(popup) = FindWindowExW(None, after, w!("Xaml_WindowedPopupClass"), None) {
+            after = Some(popup);
+            let mut pid = 0;
+            GetWindowThreadProcessId(popup, Some(&mut pid));
+            let mut r = RECT::default();
+            if pid == explorer
+                && IsWindowVisible(popup).as_bool()
+                && !tracker::is_cloaked(popup)
+                && GetWindowRect(popup, &mut r).is_ok()
+                && !MonitorFromRect(&r, MONITOR_DEFAULTTONULL).is_invalid()
+            {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -878,6 +1355,12 @@ fn resync() -> bool {
         debug_overlay::update(tracker);
         DOCK.with(|d| d.borrow_mut().update(tracker))
     });
+    // Focus changes come through here: has a fullscreen app come to the front, or left it?
+    check_fullscreen(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _));
+    update_scene();
+    if change != Change::None {
+        preview::refresh(); // a window opened / closed / was retitled
+    }
     // The window doesn't change size with the icons (it spans the monitor), so a different
     // set of apps is just a redraw (which also updates the region).
     if change != Change::None {
@@ -889,12 +1372,71 @@ fn resync() -> bool {
     true
 }
 
+/// A window flashed for attention (3.10): light its icon.
+fn note_flash(window: HWND) {
+    let lit = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.flash(window)));
+    if lit {
+        if cfg!(debug_assertions) {
+            eprintln!("{} attention: flash from {window:?}", log_time());
+        }
+        request_frame();
+    }
+}
+
+/// The shell asked to redraw a window's button: if that window is flashing, this may be the
+/// flash stopping — check again once a blink has had time to come back on (`FLASH_OFF_TIMER`).
+fn note_redraw(host: HWND, window: HWND) {
+    let title = tracker::title(window);
+    let maybe_off = DOCK.with(|d| {
+        d.try_borrow_mut()
+            .is_ok_and(|mut d| d.flash_maybe_off(window, &title))
+    });
+    if maybe_off {
+        unsafe {
+            SetTimer(Some(host), FLASH_OFF_TIMER, FLASH_OFF_MS, None);
+        }
+    }
+}
+
 /// Tell the dock where the mouse is (`None` = it left): drives magnification and hover.
 fn set_pointer(x: Option<f32>) {
     let changed = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.set_pointer(x)));
     if changed {
         request_frame();
     }
+    // Hover preview (3.8): only when the icon under the mouse changes.
+    let app = x.and_then(|x| {
+        DOCK.with(|d| {
+            let d = d.try_borrow().ok()?;
+            d.app_id_at(d.hit_test(x)?).map(str::to_owned)
+        })
+    });
+    let changed = HOVER_APP.with(|h| {
+        let mut h = h.borrow_mut();
+        (*h != app).then(|| *h = app.clone()).is_some()
+    });
+    if changed {
+        preview::hover(app.as_deref());
+    }
+}
+
+/// The hover preview asks what's at an icon (see preview.rs). `None` = busy right now.
+fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
+    let facts = DOCK.with(|d| Some(d.try_borrow().ok()?.preview_facts(app_id)))?;
+    let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    let dpi = unsafe { GetDpiForWindow(main) };
+    let scale = dpi as f32 / 96.0;
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(main, &mut r).ok()? };
+    Some(facts.map(|f| preview::Facts {
+        app_id: app_id.to_owned(),
+        name: f.name,
+        windows: f.windows,
+        pixels: f.pixels,
+        x: r.left + (f.x * scale).round() as i32,
+        bottom: r.top + (f.bottom * scale).round() as i32,
+        dpi,
+    }))
 }
 
 /// Something visible changed: draw a frame at the next screen refresh. (Cheap — just a flag;
@@ -919,16 +1461,33 @@ fn render_frame() {
     NEEDS_FRAME.set(false);
 
     let drawn = RENDERER.with(|r| {
-        let r = r.try_borrow().ok()?;
-        let renderer = r.as_ref()?;
+        let mut r = r.try_borrow_mut().ok()?;
+        let renderer = r.as_mut()?;
         DOCK.with(|d| {
             let mut dock = d.try_borrow_mut().ok()?;
             dock.set_surface(renderer.size());
-            let moving = dock.tick(dt);
-            // The region clips drawing too, so set it *before* this frame goes on screen:
-            // otherwise a growing icon would be cut off for one frame.
-            update_region(&dock);
-            let drawn = renderer.draw_with(|dc, _| dock.paint(dc));
+            let mut moving = dock.tick(dt);
+            moving |= look::tick(dt); // fading from one look to another
+            STATUS.with(|s| {
+                let mut status = s.try_borrow_mut().ok()?;
+                status.set_surface(renderer.size());
+                moving |= status.tick(dt);
+                // The region clips drawing too, so set it *before* this frame goes on screen:
+                // otherwise a growing icon would be cut off for one frame.
+                update_region(&dock, &status);
+                // The blur under the bar and the island (Acrylic / Mica), in step with them.
+                let shapes = [Some(dock.bar_rect()), Some(status.rect())];
+                let style = look::style();
+                let (blur, opacity) = (style.blur, style.blur_opacity);
+                if let Err(e) = renderer.set_backdrops(blur, opacity, shapes, dock::BAR_RADIUS) {
+                    eprintln!("backdrop failed: {e}");
+                }
+                Some(())
+            })?;
+            let drawn = renderer.draw_with(|dc, _| {
+                dock.paint(dc)?;
+                STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))
+            });
             update_ghost(&dock);
             Some((drawn, moving, dock.ghost_view().is_some()))
         })
@@ -973,28 +1532,59 @@ fn count_frame(was_animating: bool, animating: bool, now: Instant) {
 /// DirectComposition shows of us. Regions are in physical pixels relative to the window. Once
 /// set, Windows owns the region object (we must not delete it). Setting one costs ~1.3 ms, so
 /// we skip it when nothing changed (most frames).
-fn update_region(dock: &Dock) {
+fn update_region(dock: &Dock, status: &status::Status) {
     let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
     let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
-    let r = dock.hot_rect();
     // Round outwards, so the region never clips the antialiased edge of what we draw.
-    let rect = RECT {
+    let physical = |r: D2D_RECT_F| RECT {
         left: (r.left * scale).floor() as i32,
         top: (r.top * scale).floor() as i32,
         right: (r.right * scale).ceil() as i32,
         bottom: (r.bottom * scale).ceil() as i32,
     };
-    if LAST_REGION.replace(Some(rect)) == Some(rect) {
+    // The dock and the status island (3.2): two rectangles, joined.
+    let rects = (physical(dock.hot_rect()), physical(status.rect()));
+    if LAST_REGION.replace(Some(rects)) == Some(rects) {
         return;
     }
     let started = Instant::now();
     unsafe {
-        let region = CreateRectRgn(rect.left, rect.top, rect.right, rect.bottom);
+        let (a, b) = rects;
+        let region = CreateRectRgn(a.left, a.top, a.right, a.bottom);
+        let island = CreateRectRgn(b.left, b.top, b.right, b.bottom);
+        CombineRgn(Some(region), Some(region), Some(island), RGN_OR);
+        let _ = DeleteObject(island.into()); // copied into `region`; ours to free
         // `false` = don't repaint: DirectComposition draws us, not WM_PAINT.
         SetWindowRgn(hwnd, Some(region), false);
     }
     if cfg!(debug_assertions) && std::env::var_os("KIRADOCK_LOG_REGION").is_some() {
-        eprintln!("region: {rect:?} in {:?}", started.elapsed());
+        eprintln!("region: {rects:?} in {:?}", started.elapsed());
+    }
+}
+
+/// Re-read network / volume / battery and redraw the island if they changed.
+fn refresh_quick() {
+    let state = QUICK.with(|q| Some(q.try_borrow_mut().ok()?.as_mut()?.read()));
+    let changed = state.is_some_and(|state| {
+        STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.set_quick(state)))
+    });
+    if cfg!(debug_assertions) {
+        eprintln!("{} quick: {state:?} changed {changed}", log_time());
+    }
+    if changed {
+        request_frame();
+    }
+}
+
+/// Clock: re-read the time (redraw if the text changed) and wake again just after the next
+/// minute turns. Also called when the time, the locale or the power state changed.
+fn tick_clock(hwnd: HWND) {
+    let changed = STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.refresh()));
+    if changed {
+        request_frame();
+    }
+    unsafe {
+        SetTimer(Some(hwnd), CLOCK_TIMER, status::ms_to_next_minute(), None);
     }
 }
 
@@ -1007,13 +1597,25 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 println!("Explorer restarted; re-applying.");
                 taskbar::apply();
                 appbar::register(hwnd);
+                trayicon::add(hwnd); // the new Explorer has an empty tray
                 relayout(hwnd, GetDpiForWindow(hwnd));
                 LRESULT(0)
             }
             // The shell says something changed on our edge (e.g. the taskbar moved/resized).
             appbar::CALLBACK_MSG => {
-                if wparam.0 as u32 == ABN_POSCHANGED {
-                    relayout(hwnd, GetDpiForWindow(hwnd));
+                match wparam.0 as u32 {
+                    ABN_POSCHANGED => {
+                        relayout(hwnd, GetDpiForWindow(hwnd));
+                    }
+                    // A fullscreen app opened or closed (lparam = which). Only a nudge: we
+                    // check for ourselves (see fullscreen.rs).
+                    ABN_FULLSCREENAPP => {
+                        if cfg!(debug_assertions) {
+                            eprintln!("{} ABN_FULLSCREENAPP {}", log_time(), lparam.0);
+                        }
+                        check_fullscreen(hwnd);
+                    }
+                    _ => {}
                 }
                 LRESULT(0)
             }
@@ -1021,8 +1623,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Visual effects). Cheap to re-check whatever it was.
             WM_SETTINGCHANGE => {
                 menu::follow_dark_mode(); // maybe the app colour mode (light/dark) changed
+                look::set_animate(animations_enabled());
+                trayicon::refresh(hwnd); // maybe the Windows mode (light/dark) changed
+                if look::refresh() {
+                    request_frame(); // transparency effects switched: blur on/off
+                }
+                tick_clock(hwnd); // maybe the time/date format changed
                 let on = TRAIL_SETTING.load(Ordering::SeqCst) && animations_enabled();
                 DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.set_trail(on)).ok());
+                STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_trail(on)).ok());
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             // Screen resolution changed.
@@ -1033,6 +1642,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Scaling changed (Settings → Display → Scale). New DPI = low 16 bits of wparam.
             WM_DPICHANGED => {
                 relayout(hwnd, (wparam.0 & 0xFFFF) as u32);
+                trayicon::refresh(hwnd);
                 LRESULT(0)
             }
             // Appbars are asked to tell the shell when they move or get activated. But
@@ -1060,10 +1670,36 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // A window was created/destroyed/activated/retitled: re-scan, redraw if changed.
             m if m != 0 && m == SHELL_HOOK.load(Ordering::SeqCst) => {
+                // lParam is the window the event is about.
+                let window = HWND(lparam.0 as *mut _);
+                // "Redraw" may mean a flash stopped — decided against the title from *before*
+                // the re-scan below picks up a new one (3.10).
+                if wparam.0 == HSHELL_REDRAW as usize {
+                    note_redraw(hwnd, window);
+                }
                 // Busy further up the stack (we were re-entered)? Handle this event again
                 // once that's done, rather than panicking on a double borrow.
                 if !resync() {
                     let _ = PostMessageW(Some(hwnd), msg, wparam, lparam);
+                } else if wparam.0 == HSHELL_FLASH {
+                    note_flash(window);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == FLASH_OFF_TIMER => {
+                let _ = KillTimer(Some(hwnd), FLASH_OFF_TIMER);
+                match DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.settle_flash_off())) {
+                    Ok(true) => {
+                        if cfg!(debug_assertions) {
+                            eprintln!("{} attention: flash stopped", log_time());
+                        }
+                        request_frame();
+                    }
+                    Ok(false) => {}
+                    // Busy (re-entered): look again in a moment.
+                    Err(_) => {
+                        SetTimer(Some(hwnd), FLASH_OFF_TIMER, FLASH_OFF_MS, None);
+                    }
                 }
                 LRESULT(0)
             }
@@ -1071,6 +1707,75 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // `#[cfg]` removes this match arm from release builds entirely).
             #[cfg(debug_assertions)]
             WM_TIMER if wparam.0 == TEST_PANIC_TIMER => panic!("--test-panic"),
+            // The hidden taskbar still has the focus (left there after Win+X → Esc, or the
+            // tray flyout closing): typing would go nowhere — pass it to the top app window.
+            WM_TIMER if wparam.0 == TASKBAR_FOCUS_TIMER => {
+                let _ = KillTimer(Some(hwnd), TASKBAR_FOCUS_TIMER);
+                if is_taskbar(GetForegroundWindow()) && !tray::busy() {
+                    // Win+X menu (or another taskbar popup) open: it keeps the focus on the
+                    // hidden taskbar while it's up — taking it would close the menu (found
+                    // 3.4: right-click on the sparkle, menu vanished after 600 ms). Look
+                    // again later; cheap, and only while the hidden taskbar has the focus.
+                    if taskbar_popup_open() {
+                        SetTimer(
+                            Some(hwnd),
+                            TASKBAR_FOCUS_TIMER,
+                            TASKBAR_FOCUS_GRACE_MS,
+                            None,
+                        );
+                        return LRESULT(0);
+                    }
+                    if cfg!(debug_assertions) {
+                        eprintln!(
+                            "{} hidden taskbar kept the focus: handing it on",
+                            log_time()
+                        );
+                    }
+                    winops::hand_focus_away(&[]);
+                }
+                LRESULT(0)
+            }
+            // A menu is open (see `settle_for_menu`): draw while something moves.
+            WM_TIMER if wparam.0 == MENU_FRAME_TIMER => {
+                if NEEDS_FRAME.get() || ANIMATING.get() {
+                    render_frame();
+                } else {
+                    let _ = KillTimer(Some(hwnd), MENU_FRAME_TIMER);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == SCENE_TIMER => {
+                let _ = KillTimer(Some(hwnd), SCENE_TIMER);
+                update_scene();
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == CLOCK_TIMER => {
+                tick_clock(hwnd);
+                LRESULT(0)
+            }
+            // The system time was changed, or the PC woke up: the clock is stale.
+            WM_TIMECHANGE => {
+                tick_clock(hwnd);
+                LRESULT(0)
+            }
+            WM_POWERBROADCAST => {
+                match wparam.0 as u32 {
+                    PBT_APMRESUMEAUTOMATIC => {
+                        tick_clock(hwnd);
+                        refresh_quick();
+                    }
+                    // Battery percentage / plugged in or out (registered in quick.rs).
+                    // (Energy saver switches blur off: look::refresh.)
+                    PBT_POWERSETTINGCHANGE | PBT_APMPOWERSTATUSCHANGE => {
+                        refresh_quick();
+                        if look::refresh() {
+                            request_frame();
+                        }
+                    }
+                    _ => {}
+                }
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
             // Mouse over the dock: magnify around it (or highlight the icon under it).
             WM_MOUSEMOVE => {
                 if !TRACKING_MOUSE.get() {
@@ -1088,7 +1793,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     start_drag(hwnd, i, lparam);
                     return LRESULT(0);
                 }
-                set_pointer(Some(mouse_x(hwnd, lparam)));
+                // Over the status island: highlight it, and the dock isn't hovered.
+                let (x, y) = (mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
+                let part = status_part(x, y);
+                let changed = STATUS.with(|s| {
+                    s.try_borrow_mut().is_ok_and(|mut s| {
+                        // `|` (not `||`): do both.
+                        s.set_hover(part) | s.set_pointer(Some((x, y)))
+                    })
+                });
+                if changed {
+                    request_frame();
+                }
+                set_pointer(part.is_none().then_some(x));
                 LRESULT(0)
             }
             // Also sent when the region shrinks away from under a still mouse.
@@ -1108,9 +1825,34 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 PRESSED.set(None);
                 set_pointer(None);
+                let changed = STATUS.with(|s| {
+                    s.try_borrow_mut()
+                        .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
+                });
+                if changed {
+                    request_frame();
+                }
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
+                preview::hide(); // a click on the dock closes the preview, as on the taskbar
+                // The click that just closed this icon's menu (see `show_menu`): not a click.
+                if SWALLOW_PRESS
+                    .take()
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+                {
+                    return LRESULT(0);
+                }
+                if let Some(part) = status_part(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam)) {
+                    PRESSED_STATUS.set(Some(part));
+                    TRAY_WAS_OPEN.set(tray::flyout_open());
+                    return LRESULT(0);
+                }
+                if let Some(keys) = shell_button_at(hwnd, lparam) {
+                    PRESSED_SHELL.set(Some(keys));
+                    START_WAS_OPEN.set(tracker::start_menu_open());
+                    return LRESULT(0);
+                }
                 let at = icon_at(hwnd, lparam);
                 PRESSED.set(at);
                 if at.is_some() {
@@ -1135,6 +1877,42 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_LBUTTONUP => {
                 if DRAGGING.get() {
                     finish_drag(hwnd, false);
+                    return LRESULT(0);
+                }
+                // The status island, as on the taskbar: the clock opens the notification
+                // center + calendar, the Wi-Fi/volume/battery group Quick Settings.
+                //
+                // Win+N / Win+A, which also close them again on a second click. (Tried in 3.3:
+                // their `ms-actioncenter:` links — no toggle, and Quick Settings still showed
+                // its keyboard-focus ring on the Wi-Fi tile: Windows draws that whenever it's
+                // opened other than from its own taskbar button.)
+                if let Some(pressed) = PRESSED_STATUS.take() {
+                    let at = status_part(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
+                    if at == Some(pressed) && mouse_over(hwnd) {
+                        match pressed {
+                            status::Part::Tray => {
+                                // Keep the flyout above the island (8 px gap).
+                                let (_, window_top, ..) = LAST_PLACEMENT.get();
+                                let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
+                                let bar_top = window_top + (dock::HEADROOM * scale) as i32;
+                                tray::toggle(TRAY_WAS_OPEN.get(), bar_top - (8.0 * scale) as i32)
+                            }
+                            status::Part::Clock => winops::press_keys(&[VK_LWIN, VK_N]),
+                            status::Part::Quick => winops::press_keys(&[VK_LWIN, VK_A]),
+                        }
+                    }
+                    return LRESULT(0);
+                }
+                // Start / Search: open it, or close it if it's open — like the Windows key
+                // (Win+S for Search). If our click already closed it, leave it closed.
+                if let Some(keys) = PRESSED_SHELL.take() {
+                    let still_open = tracker::start_menu_open();
+                    if shell_button_at(hwnd, lparam) == Some(keys)
+                        && mouse_over(hwnd)
+                        && (!START_WAS_OPEN.get() || still_open)
+                    {
+                        winops::press_keys(keys);
+                    }
                     return LRESULT(0);
                 }
                 let pressed = PRESSED.take();
@@ -1172,6 +1950,18 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 LRESULT(0)
             }
+            // Our tray icon was clicked (left or right): the Kiradock menu.
+            trayicon::CALLBACK_MSG => {
+                if let Some(at) = trayicon::menu_at(wparam, lparam) {
+                    show_tray_menu(hwnd, at);
+                }
+                LRESULT(0)
+            }
+            // Network / volume changed (posted from Windows' threads, see quick.rs).
+            quick::QUICK_MSG => {
+                refresh_quick();
+                LRESULT(0)
+            }
             RESCAN_MSG => {
                 RESCAN_PENDING.set(false);
                 if !resync() {
@@ -1194,8 +1984,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // Temporary way to quit until we have a menu.
             // Right-click: the icon's menu, or the Kiradock menu on the bar's empty ends.
+            // On the Start button: Windows' own Win+X menu (Power User menu), as on the taskbar.
             WM_RBUTTONUP => {
-                if !DRAGGING.get() {
+                preview::hide();
+                if on_start(hwnd, lparam) {
+                    winops::press_keys(&[VK_LWIN, VK_X]);
+                } else if !DRAGGING.get() {
                     show_menu(hwnd, lparam);
                 }
                 LRESULT(0)
@@ -1204,12 +1998,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_ENDSESSION => {
                 if wparam.0 != 0 {
                     appbar::unregister(hwnd);
+                    trayicon::remove(hwnd);
                     taskbar::restore();
                 }
                 LRESULT(0)
             }
             WM_DESTROY => {
                 appbar::unregister(hwnd); // give the screen edge back first
+                trayicon::remove(hwnd);
                 taskbar::restore(); // then the user's own taskbar setting
                 // Then release GPU objects (if busy, they're freed when the thread ends).
                 RENDERER.with(|r| r.try_borrow_mut().map(|mut r| r.take()).ok());

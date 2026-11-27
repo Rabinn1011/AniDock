@@ -29,12 +29,13 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::core::Result;
 
 use crate::anim::{Spring, Tween, ease_out_cubic};
 use crate::config::Pin;
-use crate::fx::Puffs;
+use crate::fx::{self, Puffs};
 use crate::ghost;
 use crate::icons::{self, Pixels};
 use crate::render::rgba;
@@ -45,6 +46,8 @@ use crate::winops::Action;
 /// Height of the bar itself — same as Windows 11's own taskbar (was 56 until 2.2; the user
 /// found icons too big once magnified).
 pub const BAR_HEIGHT: f32 = 48.0;
+/// Corner radius of the bar and the status island (logical px).
+pub const BAR_RADIUS: f32 = 18.0;
 /// Transparent space above the bar inside our window, for magnified icons to grow into
 /// (1.9 spike: the window is taller than the reserved strip; see main.rs `layout`).
 /// Fits the largest magnification: 24 × 2.5 = 60 tall, minus the 34 below the icon top.
@@ -64,6 +67,15 @@ const ICON_FETCH_SCALE: f32 = 2.0;
 /// Magnification reaches this far from the pointer (logical px, to an icon's rest centre):
 /// 2.5 slots = the icon under the pointer plus about two neighbours on each side.
 const MAGNIFY_REACH: f32 = 2.5 * (ICON + SPACING);
+/// One icon slot: the icon plus the spacing after it.
+const SLOT: f32 = ICON + SPACING;
+/// The Search pill (3.1), after Start: like the search box on Windows' own taskbar. A fixed
+/// size — only icons magnify.
+const SEARCH_W: f32 = 108.0;
+const SEARCH_H: f32 = 28.0;
+/// Where the first app icon sits at rest (bar coordinates): after the side padding, the
+/// Start button's slot and the Search pill.
+const FIRST_APP_LEFT: f32 = SIDE_PAD + SLOT + SEARCH_W + SPACING;
 /// Allowed `magnification` setting range. The headroom would fit (34 + 32) / 24 = 2.75×.
 const MAGNIFICATION_RANGE: (f32, f32) = (1.0, 2.5);
 
@@ -73,17 +85,6 @@ const BOUNCE_HEIGHT: f32 = 12.0;
 const BOUNCE_PERIOD: f32 = 0.55;
 const BOUNCE_TIMEOUT: f32 = 6.0;
 
-/// Hover trail (2.3): sweeps slower than this (logical px/s) leave no puffs...
-const TRAIL_MIN_SPEED: f32 = 220.0;
-/// ...and puffs reach full size this much faster than that.
-const TRAIL_FULL_SPEED: f32 = 900.0;
-/// One puff per this many px swept.
-const TRAIL_STEP: f32 = 15.0;
-/// Puffs start this far behind the pointer...
-const TRAIL_BEHIND: f32 = 8.0;
-/// ...at this height in the bar: along the "floor" by the pills, where dust gets kicked up.
-const TRAIL_Y: f32 = 39.0;
-
 /// Dragging (2.5): a pin dragged this far above the bar's top edge (logical px — one bar
 /// height, well clear of the headroom) is "off the dock": let go to unpin it.
 const DETACH: f32 = 48.0;
@@ -92,8 +93,22 @@ const DETACHED_OPACITY: f32 = 0.45;
 
 // Colours (theme engine comes in 6.1).
 const PILL_RUNNING: (u32, f32) = (0xFFFFFF, 0.45);
-const PILL_FOCUSED: (u32, f32) = (0x8AB4FF, 1.0);
+pub const PILL_FOCUSED: (u32, f32) = (0x8AB4FF, 1.0);
 const HOVER: (u32, f32) = (0xFFFFFF, 0.10);
+
+/// Attention (3.10): an app flashed its window (`FlashWindowEx` — a new chat message, a
+/// finished download). Its icon gets an amber glow behind it that pulses `ALERT_PULSES` times,
+/// then stays softly lit — no more frames — until that window gets the focus. The pill turns
+/// amber too. Theme-neutral for now; the anime theme adds an emote mark in 6.7.
+const ALERT_GLOW: u32 = 0xFFA31A;
+const ALERT_PILL: (u32, f32) = (0xFFB02E, 1.0);
+/// Glow opacity: resting level once the pulses are over, and the peak of each pulse.
+const ALERT_STEADY: f32 = 0.28;
+const ALERT_PEAK: f32 = 0.70;
+const ALERT_PULSES: f32 = 3.0;
+/// Seconds per pulse (about the pace of Windows' own caption flashing, ~0.53 s per blink).
+const ALERT_PULSE_PERIOD: f32 = 0.5;
+const ALERT_FADE: f32 = 0.15;
 
 /// Hover highlight fade time (seconds).
 const HOVER_FADE: f32 = 0.12;
@@ -145,6 +160,11 @@ struct AppGroup {
     pill_focus: Spring,
     /// Hover highlight opacity, 0..1.
     hover: Tween,
+    /// Attention (3.10): 1 while one of its windows wants attention. Fades the glow and the
+    /// amber pill in and out.
+    alert: Tween,
+    /// Seconds into the attention pulses; `None` = not pulsing (steady glow, or none).
+    pulse: Option<f32>,
 }
 
 /// What `Dock::update` found changed.
@@ -182,7 +202,23 @@ impl AppGroup {
             pill_width: Spring::snappy(0.0, PX),
             pill_focus: Spring::snappy(0.0, 0.01),
             hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
+            alert: Tween::new(0.0, ALERT_FADE, ease_out_cubic),
+            pulse: None,
         }
+    }
+
+    /// Glow opacity right now (0 = no glow): pulsing, then steady, scaled by the fade.
+    fn glow(&self) -> f32 {
+        let level = match self.pulse {
+            // sin² rises 0 → 1 → 0 once per period: each pulse starts and ends at the
+            // steady level, so the hand-over to the steady glow is seamless.
+            Some(t) => {
+                let s = (std::f32::consts::PI * t / ALERT_PULSE_PERIOD).sin();
+                ALERT_STEADY + (ALERT_PEAK - ALERT_STEADY) * s * s
+            }
+            None => ALERT_STEADY,
+        };
+        level * self.alert.value()
     }
 
     /// Does this window belong to this icon?
@@ -316,6 +352,19 @@ pub struct MenuFacts {
     pub anchor: (f32, f32),
 }
 
+/// What a hover preview (3.8) shows for one icon. Positions in window coordinates, logical px.
+pub struct PreviewFacts {
+    /// For the name label of an app that isn't running.
+    pub name: String,
+    /// Open windows with their titles, in click-cycle order.
+    pub windows: Vec<(HWND, String)>,
+    pub pixels: Option<Pixels>,
+    /// The icon's centre x, and where the popup's bottom edge goes (just above the icon at its
+    /// most magnified).
+    pub x: f32,
+    pub bottom: f32,
+}
+
 /// Where a dragged icon would go if dropped now.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Slot {
@@ -378,6 +427,20 @@ pub struct Dock {
     /// The unpin poof's dust (window coordinates). Separate from the hover trail's pool,
     /// which is clipped to the dock window — this one is drawn by the drag window.
     poof: Puffs,
+    /// The Start button (3.1): always the first slot, magnifies like an icon. Where it's
+    /// drawn (set by `place`), whether Windows' Start menu is open (accent pill under it),
+    /// and its hover highlight (magnification off).
+    start: Place,
+    start_open: bool,
+    start_pill: Spring,
+    start_hover: Tween,
+    /// The sparkle shape, made once on first paint (Direct2D geometry, unit size).
+    sparkle: Option<ID2D1PathGeometry>,
+    /// The Search pill: left edge as drawn (bar coordinates; slides as Start magnifies),
+    /// hover highlight, and the font for its label (made on first paint).
+    search_left: f32,
+    search_hover: Tween,
+    search_font: Option<IDWriteTextFormat>,
     /// Bar width at rest (logical px): follows the icons' presence, so it animates with them.
     /// Updated by `place`.
     rest_width: f32,
@@ -386,6 +449,12 @@ pub struct Dock {
     groups: Vec<AppGroup>,
     /// Index of the group that has the focused window, if any.
     focused: Option<usize>,
+    /// Windows that flashed for attention (3.10), oldest first, until they get the focus or
+    /// stop flashing.
+    attention: Vec<HWND>,
+    /// Of those, the ones whose flash may have stopped (see `flash_maybe_off`), waiting for
+    /// `settle_flash_off`.
+    flash_off: Vec<HWND>,
     /// Index of the icon under the mouse, if any.
     hovered: Option<usize>,
     /// Surface size (logical px): the bar sits bottom-centre in it.
@@ -407,10 +476,8 @@ pub struct Dock {
     /// Hover trail (dust puffs behind a sweeping mouse) switched on.
     trail: bool,
     puffs: Puffs,
-    /// Pointer x at the previous frame, while inside: how far it moved since.
-    trail_from: Option<f32>,
-    /// Distance swept since the last puff.
-    trail_dist: f32,
+    /// Turns the pointer's sweeps into puffs.
+    sweep: fx::Sweep,
 }
 
 impl Default for Dock {
@@ -422,10 +489,25 @@ impl Default for Dock {
             drag: None,
             drag_icon: None,
             poof: Puffs::default(),
+            start: Place {
+                left: SIDE_PAD,
+                size: ICON,
+                lift: 0.0,
+                pop: 1.0,
+            },
+            start_open: false,
+            start_pill: Spring::snappy(0.0, PX),
+            start_hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
+            sparkle: None,
+            search_left: SIDE_PAD + SLOT,
+            search_hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
+            search_font: None,
             rest_width: SIDE_PAD * 2.0 + ICON,
             started: false,
             groups: Vec::new(),
             focused: None,
+            attention: Vec::new(),
+            flash_off: Vec::new(),
             hovered: None,
             surface: (0.0, 0.0),
             magnification: 1.0,
@@ -438,8 +520,7 @@ impl Default for Dock {
             inside: false,
             trail: false,
             puffs: Puffs::default(),
-            trail_from: None,
-            trail_dist: 0.0,
+            sweep: fx::Sweep::default(),
         }
     }
 }
@@ -535,7 +616,83 @@ impl Dock {
         // `clone_from` reuses our Vec's memory instead of allocating a new one.
         self.windows.clone_from(&tracker.windows);
         self.foreground = tracker.foreground;
-        self.rebuild()
+        let start_changed =
+            std::mem::replace(&mut self.start_open, tracker.start_open) != tracker.start_open;
+        self.start_pill.set_target(if tracker.start_open {
+            PILL_FOCUSED_WIDTH
+        } else {
+            0.0
+        });
+        match self.rebuild() {
+            Change::None if start_changed => Change::Repaint,
+            change => change,
+        }
+    }
+
+    /// A window flashed for attention (shell hook `HSHELL_FLASH`, 3.10). Call after the
+    /// window list is up to date. Returns true if the dock needs frames.
+    ///
+    /// Windows sends this on every blink ("on"), and `HSHELL_REDRAW` in between ("off"; spike
+    /// in 3.10): a counted flash ends on "on" and the icon stays lit. Each "on" cancels a
+    /// pending "off". Only the *first* "on" pulses: apps that flash until they're looked at
+    /// (Electron's `flashFrame`: Discord, Teams...) blink about once a second forever, and
+    /// re-pulsing on each would keep the dock drawing all that time. Windows' own taskbar
+    /// does the same — it blinks a few times, then just stays lit.
+    pub fn flash(&mut self, hwnd: HWND) -> bool {
+        self.flash_off.retain(|&h| h != hwnd);
+        // The window in front needs no nudge (apps usually don't flash it anyway).
+        if self.foreground == Some(hwnd) {
+            return false;
+        }
+        let Some(g) = self
+            .groups
+            .iter_mut()
+            .find(|g| !g.leaving && g.windows.contains(&hwnd))
+        else {
+            return false; // not one of ours (a tool window, a window we don't show)
+        };
+        if self.attention.contains(&hwnd) {
+            return false; // still blinking: already lit (and maybe still pulsing)
+        }
+        if g.pulse.is_none() {
+            g.pulse = Some(0.0);
+        }
+        self.attention.push(hwnd);
+        self.set_targets();
+        true
+    }
+
+    /// The shell said "redraw" (`HSHELL_REDRAW`) for `hwnd`, whose title is now `title`. Call
+    /// *before* the window list is refreshed. Returns true if this may be a flash stopping —
+    /// the caller then calls `settle_flash_off` a little later (a blinking window flashes
+    /// "on" again within ~0.53 s, which cancels it).
+    ///
+    /// The same message also means "the title changed" (a chat app showing "(2) Discord"):
+    /// that must not end the attention, so only a redraw with an unchanged title counts.
+    pub fn flash_maybe_off(&mut self, hwnd: HWND, title: &str) -> bool {
+        if !self.attention.contains(&hwnd) || self.flash_off.contains(&hwnd) {
+            return false;
+        }
+        let same_title = self
+            .windows
+            .iter()
+            .any(|w| w.hwnd == hwnd && w.title == title);
+        if same_title {
+            self.flash_off.push(hwnd);
+        }
+        same_title
+    }
+
+    /// Windows that went "off" and didn't flash again stopped flashing (`FLASHW_STOP`, e.g.
+    /// the chat was read on the phone): drop their attention. Returns true if anything changed.
+    pub fn settle_flash_off(&mut self) -> bool {
+        if self.flash_off.is_empty() {
+            return false;
+        }
+        let off = std::mem::take(&mut self.flash_off);
+        self.attention.retain(|h| !off.contains(h));
+        self.set_targets();
+        true
     }
 
     /// Rebuild the icon list (pins, then running apps) and note which app has focus.
@@ -614,6 +771,12 @@ impl Dock {
             self.groups[i].last_active = Some(fg);
             Some(i)
         });
+        // Attention ends once the window has the focus (like Windows: clicking it, Alt+Tab,
+        // anything) or is gone.
+        let (windows, fg) = (&self.windows, self.foreground);
+        let wants = |h: &HWND| Some(*h) != fg && windows.iter().any(|w| w.hwnd == *h);
+        self.attention.retain(wants);
+        self.flash_off.retain(wants);
         // A bouncing app has answered once it has a new window, or (apps that reuse their
         // open window, e.g. Shift+click on Discord) once it takes focus.
         let focused = self.focused;
@@ -715,13 +878,19 @@ impl Dock {
             }
             let running = !g.windows.is_empty();
             let focused = self.focused == Some(i);
-            let pill = match (running, focused) {
+            let alert = g.windows.iter().any(|w| self.attention.contains(w));
+            // Wants attention: the long pill (in amber, see `paint`), like a focused app's.
+            let pill = match (running, focused || alert) {
                 (false, _) => 0.0,
                 (true, false) => PILL_RUNNING_WIDTH,
                 (true, true) => PILL_FOCUSED_WIDTH,
             };
             g.pill_width.set_target(pill);
             g.pill_focus.set_target(if focused { 1.0 } else { 0.0 });
+            g.alert.set_target(if alert { 1.0 } else { 0.0 });
+            if !alert {
+                g.pulse = None;
+            }
             if !animate {
                 g.pill_width.snap(pill);
                 g.pill_focus.snap(g.pill_focus.target());
@@ -734,6 +903,9 @@ impl Dock {
     pub fn tick(&mut self, dt: f32) -> bool {
         // `|=` (not `||`) so every animation steps, even after one reports "moving".
         let mut moving = self.magnify.step(dt);
+        moving |= self.start_pill.step(dt);
+        moving |= self.start_hover.step(dt);
+        moving |= self.search_hover.step(dt);
         for g in &mut self.groups {
             moving |= g.presence.step(dt);
             moving |= g.pop.step(dt);
@@ -748,6 +920,15 @@ impl Dock {
             moving |= g.pill_width.step(dt);
             moving |= g.pill_focus.step(dt);
             moving |= g.hover.step(dt);
+            moving |= g.alert.step(dt);
+            if let Some(t) = &mut g.pulse {
+                *t += dt;
+                if *t < ALERT_PULSES * ALERT_PULSE_PERIOD {
+                    moving = true;
+                } else {
+                    g.pulse = None; // steady from here on: no more frames
+                }
+            }
         }
         self.place();
         // Note: the pointer moving isn't an "animation" — each mouse move asks for one frame
@@ -824,32 +1005,9 @@ impl Dock {
     /// Hover trail: if the pointer swept fast enough since the last frame, drop puffs along
     /// the way, one per `TRAIL_STEP` px, just behind it. Returns whether any were added.
     fn kick_up_puffs(&mut self, dt: f32) -> bool {
-        let now = self.inside.then_some(self.pointer);
-        let from = std::mem::replace(&mut self.trail_from, now);
-        let (Some(from), Some(now), true) = (from, now, self.trail) else {
-            self.trail_dist = 0.0;
-            return false;
-        };
-        let moved = now - from;
-        let speed = moved.abs() / dt.max(0.001); // logical px per second
-        if speed < TRAIL_MIN_SPEED {
-            self.trail_dist = 0.0; // slow, careful moves leave no trail
-            return false;
-        }
-        let dir = moved.signum();
-        // Faster sweep = bigger puffs.
-        let size = 0.7 + 0.6 * ((speed - TRAIL_MIN_SPEED) / TRAIL_FULL_SPEED).min(1.0);
-        let y = self.bar_origin().1 + TRAIL_Y;
-        self.trail_dist += moved.abs();
-        let mut spawned = false;
-        while self.trail_dist >= TRAIL_STEP {
-            self.trail_dist -= TRAIL_STEP;
-            // Where the sweep crossed the step mark: `trail_dist` behind the pointer now.
-            let x = now - dir * (self.trail_dist + TRAIL_BEHIND);
-            self.puffs.spawn(x, y, dir, size);
-            spawned = true;
-        }
-        spawned
+        let now = (self.inside && self.trail).then_some(self.pointer);
+        let y = self.bar_origin().1 + fx::TRAIL_Y;
+        self.sweep.kick(now, dt, y, &mut self.puffs)
     }
 
     /// Switch the hover trail on or off (setting, or Windows' "Animation effects" off).
@@ -864,16 +1022,23 @@ impl Dock {
     fn place(&mut self) {
         // Rest layout: each icon takes `presence` of a full slot (icon + spacing), so the bar
         // width follows icons growing in and shrinking out. Empty dock: one icon's worth.
-        let slots: f32 = self.groups.iter().map(AppGroup::presence).sum();
-        self.rest_width =
-            (SIDE_PAD * 2.0 + slots * (ICON + SPACING) - SPACING).max(SIDE_PAD * 2.0 + ICON);
+        // Plus one slot for the Start button.
+        let slots: f32 = self.groups.iter().map(AppGroup::presence).sum::<f32>() + 1.0;
+        self.rest_width = SIDE_PAD * 2.0 + slots * SLOT - SPACING + SEARCH_W + SPACING;
 
         // Growth of an icon right under the pointer, e.g. 0.75 at 1.75× with the effect fully on.
         let growth = (self.magnification - 1.0) * self.magnify.value();
         let pointer = self.pointer - self.bar_origin().0; // window → bar coordinates
         self.shown.clear(); // keeps the Vec's memory
-        let mut rest_left = SIDE_PAD; // where this icon sits unmagnified
         let mut extra = 0.0; // how much the icons so far have grown in total
+        // The Start button: first slot, magnifies like any icon.
+        let size = ICON * (1.0 + growth * falloff(SIDE_PAD + ICON / 2.0 - pointer));
+        self.start.left = SIDE_PAD;
+        self.start.size = size;
+        extra += size - ICON;
+        // The Search pill: doesn't grow, just moves over as Start does.
+        self.search_left = SIDE_PAD + SLOT + extra;
+        let mut rest_left = FIRST_APP_LEFT; // where this icon sits unmagnified
         for g in &mut self.groups {
             g.rest_left = rest_left;
             let base = ICON * g.presence();
@@ -893,6 +1058,8 @@ impl Dock {
         // Then shift everything back by half the total, so the dock grows equally on both
         // sides and stays centred. With the pointer mid-dock, the icons left and right of it
         // grew by the same amount, so the one under the pointer ends up exactly where it was.
+        self.start.left -= extra / 2.0;
+        self.search_left -= extra / 2.0;
         for p in &mut self.shown {
             p.left -= extra / 2.0;
         }
@@ -915,6 +1082,20 @@ impl Dock {
         })
     }
 
+    /// Is `x` (window coordinates) on the Start button? It owns the space halfway to the first
+    /// icon, like the icons do.
+    pub fn start_hit(&self, x: f32) -> bool {
+        let x = x - self.bar_origin().0;
+        let s = &self.start;
+        x >= s.left - SPACING / 2.0 && x < s.left + s.size + SPACING / 2.0
+    }
+
+    /// Is `x` (window coordinates) on the Search pill?
+    pub fn search_hit(&self, x: f32) -> bool {
+        let x = x - self.bar_origin().0;
+        x >= self.search_left - SPACING / 2.0 && x < self.search_left + SEARCH_W + SPACING / 2.0
+    }
+
     /// The part of the window that takes the mouse (logical px). Everything else is
     /// click-through — and, because the window region also clips drawing, invisible (main.rs
     /// turns this into the window region).
@@ -932,6 +1113,23 @@ impl Dock {
     /// sliding past each other can momentarily need more room than the bound above allows,
     /// and the mouse is captured anyway.
     pub fn hot_rect(&self) -> D2D_RECT_F {
+        self.hot_rect_inner()
+    }
+
+    /// The bar as drawn by the last `paint` (surface coordinates, logical px), widened by the
+    /// magnified icons — where the renderer puts the blur (3.7).
+    pub fn bar_rect(&self) -> D2D_RECT_F {
+        let (ox, oy) = self.bar_origin();
+        let half_spread = self.spread / 2.0;
+        D2D_RECT_F {
+            left: ox - half_spread,
+            top: oy,
+            right: ox + self.rest_width + half_spread,
+            bottom: oy + BAR_HEIGHT,
+        }
+    }
+
+    fn hot_rect_inner(&self) -> D2D_RECT_F {
         let busy = self.drag.is_some()
             || self.drag_icon.is_some()
             || self.groups.iter().any(|g| g.shift.is_moving());
@@ -999,12 +1197,28 @@ impl Dock {
             self.magnify.set_target(amount);
             changed = true;
         }
+        // The Search pill doesn't magnify, so it always lights up when hovered.
+        let target = if x.is_some_and(|x| self.search_hit(x)) {
+            1.0
+        } else {
+            0.0
+        };
+        if self.search_hover.target() != target {
+            self.search_hover.set_target(target);
+            changed = true;
+        }
         if magnifying {
             // The growing icon is the hover feedback; the highlight (and its fade frames)
             // is only for magnification = off.
             return changed;
         }
         let hovered = x.and_then(|x| self.hit_test(x));
+        let on_start = x.is_some_and(|x| self.start_hit(x));
+        let target = if on_start { 1.0 } else { 0.0 };
+        if self.start_hover.target() != target {
+            self.start_hover.set_target(target);
+            changed = true;
+        }
         // `|` (not `||`): always update the hover state, even if we already know to redraw.
         changed | self.set_hovered(hovered)
     }
@@ -1048,6 +1262,7 @@ impl Dock {
 
     /// The icon at `index` was clicked. Behaves like the Windows taskbar:
     ///  - not running, or `new_instance` (Shift+click) → launch it
+    ///  - a window wants attention → bring that one (3.10)
     ///  - app not focused          → bring back its most recently used window
     ///  - focused, one window      → minimize it
     ///  - focused, several windows → focus the next one (cycle)
@@ -1062,6 +1277,15 @@ impl Dock {
                 return Some(Action::Launch { target, args });
             }
         };
+        // One of its windows wants attention: that's the one you're after (newest first).
+        if let Some(&wants) = self
+            .attention
+            .iter()
+            .rev()
+            .find(|h| group.windows.contains(h))
+        {
+            return Some(Action::Activate(wants));
+        }
         if self.focused != Some(index) {
             return Some(Action::Activate(group.last_active.unwrap_or(first)));
         }
@@ -1213,7 +1437,7 @@ impl Dock {
         // A running app is pinned only when dropped among the pins: left of the middle of the
         // spacing after the last one. Its own spot right after them means "no change" — so
         // a small accidental drag never pins anything.
-        let boundary = pins_end.map_or(SIDE_PAD + ICON / 2.0, |end| end + SPACING / 2.0);
+        let boundary = pins_end.map_or(FIRST_APP_LEFT + ICON / 2.0, |end| end + SPACING / 2.0);
         if x < boundary {
             Slot::Pin(k)
         } else {
@@ -1324,6 +1548,44 @@ impl Dock {
         })
     }
 
+    /// Which app the icon at `index` is (`None` for one on its way out).
+    pub fn app_id_at(&self, index: usize) -> Option<&str> {
+        let g = self.groups.get(index).filter(|g| !g.leaving)?;
+        Some(&g.app_id)
+    }
+
+    /// What the hover preview (3.8) shows for `app_id`, if it's in the dock.
+    pub fn preview_facts(&self, app_id: &str) -> Option<PreviewFacts> {
+        let g = self
+            .groups
+            .iter()
+            .find(|g| g.app_id == app_id && !g.leaving)?;
+        let (x, _, _) = self.slot_center(app_id)?;
+        let title = |h: &HWND| {
+            let w = self.windows.iter().find(|w| w.hwnd == *h);
+            w.map_or_else(String::new, |w| w.title.clone())
+        };
+        // Pinned: the pin's name. Otherwise the program's file name, e.g. "notepad".
+        let name = match &g.pin {
+            Some(pin) => pin.name.clone(),
+            None => {
+                let file = g.exe_path.rsplit('\\').next().unwrap_or(&g.app_id);
+                file.trim_end_matches(".exe").to_owned()
+            }
+        };
+        // Icons grow upwards from their bottom edge: the most magnified one reaches
+        // `ICON * magnification` above it. Popup 8 px above that, or above the bar.
+        let top = self.bar_origin().1;
+        let icon_top = top + ICON_TOP + ICON - ICON * self.magnification;
+        Some(PreviewFacts {
+            name,
+            windows: g.windows.iter().map(|h| (*h, title(h))).collect(),
+            pixels: g.pixels.clone(),
+            x,
+            bottom: icon_top.min(top) - 8.0,
+        })
+    }
+
     /// The icon of `app_id` right now (by identity: indexes go stale while a menu is open).
     pub fn index_of(&self, app_id: &str) -> Option<usize> {
         self.groups
@@ -1401,12 +1663,16 @@ impl Dock {
                     bar_width + half_spread - inset,
                     BAR_HEIGHT - inset,
                 ),
-                radiusX: 18.0,
-                radiusY: 18.0,
+                radiusX: BAR_RADIUS,
+                radiusY: BAR_RADIUS,
             };
-            brush.SetColor(&rgba(0x1E1E2A, 0.80));
+            // Fill and edge from the dock's look (3.7; Acrylic/Mica: the blur is underneath,
+            // put there by the renderer at `bar_rect`).
+            let look = crate::look::style();
+            let halo_strength = look.halo();
+            brush.SetColor(&look.fill);
             dc.FillRoundedRectangle(&bar, &brush);
-            brush.SetColor(&rgba(0xFFFFFF, 0.16));
+            brush.SetColor(&look.outline);
             dc.DrawRoundedRectangle(&bar, &brush, 1.0, None);
 
             let (mut dpi, mut _dpi_y) = (96.0, 96.0);
@@ -1416,6 +1682,54 @@ impl Dock {
             // Hover-trail puffs: on the bar but behind the icons (and pills), so the icons
             // stay crisp and the dust reads as kicked up behind them.
             self.puffs.paint(dc, &brush);
+
+            // Everything on the bar from here on gets a readability halo in see-through
+            // looks (render.rs `Halo`): the Search label, the pills, the sparkle.
+            let halo = crate::render::Halo::begin(dc, halo_strength)?;
+
+            // The Start button (3.1): our own "kira" sparkle in the accent colour.
+            let s = self.start;
+            let hover = self.start_hover.value();
+            if hover > 0.0 && highlight {
+                brush.SetColor(&rgba(HOVER.0, HOVER.1 * hover));
+                let hover = D2D1_ROUNDED_RECT {
+                    rect: at(
+                        s.left - HOVER_PAD,
+                        ICON_TOP - HOVER_PAD + 2.0,
+                        s.left + ICON + HOVER_PAD,
+                        BAR_HEIGHT - 3.0,
+                    ),
+                    radiusX: 8.0,
+                    radiusY: 8.0,
+                };
+                dc.FillRoundedRectangle(&hover, &brush);
+            }
+            if self.sparkle.is_none() {
+                self.sparkle = sparkle_geometry(dc).ok();
+            }
+            if let Some(sparkle) = &self.sparkle {
+                let (l, t, r, b) = s.drawn();
+                draw_sparkle(dc, &brush, sparkle, &at(l, t, r, b));
+            }
+            self.paint_search(dc, &brush, ox, oy);
+
+            // Accent pill while Windows' Start menu is open, like a focused app's.
+            let width = self.start_pill.value();
+            if width > 0.5 {
+                brush.SetColor(&rgba(PILL_FOCUSED.0, PILL_FOCUSED.1));
+                let center_x = s.left + s.size / 2.0;
+                let pill = D2D1_ROUNDED_RECT {
+                    rect: at(
+                        center_x - width / 2.0,
+                        PILL_CENTER_Y - PILL_HEIGHT / 2.0,
+                        center_x + width / 2.0,
+                        PILL_CENTER_Y + PILL_HEIGHT / 2.0,
+                    ),
+                    radiusX: PILL_HEIGHT / 2.0,
+                    radiusY: PILL_HEIGHT / 2.0,
+                };
+                dc.FillRoundedRectangle(&pill, &brush);
+            }
 
             // The lifted icon is drawn by the drag window; its slot stays empty (the gap).
             let lifted = match (&self.drag, &self.drag_icon) {
@@ -1447,6 +1761,25 @@ impl Dock {
                     dc.FillRoundedRectangle(&hover, &brush);
                 }
 
+                // Attention glow (3.10): a backplate behind the icon, like Windows' flashing
+                // button. It stays inside the bar (the slot widens as the icon magnifies; a
+                // big icon pokes out of the top), so it never needs a bigger window region.
+                let glow = group.glow();
+                if glow > 0.0 {
+                    brush.SetColor(&rgba(ALERT_GLOW, glow));
+                    let plate = D2D1_ROUNDED_RECT {
+                        rect: at(
+                            x - HOVER_PAD,
+                            ICON_TOP - HOVER_PAD + 2.0,
+                            x + place.size + HOVER_PAD,
+                            BAR_HEIGHT - 3.0,
+                        ),
+                        radiusX: 8.0,
+                        radiusY: 8.0,
+                    };
+                    dc.FillRoundedRectangle(&plate, &brush);
+                }
+
                 if !group.icon_tried {
                     group.icon_tried = true;
                     let shortcut = group.pin.as_ref().and_then(Pin::shortcut_path);
@@ -1471,7 +1804,12 @@ impl Dock {
                 // "running" and "focused". It stays on the bar, centred under the icon.
                 let width = group.pill_width.value();
                 if width > 0.5 {
-                    brush.SetColor(&mix(PILL_RUNNING, PILL_FOCUSED, group.pill_focus.value()));
+                    let color = mix(PILL_RUNNING, PILL_FOCUSED, group.pill_focus.value());
+                    brush.SetColor(&blend(
+                        color,
+                        rgba(ALERT_PILL.0, ALERT_PILL.1),
+                        group.alert.value(),
+                    ));
                     let center_x = x + place.size / 2.0;
                     let pill = D2D1_ROUNDED_RECT {
                         rect: at(
@@ -1486,20 +1824,192 @@ impl Dock {
                     dc.FillRoundedRectangle(&pill, &brush);
                 }
             }
+            if let Some(halo) = halo {
+                halo.finish()?;
+            }
         }
         Ok(())
     }
 }
 
+impl Dock {
+    /// The Search pill: a rounded box with a magnifier and "Search", like Windows' own.
+    fn paint_search(
+        &mut self,
+        dc: &ID2D1DeviceContext,
+        brush: &ID2D1SolidColorBrush,
+        ox: f32,
+        oy: f32,
+    ) {
+        use windows_numerics::Vector2;
+        if self.search_font.is_none() {
+            self.search_font = search_font().ok();
+        }
+        let left = ox + self.search_left;
+        let top = oy + ICON_TOP + ICON / 2.0 - SEARCH_H / 2.0;
+        let hover = self.search_hover.value();
+        let box_ = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left,
+                top,
+                right: left + SEARCH_W,
+                bottom: top + SEARCH_H,
+            },
+            radiusX: SEARCH_H / 2.0,
+            radiusY: SEARCH_H / 2.0,
+        };
+        let mid = top + SEARCH_H / 2.0;
+        unsafe {
+            brush.SetColor(&rgba(0xFFFFFF, 0.07 + 0.07 * hover));
+            dc.FillRoundedRectangle(&box_, brush);
+            brush.SetColor(&rgba(0xFFFFFF, 0.12));
+            dc.DrawRoundedRectangle(&box_, brush, 1.0, None);
+            // Magnifier: a ring and a short handle down-right.
+            let (cx, cy, r) = (left + 15.0, mid - 1.0, 4.5);
+            brush.SetColor(&rgba(0xFFFFFF, 0.8));
+            let ring = D2D1_ELLIPSE {
+                point: Vector2 { X: cx, Y: cy },
+                radiusX: r,
+                radiusY: r,
+            };
+            dc.DrawEllipse(&ring, brush, 1.5, None);
+            let d = r * 0.72;
+            dc.DrawLine(
+                Vector2 {
+                    X: cx + d,
+                    Y: cy + d,
+                },
+                Vector2 {
+                    X: cx + d + 3.5,
+                    Y: cy + d + 3.5,
+                },
+                brush,
+                1.6,
+                None,
+            );
+            if let Some(font) = &self.search_font {
+                brush.SetColor(&rgba(0xFFFFFF, 0.7));
+                let text = windows::core::HSTRING::from("Search");
+                let rect = D2D_RECT_F {
+                    left: left + 27.0,
+                    top,
+                    right: left + SEARCH_W - 8.0,
+                    bottom: top + SEARCH_H,
+                };
+                dc.DrawText(
+                    &text,
+                    font,
+                    &rect,
+                    brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            }
+        }
+    }
+}
+
+/// The Search pill's label font: Segoe UI (Windows' UI font), vertically centred.
+fn search_font() -> Result<IDWriteTextFormat> {
+    unsafe {
+        let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        let font = dwrite.CreateTextFormat(
+            windows::core::w!("Segoe UI"),
+            None,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            12.5,
+            windows::core::w!("en-us"),
+        )?;
+        font.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        font.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        Ok(font)
+    }
+}
+
 /// Blend two (colour, alpha) pairs: `t` = 0 gives `a`, 1 gives `b`.
 fn mix(a: (u32, f32), b: (u32, f32), t: f32) -> D2D1_COLOR_F {
-    let (ca, cb) = (rgba(a.0, a.1), rgba(b.0, b.1));
+    blend(rgba(a.0, a.1), rgba(b.0, b.1), t)
+}
+
+/// Blend two colours: `t` = 0 gives `ca`, 1 gives `cb`.
+fn blend(ca: D2D1_COLOR_F, cb: D2D1_COLOR_F, t: f32) -> D2D1_COLOR_F {
     let lerp = |x: f32, y: f32| x + (y - x) * t;
     D2D1_COLOR_F {
         r: lerp(ca.r, cb.r),
         g: lerp(ca.g, cb.g),
         b: lerp(ca.b, cb.b),
         a: lerp(ca.a, cb.a),
+    }
+}
+
+/// How far in the sparkle's curves are pulled: smaller = thinner, sharper points. (Shared with
+/// the tray icon, trayicon.rs, which draws the same shape without Direct2D.)
+pub const SPARKLE_PINCH: f32 = 0.16;
+
+/// The Start button's shape: a four-point sparkle ("kira") in a unit box (−1..1). Each side
+/// is a curve pulled in towards the centre, which pinches the points sharp — the classic
+/// twinkle of manga/anime highlights, built from plain curves (no image).
+fn sparkle_geometry(dc: &ID2D1DeviceContext) -> Result<ID2D1PathGeometry> {
+    use windows_numerics::Vector2;
+    const PINCH: f32 = SPARKLE_PINCH;
+    let point = |x: f32, y: f32| Vector2 { X: x, Y: y };
+    unsafe {
+        let geometry = dc.GetFactory()?.CreatePathGeometry()?;
+        let sink = geometry.Open()?;
+        sink.BeginFigure(point(0.0, -1.0), D2D1_FIGURE_BEGIN_FILLED);
+        // Top → right → bottom → left → back to top.
+        let tips = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
+        let controls = [
+            (PINCH, -PINCH),
+            (PINCH, PINCH),
+            (-PINCH, PINCH),
+            (-PINCH, -PINCH),
+        ];
+        for ((x, y), (cx, cy)) in tips.into_iter().zip(controls) {
+            sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                point1: point(cx, cy),
+                point2: point(x, y),
+            });
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        Ok(geometry)
+    }
+}
+
+/// Draw the Start sparkle filling `rect`: a big accent sparkle, a little low-left, and a small
+/// white one twinkling at its top right.
+fn draw_sparkle(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    sparkle: &ID2D1PathGeometry,
+    rect: &D2D_RECT_F,
+) {
+    use windows_numerics::Matrix3x2;
+    let r = (rect.right - rect.left) / 2.0;
+    let (cx, cy) = (
+        (rect.left + rect.right) / 2.0,
+        (rect.top + rect.bottom) / 2.0,
+    );
+    // Scale the unit shape by `k`, centred on (x, y).
+    let place = |k: f32, x: f32, y: f32| Matrix3x2 {
+        M11: k,
+        M12: 0.0,
+        M21: 0.0,
+        M22: k,
+        M31: x,
+        M32: y,
+    };
+    unsafe {
+        dc.SetTransform(&place(r * 0.86, cx - r * 0.12, cy + r * 0.12));
+        brush.SetColor(&rgba(PILL_FOCUSED.0, PILL_FOCUSED.1));
+        dc.FillGeometry(sparkle, brush, None);
+        dc.SetTransform(&place(r * 0.34, cx + r * 0.6, cy - r * 0.6));
+        brush.SetColor(&rgba(0xFFFFFF, 0.95));
+        dc.FillGeometry(sparkle, brush, None);
+        dc.SetTransform(&Matrix3x2::identity());
     }
 }
 
@@ -1587,7 +2097,7 @@ mod tests {
 
     /// Window x of icon `i`'s centre, at rest.
     fn rest_center(dock: &Dock, i: usize) -> f32 {
-        dock.bar_origin().0 + SIDE_PAD + i as f32 * (ICON + SPACING) + ICON / 2.0
+        dock.bar_origin().0 + FIRST_APP_LEFT + i as f32 * SLOT + ICON / 2.0
     }
 
     #[test]
@@ -1663,7 +2173,7 @@ mod tests {
         dock.place();
         for (i, p) in dock.shown.iter().enumerate() {
             assert_eq!(p.size, ICON);
-            assert_eq!(p.left, SIDE_PAD + i as f32 * (ICON + SPACING));
+            assert_eq!(p.left, FIRST_APP_LEFT + i as f32 * SLOT);
         }
         assert_eq!(dock.spread, 0.0);
     }
@@ -1696,9 +2206,8 @@ mod tests {
 
     /// A fake window list: one window per app name (handle = position + 1).
     fn tracker(apps: &[&str]) -> Tracker {
-        Tracker {
-            windows: apps
-                .iter()
+        Tracker::fake(
+            apps.iter()
                 .enumerate()
                 .map(|(i, app)| AppWindow {
                     hwnd: HWND((i + 1) as *mut _),
@@ -1707,8 +2216,7 @@ mod tests {
                     title: app.to_string(),
                 })
                 .collect(),
-            foreground: None,
-        }
+        )
     }
 
     /// Run the animations until everything is at rest (at most 5 s of frames).
@@ -2212,5 +2720,130 @@ mod tests {
         assert!((f.anchor.0 - x).abs() < 0.01);
         assert!(f.anchor.1 < y && f.anchor.1 > dock.bar_origin().1 - 1.0);
         assert!(f.windows.is_empty() && f.pinned);
+    }
+
+    // ---- Start button (3.1) ----
+
+    fn ox_of(dock: &Dock) -> f32 {
+        dock.bar_origin().0
+    }
+
+    #[test]
+    fn start_comes_first_and_owns_its_slot() {
+        let mut dock = dock_with(&["a", "b"], &[]);
+        dock.magnify.snap(0.0);
+        dock.place();
+        assert_eq!(dock.start.left, SIDE_PAD);
+        assert_eq!(dock.shown[0].left, FIRST_APP_LEFT);
+        // Bar = padding + Start + 2 icons.
+        assert_eq!(
+            dock.rest_width,
+            SIDE_PAD * 2.0 + 3.0 * SLOT - SPACING + SEARCH_W + SPACING
+        );
+        // The Search pill sits between Start and the apps.
+        let search = ox_of(&dock) + SIDE_PAD + SLOT + SEARCH_W / 2.0;
+        assert!(dock.search_hit(search) && !dock.start_hit(search));
+        assert_eq!(dock.hit_test(search), None);
+        let ox = dock.bar_origin().0;
+        let start_center = ox + SIDE_PAD + ICON / 2.0;
+        assert!(dock.start_hit(start_center));
+        assert_eq!(dock.hit_test(start_center), None);
+        let first_icon = ox + FIRST_APP_LEFT + ICON / 2.0;
+        assert!(!dock.start_hit(first_icon));
+        assert_eq!(dock.hit_test(first_icon), Some(0));
+    }
+
+    #[test]
+    fn start_magnifies_like_an_icon() {
+        let mut dock = dock_with(&["a", "b"], &[]);
+        let x = dock.bar_origin().0 + SIDE_PAD + ICON / 2.0;
+        dock.pointer = x;
+        dock.magnify.snap(1.0);
+        dock.place();
+        assert!((dock.start.size - ICON * 1.75).abs() < 0.01);
+        assert!(dock.start_hit(x));
+    }
+
+    #[test]
+    fn start_pill_shows_while_start_is_open() {
+        let mut dock = dock_with(&["a"], &[]);
+        let mut t = tracker(&[]);
+        t.start_open = true;
+        assert_eq!(dock.update(&t), Change::Repaint);
+        settle(&mut dock);
+        assert_eq!(dock.start_pill.value(), PILL_FOCUSED_WIDTH);
+        t.start_open = false;
+        assert_eq!(dock.update(&t), Change::Repaint);
+        settle(&mut dock);
+        assert_eq!(dock.start_pill.value(), 0.0);
+    }
+
+    #[test]
+    fn flashing_window_glows_until_it_gets_the_focus() {
+        let mut dock = Dock::default();
+        let mut t = tracker(&["a", "b"]);
+        dock.update(&t);
+        settle(&mut dock);
+        let b = HWND(2 as *mut _);
+
+        assert!(dock.flash(b));
+        dock.tick(ALERT_PULSE_PERIOD / 2.0); // top of the first pulse
+        assert!(dock.groups[1].glow() > ALERT_STEADY);
+        assert_eq!(dock.groups[0].glow(), 0.0, "only the flashing app");
+        settle(&mut dock); // pulses end: the frames stop...
+        assert!(
+            (dock.groups[1].glow() - ALERT_STEADY).abs() < 1e-4,
+            "...but it stays lit"
+        );
+        assert_eq!(dock.groups[1].pill_width.value(), PILL_FOCUSED_WIDTH);
+        // It keeps blinking (an app flashing until it's looked at): no new pulse, no frames.
+        assert!(!dock.flash(b));
+        assert!(!dock.tick(1.0 / 60.0));
+
+        t.foreground = Some(b);
+        dock.update(&t);
+        settle(&mut dock);
+        assert_eq!(dock.groups[1].glow(), 0.0, "focus ends it");
+        assert!(dock.attention.is_empty());
+
+        // The focused window flashing doesn't light anything.
+        assert!(!dock.flash(b));
+    }
+
+    #[test]
+    fn flash_stops_on_a_redraw_but_not_on_a_retitle() {
+        let mut dock = Dock::default();
+        let mut t = tracker(&["a"]);
+        dock.update(&t);
+        let a = t.windows[0].hwnd;
+        dock.flash(a);
+
+        // Blinking: "off", then "on" again before it settles → still lit.
+        assert!(dock.flash_maybe_off(a, "a"));
+        dock.flash(a);
+        assert!(!dock.settle_flash_off());
+        assert_eq!(dock.attention, [a]);
+
+        // A new title isn't a flash stopping.
+        assert!(!dock.flash_maybe_off(a, "(1) a"));
+        t.windows[0].title = "(1) a".into();
+        dock.update(&t);
+        assert_eq!(dock.attention, [a]);
+
+        // "Off" with nothing after it: FLASHW_STOP.
+        assert!(dock.flash_maybe_off(a, "(1) a"));
+        assert!(dock.settle_flash_off());
+        assert!(dock.attention.is_empty());
+        settle(&mut dock);
+        assert_eq!(dock.groups[0].glow(), 0.0);
+    }
+
+    #[test]
+    fn clicking_brings_the_window_that_wants_attention() {
+        let mut dock = Dock::default();
+        dock.update(&tracker(&["a", "a"])); // one app, two windows (handles 1 and 2)
+        assert!(matches!(dock.click(0, false), Some(Action::Activate(h)) if h.0 as usize == 1));
+        dock.flash(HWND(2 as *mut _));
+        assert!(matches!(dock.click(0, false), Some(Action::Activate(h)) if h.0 as usize == 2));
     }
 }

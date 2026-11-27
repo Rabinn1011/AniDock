@@ -47,6 +47,11 @@ pub struct Tracker {
     pub windows: Vec<AppWindow>,
     /// The tracked window that has focus, if any.
     pub foreground: Option<HWND>,
+    /// Windows' Start menu is open (it has the focus). The dock lights up its Start button.
+    pub start_open: bool,
+    /// The raw foreground window at the last sync, so the Start check (which asks the
+    /// window's process for its exe) only runs when focus actually moved.
+    last_raw_foreground: HWND,
 }
 
 /// ID of the "SHELLHOOK" message (registered messages get their number at runtime).
@@ -63,9 +68,22 @@ impl Tracker {
         let mut tracker = Self {
             windows: Vec::new(),
             foreground: None,
+            start_open: false,
+            last_raw_foreground: HWND::default(),
         };
         tracker.sync();
         tracker
+    }
+
+    /// A tracker with these windows, no focus, nothing scanned (unit tests).
+    #[cfg(test)]
+    pub fn fake(windows: Vec<AppWindow>) -> Self {
+        Self {
+            windows,
+            foreground: None,
+            start_open: false,
+            last_raw_foreground: HWND::default(),
+        }
     }
 
     /// Re-scan. Returns true if anything visible changed (so the caller knows to redraw).
@@ -111,6 +129,14 @@ impl Tracker {
         let foreground = self.find_foreground();
         changed |= foreground != self.foreground;
         self.foreground = foreground;
+
+        let raw = unsafe { GetForegroundWindow() };
+        if raw != self.last_raw_foreground {
+            self.last_raw_foreground = raw;
+            let start_open = is_start_menu(raw);
+            changed |= start_open != self.start_open;
+            self.start_open = start_open;
+        }
         changed
     }
 
@@ -183,7 +209,7 @@ pub fn is_app_window(hwnd: HWND) -> bool {
 
 /// "Cloaked" = DWM keeps the window alive but doesn't show it: windows on other virtual
 /// desktops, Store apps that are suspended or still starting up.
-fn is_cloaked(hwnd: HWND) -> bool {
+pub fn is_cloaked(hwnd: HWND) -> bool {
     let mut cloaked: u32 = 0;
     let ok = unsafe {
         DwmGetWindowAttribute(
@@ -198,7 +224,7 @@ fn is_cloaked(hwnd: HWND) -> bool {
 
 /// Window title. `InternalGetWindowText` never sends a message to the window, so a frozen
 /// app can't freeze us (`GetWindowTextLength` can).
-fn title(hwnd: HWND) -> String {
+pub fn title(hwnd: HWND) -> String {
     let mut buf = [0u16; 512];
     let len = unsafe { InternalGetWindowText(hwnd, &mut buf) } as usize;
     String::from_utf16_lossy(&buf[..len])
@@ -212,6 +238,24 @@ fn class_name(hwnd: HWND) -> String {
 
 /// Full path of the window's executable. "Limited information" access works even for most
 /// elevated (admin) processes.
+/// Is `hwnd` Windows' Start menu? It's a `Windows.UI.Core.CoreWindow` — a class shared with
+/// notifications and other shell surfaces, so we go by the exe: StartMenuExperienceHost.exe on
+/// older Windows 11 builds; on newer ones (found in 3.1 on build 26300) Start and Search are
+/// one panel hosted by SearchHost.exe, both titled "Search" — so Search counts as "Start
+/// open" too. (Telling them apart is left for 3.7's per-state looks.)
+pub fn is_start_menu(hwnd: HWND) -> bool {
+    if hwnd.is_invalid() {
+        return false;
+    }
+    let exe = exe_path(hwnd).to_lowercase();
+    exe.ends_with(r"\startmenuexperiencehost.exe") || exe.ends_with(r"\searchhost.exe")
+}
+
+/// Is the Start menu open right now?
+pub fn start_menu_open() -> bool {
+    is_start_menu(unsafe { GetForegroundWindow() })
+}
+
 fn exe_path(hwnd: HWND) -> String {
     unsafe {
         let Ok(process) = open_process(hwnd) else {

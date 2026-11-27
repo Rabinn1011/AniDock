@@ -81,6 +81,60 @@ fn ease_out_back(t: f32) -> f32 {
     1.0 + (c + 1.0) * u * u * u + c * u * u
 }
 
+/// Hover trail (2.3): sweeps slower than this (logical px/s) leave no puffs...
+const TRAIL_MIN_SPEED: f32 = 220.0;
+/// ...and puffs reach full size this much faster than that.
+const TRAIL_FULL_SPEED: f32 = 900.0;
+/// One puff per this many px swept.
+const TRAIL_STEP: f32 = 15.0;
+/// Puffs start this far behind the pointer...
+const TRAIL_BEHIND: f32 = 8.0;
+/// ...at this height in a bar (from its top): along the "floor" by the pills, where dust gets
+/// kicked up.
+pub const TRAIL_Y: f32 = 39.0;
+
+/// Turns a sweeping pointer into a hover trail. Used by the dock and the status island (3.7),
+/// each with its own `Puffs`.
+#[derive(Default)]
+pub struct Sweep {
+    /// Pointer x at the previous frame, while over the bar: how far it moved since.
+    from: Option<f32>,
+    /// Distance swept since the last puff.
+    dist: f32,
+}
+
+impl Sweep {
+    /// Once per frame: `pointer` = the mouse's x now (`None` = not over the bar, or trail
+    /// off). If it swept fast enough since the last frame, drop puffs at height `y` along the
+    /// way, one per `TRAIL_STEP` px, just behind it. Returns whether any were added.
+    pub fn kick(&mut self, pointer: Option<f32>, dt: f32, y: f32, puffs: &mut Puffs) -> bool {
+        let from = std::mem::replace(&mut self.from, pointer);
+        let (Some(from), Some(now)) = (from, pointer) else {
+            self.dist = 0.0;
+            return false;
+        };
+        let moved = now - from;
+        let speed = moved.abs() / dt.max(0.001); // logical px per second
+        if speed < TRAIL_MIN_SPEED {
+            self.dist = 0.0; // slow, careful moves leave no trail
+            return false;
+        }
+        let dir = moved.signum();
+        // Faster sweep = bigger puffs.
+        let size = 0.7 + 0.6 * ((speed - TRAIL_MIN_SPEED) / TRAIL_FULL_SPEED).min(1.0);
+        self.dist += moved.abs();
+        let mut spawned = false;
+        while self.dist >= TRAIL_STEP {
+            self.dist -= TRAIL_STEP;
+            // Where the sweep crossed the step mark: `dist` behind the pointer now.
+            let x = now - dir * (self.dist + TRAIL_BEHIND);
+            puffs.spawn(x, y, dir, size);
+            spawned = true;
+        }
+        spawned
+    }
+}
+
 pub struct Puffs {
     slots: [Puff; CAPACITY],
     /// Tiny random-number generator state (xorshift; quality doesn't matter here).

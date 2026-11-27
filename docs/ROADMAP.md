@@ -49,26 +49,45 @@ in the phase's "Budget check" line.
   1.6% CPU, drag 1.6–2.3% (budget < 3% animating); ~13.5–14 MB while dragging ✅ (2026-11-27)
 
 ## Phase 3 — Taskbar basics (→ v0.1 daily driver)
-- ☐ 3.1 Start button (opens Start menu), show-desktop corner
-- ☐ 3.2 Clock + date (click opens Windows calendar flyout)
-- ☐ 3.3 Quick buttons: volume, network, battery → open Windows' own flyouts
-- ☐ 3.4 Tray: spike first — does Windows' notification-area overflow flyout open while the taskbar is
+- ✅ 3.1 Start button (opens Start menu), **Search pill** (opens Start's search), show-desktop corner.
+  Layout (user decision): Win11-like *islands* — Start + Search + apps in the centred dock; clock,
+  quick buttons and tray in a bottom-right status island; show-desktop sliver in the very corner.
+- ✅ 3.2 Clock + date (click opens Windows calendar flyout)
+- ✅ 3.3 Quick buttons: volume, network, battery → open Windows' own flyouts
+- ✅ 3.4 Tray: spike first — does Windows' notification-area overflow flyout open while the taskbar is
   hidden? Yes → overflow button that opens it. No → our own tray host (receive apps' tray icons
   ourselves). Then: Kiradock's own tray icon opening the Kiradock menu (TranslucentTB-style), and
   optionally tray icons shown inline in the dock.
-- ☐ 3.5 Fullscreen detection: dock steps aside for games/video (`ABN_FULLSCREENAPP`)
-- ☐ 3.6 Start with Windows toggle ("Open at boot" in the Kiradock menu); single-instance guard
-- ☐ 3.7 Dock look per state (like TranslucentTB's feature set — our own implementation, no GPL code):
+- ✅ 3.5 Fullscreen detection: dock steps aside for games/video (`ABN_FULLSCREENAPP`)
+- ✅ 3.6 Start with Windows toggle ("Open at boot" in the Kiradock menu); single-instance guard
+- ✅ 3.7 Dock look per state (like TranslucentTB's feature set — our own implementation, no GPL code):
   desktop / visible window / maximized window / Start / Search / Task View opened / battery saver,
   each × clear / tinted (colour) / opaque, chosen in the Kiradock menu. Spike first: blur & acrylic
   behind our DirectComposition bar (composition backdrop brush vs. undocumented accent policy) —
-  RAM cost and robustness across Windows updates.
-- Budget check: —
+  RAM cost and robustness across Windows updates. Note (3.1): on newer Win11 builds Start and Search
+  are one SearchHost.exe panel (both titled "Search") — "Start vs Search opened" needs another signal.
+  - ✅ 3.7a Looks: Acrylic (blur behind) / Mica (blurred wallpaper) / Tinted / Clear / Opaque, picked in
+    Kiradock menu → Appearance; renderer moved to Windows.UI.Composition for the blur.
+  - ✅ 3.7b Per-state: detect desktop / visible window / maximized / Start-Search / Task View / energy
+    saver, and a look per state.
+- ✅ 3.8 Window previews on hover: live thumbnails of an app's windows (DWM thumbnails), click to
+  switch (user wants Windows taskbar parity — "don't take away useful features").
+- ✅ 3.9 Jump lists in the right-click menu: recent/pinned files and app tasks.
+- ✅ 3.10 Attention: icon flashes when an app wants attention (theme-neutral now; anime emote in 6.7).
+  Progress bars on icons only if feasible — apps report progress to the real taskbar; skip if it
+  turns into a headache (user OK'd). → progress skipped (see Log).
+- Budget check: **16.8–17.7 MB** private WS + **1.2 MB** watchdog, idle CPU 0–0.02%, GPU 0%, exe 0.91 MB ✅ (2026-11-27)
 
 ## Milestone — go public as FOSS (after Phase 3, when v0.1 is a daily driver)
 Repo stays **private** until this milestone is done.
 - ☐ P.1 Pick license (MIT/Apache-2.0 = permissive; GPL-3.0 = forks must stay open) and add LICENSE
-- ☐ P.2 Name check: "Kiradock" free on GitHub / trademark search / no existing app with that name
+- ☐ P.1b App icon redesign (user, 3.4): the four-point sparkle reads as a generic "AI assistant" glyph.
+  Design our own Kiradock mark; it's used by the Start button (dock.rs `sparkle_geometry`) and the tray
+  icon (trayicon.rs `sparkle_outline`), plus the future .exe/installer icon.
+- ☐ P.2 **Rename the app** (user, 3.7b): "KiraDock" is already taken — a Mac-style magnifying dock launcher by
+  haga-sys.jp in the Microsoft Store. Pick a new name (check GitHub / Store / trademarks), then rename
+  everywhere: crate + exe, window classes (`KiradockBar`, ...), mutex `Local\Kiradock.Dock`, `%APPDATA%\Kiradock`
+  + `%LOCALAPPDATA%\Kiradock` (migrate the old folders), HKCU Run value, tray icon tooltip, menus, docs.
 - ☐ P.3 Budget proof: measured idle RAM/CPU, side-by-side with Seelen UI / stock taskbar
 - ☐ P.4 README: screenshots + GIF, install, "how to restore the taskbar" note, contributing basics
 - ☐ P.5 Release build + GitHub Release; flip repo to public
@@ -337,3 +356,189 @@ Repo stays **private** until this milestone is done.
   until the tray icon (3.4). Live-tested: menu over Firefox (dark, rounded), pin/unpin Docker Desktop,
   Explorer New window + Close all windows, focus returns to VS Code, Exit restores the taskbar.
   37 unit tests. Phase 2 complete.
+- 2026-11-27 — Phase 2 merged (PR #3); branch `phase-3-taskbar-basics`. Roadmap additions from the user
+  (Windows taskbar parity — "don't take away useful features"): 3.8 window previews, 3.9 jump lists,
+  3.10 attention flash (+ progress bars only if feasible).
+- 2026-11-27 — 3.1 done. **User decisions:** islands layout; Start icon = our own "kira" sparkle (Direct2D
+  path: 4 quadratic curves pinched to the centre + a small white twin; no logo); a Search pill like
+  Windows' search box (fixed 108×28, doesn't magnify; DirectWrite label). Start magnifies like an icon;
+  accent pill under it while Start is open. Click = Windows key via `SendInput` (no official API; it also
+  closes Start — toggle; if our click already closed it, we don't reopen). Right-click = Win+X menu (it
+  appears where Windows' hidden Start button would be). **Search pill = Windows key too** (user's idea):
+  Win+S drew Windows' own search field where the hidden taskbar's search box sits — over our dock
+  (user's taskbar search mode = "Search box"); Start's panel has its field at the top and typing goes
+  there. Findings: on build 26300 Start *and* Search are one SearchHost.exe CoreWindow titled "Search" →
+  "Start open" = foreground exe is SearchHost or StartMenuExperienceHost. New `EVENT_SYSTEM_FOREGROUND`
+  hook → re-scan (Start isn't an app window; also keeps the focus pill fresh). Show-desktop corner
+  (`src/corner.rs`): its own tiny window over the strip's right end (reaches the corner pixel, which the
+  dock window doesn't), layered at alpha 1 (0 would stop taking the mouse), 70 on hover; click = Win+D.
+  **Known:** after Win+X → Esc the focus stays on the hidden taskbar (same as the real taskbar, but
+  invisible) — revisit if it bothers. Testing lessons: a leftover spike dock stacked under the test dock
+  (a click launched Explorer); the user's typing landed in a Win+X menu opened by a test (Task Manager
+  opened) — real-input tests only when the user is away. Budget: 12.9 + 1.1 MB (+0.9 MB DirectWrite),
+  0% CPU/GPU, exe 0.71 MB. 40 unit tests.
+- 2026-11-27 — 3.1 follow-up (dropped): the Win+X menu opens over the sparkle/Search pill (where Windows'
+  hidden Start button would be). Tried lifting it above the dock: it isn't a classic menu on build 26300
+  but a XAML popup (`Xaml_WindowedPopupClass`, no EVENT_SYSTEM_MENUPOPUPSTART; first shown off-screen,
+  then places and animates itself) — moving it would mean fighting XAML's layout. User: leave it.
+  (With Start already open, Windows places it above the dock by itself.)
+- 2026-11-27 — 3.2 done (`src/status.rs`): the **status island** (bottom-right, same look as the bar, drawn
+  on the dock's surface — no extra window; window region = dock ∪ island via `CombineRgn`). Clock + date
+  in the user's own format (`GetTimeFormatEx`/`GetDateFormatEx`, null locale = user's), two lines,
+  right-aligned like Win11, DirectWrite text layouts measured once per change. A one-shot timer re-armed
+  to fire 50 ms after each minute turns → at most one frame a minute; also refreshed on WM_TIMECHANGE,
+  WM_SETTINGCHANGE (format) and resume from sleep. Hover brightens it (the dock doesn't magnify then);
+  click = Win+N (notification center + calendar, what the taskbar clock opens); right-click = Kiradock
+  menu. User: "looks clean". Budget 13.2 + 1.1 MB, idle CPU 0.06%, GPU 0%, exe 0.73 MB. 42 unit tests.
+- 2026-11-27 — 3.3 done (`src/quick.rs` + quick group in `status.rs`). **User decisions:** our own icon shapes
+  (Wi-Fi fan with 4 lit steps / Ethernet screen / ×; speaker with 0–3 waves or ×; battery with charge fill,
+  red ≤ 10% unplugged, bolt when plugged), battery **percentage shown** as text. One group like Win11 →
+  Quick Settings (Win+A); clock stays Win+N; separate hover highlights. Event-driven, no polling: power
+  setting notifications (battery %, AC) via WM_POWERBROADCAST; Core Audio COM callbacks written in Rust
+  with `#[implement]` (volume/mute + default-device change; needs `windows-core` as a direct dependency);
+  `NotifyIpInterfaceChange` + `NotifyRouteChange2`; WLAN notifications. Callbacks run on Windows' threads
+  → post one coalesced QUICK_MSG → re-read all (< 1 ms). Internet link = `GetBestInterface(8.8.8.8)` (a
+  routing lookup, nothing sent) → `GetIfEntry2` type; Wi-Fi quality via `WlanQueryInterface`.
+  **Found + fixed:** idle CPU 0.35% (budget fail) — the reported Wi-Fi quality swings 55 ↔ 84 every few
+  seconds and my 25-point steps flipped 3 ↔ 4 bars → a redraw each time; Windows showed full bars → store
+  *bars* with generous edges (20/35/50) and a 5-point margin. **Tried + dropped:** opening the panels via
+  `ms-actioncenter:` links to avoid Quick Settings' keyboard-focus ring on the Wi-Fi tile: the ring stays
+  (Windows draws it whenever the panel isn't opened from its own taskbar button) and links don't toggle —
+  keys do. Budget: 14.1 + 1.2 MB, idle CPU 0.04%, GPU 0%, exe 0.75 MB. 44 unit tests.
+- 2026-11-27 — 3.4 part 1 (`src/tray.rs`, `^` at the island's left end). **Spike answer: yes** — Windows'
+  hidden-icons flyout (`TopLevelWindowForOverflowXamlIsland`) opens with the taskbar hidden. No API, and UI
+  Automation sees nothing inside a hidden taskbar, so: Win+B (focus → first tray item), then UIA
+  `GetFocusedElement` must report AutomationId `SystemTrayIcon` ("Show Hidden Icons") before we Invoke
+  it — else Esc (with all icons shown there's no `^` and Enter would launch an app's icon). Runs on a
+  short thread (MTA COM). Windows opens it where the hidden taskbar's `^` would be — over our island
+  and our `^` (a second click hit the flyout) → lifted above the island with SetWindowPos once it has
+  the focus (works: it's a plain top-level window, unlike the Win+X XAML popup). Click again = Esc.
+  **Found + fixed:** closing the flyout (or Win+X → Esc) leaves focus on the *hidden* taskbar → guard:
+  EVENT_SYSTEM_FOREGROUND on Shell_TrayWnd → 600 ms timer → still there → hand focus to the top app
+  window; Windows refused (anti-focus-stealing: the last input wasn't ours) → `AttachThreadInput` to
+  the focused thread around SetForegroundWindow (the usual workaround). **Found + fixed:** the WLAN
+  service reports background scans every ~10 s → a re-read (~60 ms debug) each time → only connection /
+  disconnection / signal-change codes count now. Budget 14.1 + 1.2 MB, idle CPU 0.02–0.06%, GPU 0%.
+- 2026-11-27 — 3.4 done (part 2, `src/trayicon.rs`): **Kiradock's own tray icon** — shows in the hidden-icons
+  flyout (taskbar hidden); left/right click or Enter opens the Kiradock menu above it (`Shell_NotifyIconW`,
+  NOTIFYICON_VERSION_4 → one message per action with the icon's position). The icon is the Start sparkle
+  rasterized in code (same curves sampled into a polygon, 4×4 samples per pixel, 32-bit icon via
+  `CreateIconIndirect`): no image file, crisp at SM_CXSMICON for our DPI (20 px at 125%); twinkle white in
+  dark Windows mode, deep blue in light. Re-added on TaskbarCreated, redrawn on DPI/theme change, removed
+  on exit / session end / panic. After a menu, focus goes back to the previous window unless it was the
+  dock, hidden taskbar or the flyout (closed by then) → top app window. **Found + fixed (from 3.4 part 1):**
+  right-click on the sparkle → Win+X menu vanished after ~600 ms: the menu keeps the focus on the hidden
+  taskbar, so the focus guard took it away. Guard now waits while an Explorer `Xaml_WindowedPopupClass`
+  window is visible, uncloaked and on a monitor (re-checks every 600 ms). User: "everything looks good";
+  sparkle looks like an AI-assistant glyph → redesign before going public (P.1b). Budget 13.8 + 1.2 MB,
+  idle CPU 0%, GPU 0%, exe 0.76 MB. 48 unit tests.
+- 2026-11-27 — 3.5 done (`src/fullscreen.rs`): the dock **and the show-desktop corner hide** while a fullscreen
+  app is in front on the dock's monitor, and come back on top when it leaves. Rule (ours, not Windows'):
+  the foreground window covers the whole monitor (a maximized window stops at the work area, so it
+  doesn't), isn't ours and isn't Explorer's (desktop, Task View, Alt+Tab). `ABN_FULLSCREENAPP` is only a
+  nudge to re-check — with the taskbar hidden, a dock that wrongly stays hidden would strand the user, so
+  every focus change re-evaluates (Alt+Tab / Windows key always bring it back). Checked at the end of
+  every re-scan (foreground events, shell hook — whose fullscreen-activated message fired before
+  ABN_FULLSCREENAPP in every test, even on a pure resize). Corner layouts stay hidden while aside.
+  Tested: borderless window open/close, same-handle resize to fullscreen and back (F11-like), maximized
+  window (dock stays); user: real F11 / video / Alt+Tab "works". Budget 14.5 + 1.2 MB, idle CPU 0.06%,
+  GPU 0%, exe 0.76 MB. 49 unit tests.
+- 2026-11-27 — 3.6 done. **User decisions:** "Open at boot" = a checkmark in the Kiradock menu, **off by
+  default**, per-user Run key (`src/autostart.rs`; no admin, listed in Task Manager → Startup apps); a second
+  launch **quits quietly**. Registers the running exe (quoted path) — tick it from the release build for
+  daily use. Reads Task Manager's own switch (`Explorer\StartupApproved\Run`, odd first byte = disabled) so
+  the checkmark never lies; ticking in our menu clears an earlier "Disabled". Single instance: named mutex
+  `Local\Kiradock.Dock` checked before the watchdog / taskbar take-over (ERROR_ALREADY_EXISTS → exit 0);
+  `--watchdog` / `--restore-taskbar` skip it. Tested: second copy exits in 45 ms (no second watchdog); user
+  ticked + unticked → Run value written / removed. Budget 14.2 + 1.2 MB, idle CPU 0.04%, GPU 0%, exe
+  0.77 MB. 50 unit tests.
+- 2026-11-27 — 3.7a done. **Spike (blur behind our bar):** (1) undocumented accent policy
+  (`SetWindowCompositionAttribute`, what TranslucentTB uses): acrylic works, plain blur draws black on this
+  build, and it **ignores the window region** (rounded or two-piece) — it would blur our whole full-width
+  strip → dropped. (2) Windows.UI.Composition `HostBackdropBrush`: real blur, smooth rounded clip, +0.2 MB;
+  needs the documented `DWMWA_USE_HOSTBACKDROPBRUSH` window attribute (black without it) → chosen. (3) DWM
+  system backdrop needs a framed window shaped like the bar → not tried. **Renderer** (`render.rs`): last stage
+  DirectComposition → Windows.UI.Composition (dispatcher queue on the UI thread, DesktopWindowTarget, swap
+  chain via `CreateCompositionSurfaceForSwapChain`, brush pinned top-left, no stretch); two backdrop sprites
+  under the content, clipped to rounded-rect geometries placed every frame from `Dock::bar_rect` /
+  `Status::rect` (only changes are sent). **Looks** (`src/look.rs`, saved as `look` in config.toml, Kiradock
+  menu → Appearance): Acrylic (default, user) / Mica = `TryCreateBlurredWallpaperBackdropBrush` (user idea:
+  "use the wallpaper") / Tinted (old look) / Clear / Opaque. **User:** no dark tint on the blur looks — fill
+  0, outline only. Blur falls back to Tinted when Transparency effects are off or energy saver is on
+  (re-checked on WM_SETTINGCHANGE / power broadcasts) or Mica isn't available. User asked whether the
+  island was still tinted: measured — island 9–13 vs wallpaper beside it 11–17 (of 255); their wallpaper's
+  corner is near-black. **Also:** hover trail on the status island too (user request) — sweep logic moved to
+  `fx::Sweep`, island has its own puff pool. Budget 14.2 + 1.1 MB, idle CPU 0.08%, GPU 0%, exe 0.79 MB
+  (first run failed at 1.27% CPU — user was hovering; re-run clean). 53 unit tests.
+- 2026-11-27 — 3.7a follow-ups (user requests): **status colours** on the island — battery fill green while
+  plugged in, amber ≤ 20 %, red ≤ 10 % (on battery; the % text follows when low); a red cross on the network
+  icon when disconnected. **Fixed (from 3.3):** switching Wi-Fi off kept 4 bars — the internet route outlived
+  the link and "Wi-Fi not connected" fell back to full signal. Now a link counts only if it's up and connected
+  (`OperStatus` / `MediaConnectState`), and Wi-Fi the WLAN service calls disconnected = no network. User
+  re-tested: off → red cross, on → bars back. 54 unit tests. Drawing / read-path only: no idle cost.
+- 2026-11-27 — 3.7b done. **User decisions:** the Desktop look is the base, every other state overrides it
+  or says "Don't change" (the default for all, so nothing changes until opted in); a short fade between looks.
+  Kiradock menu → Appearance → Desktop / Window open / Maximized window / Start / Search open / Task View /
+  Energy saver (no blurred looks offered there: blur is off in energy saver); saved as `[dock.look_when]`.
+  Highest state that applies *and* has a look wins: energy saver > Task View > Start/Search > maximized >
+  window open > desktop (`look::resolve`). **Detection** (`src/scene.rs`, from scratch each time): window
+  open / maximized = a tracked window on the dock's monitor that isn't minimized (`IsZoomed`); Start/Search =
+  the tracker's existing SearchHost check; Task View = foreground `XamlExplorerHostIslandWindow` titled "Task
+  View" (Alt+Tab is the same class, titled differently; title is translated — 8.4). Re-checked on focus
+  changes / re-scans, plus new WinEvent hooks for minimize start/end and drag end. Maximize/restore has no
+  event of its own, only `EVENT_OBJECT_LOCATIONCHANGE`, which also fires for every cursor move → hooked only
+  while a Maximized look is set, debounced by a 60 ms timer. Measured (release, ~500 scripted moves/s for
+  10 s): under the 15.6 ms CPU-time resolution either way, hook on or off. **Fade:** 150 ms ease-out mix of
+  fill/outline colours and the blur layer's opacity (`SpriteVisual::SetOpacity`), ~10 frames then idle; mid-
+  fade changes start from what's on screen; instant when "Animation effects" is off. User tested every state:
+  "everything works flawlessly". Budget 14.6 + 1.1 MB, idle CPU 0.04%, GPU 0%, exe 0.83 MB. 58 unit tests.
+- 2026-11-27 — 3.8 done (`src/preview.rs`). **User decisions:** Windows-like cards (icon + title, live picture,
+  × on hover; click = switch, middle-click = close), a name pill for pinned apps that aren't running, Windows
+  timing (show after 400 ms on an icon, switch instantly once open, close 300 ms after leaving icon and popup;
+  labels go at once). **Spike:** DWM thumbnails (`DwmRegisterThumbnail`) draw on top of a per-pixel-alpha
+  layered window as well as on a system-backdrop popup → layered window drawn on the CPU like the drag ghost
+  (no GPU chain; bitmap only while shown). Live pictures cost us nothing — DWM composites them. Cards side
+  by side, shrinking (to half) to fit the screen; thumbnails kept across refreshes for windows still there;
+  a click on the dock / menu / fullscreen app closes it; window list changes refresh it. **Follow-ups (user):**
+  too much padding → the pictures included the windows' invisible ~8 px resize borders (a maximized window's
+  hang off every screen edge): crop to `DWMWA_EXTENDED_FRAME_BOUNDS` (`rcSource`), and tighter spacing.
+  Island unreadable over a white page in Acrylic/Clear → **readability halo** (user picked it over auto
+  light/dark content and a tint floor): island content and the dock's sparkle / Search text / pills / icons are
+  recorded into a Direct2D command list and drawn over a blurred dark copy (built-in shadow effect), strength
+  by look (full on Clear/Acrylic/Mica, ~0 on Tinted, none on Opaque; `Style::halo`). User: "perfect". Also
+  found (user): the name "KiraDock" is taken → ROADMAP P.2 rename. Budget 17.5 + 1.2 MB (+3 MB, likely
+  Direct2D's effect pipeline for the halo), idle CPU 0.04%, GPU 0%, exe 0.86 MB. 63 unit tests.
+- 2026-11-27 — 3.9 done (`src/jumplist.rs`). **Spike:** the documented `IApplicationDocumentLists` gives an
+  app's Recent / Frequent (Explorer, VS Code; empty for Firefox / Discord). Apps' own lists live in
+  `%APPDATA%\Microsoft\Windows\Recent\CustomDestinations\<hash>.customDestinations-ms`; the hash = CRC-64
+  (reflected, poly 0x92C64265D32139A4, init all ones) of the upper-cased AppUserModelID as UTF-16 — found by
+  matching Explorer's well-known `f01b4d95cf55d32a`, verified on all pins. Format: version 2, categories
+  (custom name + objects / known Recent-Frequent marker / tasks), each ending 0xBABFFBAB; objects = class ID +
+  `IPersistStream` data, which Windows' own ShellLink / ShellItem objects load from a memory stream (they
+  report how far they read). Only those two class IDs are accepted; anything unexpected = no jump list
+  (tests: cut at every byte, bad version, foreign class). **User decisions:** skip *pinned* jump-list items
+  (another undocumented format, pinning would mean writing it); small icons per entry (icon location via
+  `SHDefExtractIconW`, else the item's shell icon; menu item bitmaps freed with the menu). Menu: sections
+  (greyed headings, ≤ 10 entries), Tasks last, then Open / Pin / Close. Entries open via ShellExecute with
+  the link's path or shell location + arguments + folder. Apps keyed by exe path (no AUMID) get none.
+  Read on right-click: 35–100 ms in debug builds. **Fixes (user):** while a menu is open the dock froze
+  mid-animation (magnified, dust hanging) — Windows runs the menu's own message loop, so our frame loop
+  stops; now the hover is released and a 15 ms timer draws until at rest (`settle_for_menu`). Clicking the
+  same icon to close its menu also minimized the app (the click reaches the dock after closing the menu)
+  → that one press is ignored, as on the taskbar. Hover doesn't work while a menu is open (menus capture
+  the mouse; same on the Windows taskbar) — accepted. Budget 17.3 + 1.2 MB, idle CPU 0.07%, GPU 0%, exe
+  0.90 MB. 66 unit tests.
+- 2026-11-27 — Follow-up (user): the gap around the bar in its reserved strip went from 4 to 1 logical px
+  above and below (tried 0/0 and 0 above/2 below live first): maximized windows now stop just above the bar.
+- 2026-11-27 — 3.10 done. **Spike:** the shell hook sends `HSHELL_FLASH` (0x8006) on every blink "on" and
+  `HSHELL_REDRAW` (6) on every "off"; a counted flash ends on "on" (stays lit); `FLASHW_STOP` sends one
+  `HSHELL_REDRAW` — the same code as a title change. Flash-until-focused (`FLASHW_TIMERNOFG`, Electron's
+  `flashFrame`: Discord, Teams) sends "on" ~once a second forever. **Design (user: amber glow):** an amber
+  backplate behind the icon pulses 3× (1.5 s), then stays softly lit with no frames; the pill turns amber and
+  long. Only the first "on" pulses (like Windows: blink a few times, then stay lit). Ends when that window
+  gets the focus or closes, or when it stops flashing: a redraw with an *unchanged* title, not followed by
+  "on" within 700 ms (`FLASH_OFF_TIMER`) — a retitle like "(1) Discord" keeps it lit. Clicking the icon
+  brings the window that wants attention. Focused windows don't light. **Progress bars skipped:** apps'
+  `ITaskbarList3` progress goes to whatever `Shell_TrayWnd` they find = Explorer's hidden taskbar; reading
+  it means injecting into Explorer or replacing the shell. Budget (Phase 3 check) 16.8–17.7 + 1.2 MB, idle
+  CPU 0–0.02%, GPU 0%, exe 0.91 MB. 69 unit tests.

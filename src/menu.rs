@@ -10,23 +10,74 @@
 //! disappears, `GetProcAddress` finds nothing and menus are simply light — nothing breaks.
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, DeleteObject, HBITMAP,
+};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, PCSTR, Result, w};
+use windows::core::{HSTRING, PCSTR, PCWSTR, Result, w};
 
-/// A popup menu being built. Freed (with its submenus) when dropped.
-pub struct Menu(HMENU);
+use crate::icons::Pixels;
+
+/// A popup menu being built. Freed (with its submenus and item icons) when dropped.
+pub struct Menu(HMENU, Vec<HBITMAP>);
 
 impl Menu {
     pub fn new() -> Result<Self> {
-        Ok(Self(unsafe { CreatePopupMenu()? }))
+        Ok(Self(unsafe { CreatePopupMenu()? }, Vec::new()))
+    }
+
+    /// A clickable item with a small icon in front (jump lists, 3.9). The icon should be the
+    /// menu's small-icon size (`icon_size`); no icon = plain item.
+    pub fn icon_item(&mut self, id: u32, text: &str, icon: Option<&Pixels>) {
+        // `&` in menu text marks a keyboard shortcut letter; a title's own `&` must be `&&`.
+        self.item(id, &text.replace('&', "&&"));
+        let Some(bitmap) = icon.and_then(bitmap) else {
+            return;
+        };
+        let info = MENUITEMINFOW {
+            cbSize: size_of::<MENUITEMINFOW>() as u32,
+            fMask: MIIM_BITMAP,
+            hbmpItem: bitmap,
+            ..Default::default()
+        };
+        unsafe {
+            let _ = SetMenuItemInfoW(self.0, id, false, &info);
+        }
+        // Menus don't own item bitmaps: we free them with the menu.
+        self.1.push(bitmap);
+    }
+
+    /// A greyed, unclickable line: a section heading ("Recent", "Tasks").
+    pub fn heading(&self, text: &str) {
+        unsafe {
+            let _ = AppendMenuW(
+                self.0,
+                MF_STRING | MF_GRAYED,
+                0,
+                &HSTRING::from(text.replace('&', "&&")),
+            );
+        }
     }
 
     /// A clickable item; `id` is what `show` returns when it's picked (must not be 0).
     pub fn item(&self, id: u32, text: &str) {
         unsafe {
             let _ = AppendMenuW(self.0, MF_STRING, id as usize, &HSTRING::from(text));
+        }
+    }
+
+    /// An item with a checkmark when `checked` (an on/off setting).
+    pub fn check_item(&self, id: u32, text: &str, checked: bool) {
+        let flags = if checked {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING
+        };
+        unsafe {
+            let _ = AppendMenuW(self.0, flags, id as usize, &HSTRING::from(text));
         }
     }
 
@@ -38,10 +89,11 @@ impl Menu {
 
     /// A "Text ›" entry that opens `sub`. The parent takes ownership: Windows destroys
     /// submenus together with their parent menu.
-    pub fn submenu(&self, text: &str, sub: Menu) {
+    pub fn submenu(&mut self, text: &str, mut sub: Menu) {
         unsafe {
             let _ = AppendMenuW(self.0, MF_POPUP, sub.0.0 as usize, &HSTRING::from(text));
         }
+        self.1.append(&mut sub.1); // its icons are ours to free now
         std::mem::forget(sub); // don't let `Drop` free it a second time
     }
 
@@ -71,7 +123,38 @@ impl Drop for Menu {
     fn drop(&mut self) {
         unsafe {
             let _ = DestroyMenu(self.0);
+            for bitmap in self.1.drain(..) {
+                let _ = DeleteObject(bitmap.into());
+            }
         }
+    }
+}
+
+/// Small-icon size for menus at `dpi` (16 px at 100 %).
+pub fn icon_size(dpi: u32) -> i32 {
+    unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }
+}
+
+/// Icon pixels (premultiplied BGRA, what icons.rs makes) as a 32-bit bitmap a menu can draw
+/// with its transparency.
+fn bitmap(px: &Pixels) -> Option<HBITMAP> {
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: px.width as i32,
+            biHeight: -(px.height as i32), // top row first
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    unsafe {
+        let mut bits = std::ptr::null_mut();
+        let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+        std::ptr::copy_nonoverlapping(px.bgra.as_ptr(), bits as *mut u8, px.bgra.len());
+        Some(bitmap)
     }
 }
 
@@ -99,13 +182,24 @@ pub fn follow_dark_mode() {
 
 /// The "Choose your app mode" setting: dark?
 fn apps_use_dark_mode() -> bool {
+    personalize_is_dark(w!("AppsUseLightTheme"))
+}
+
+/// The "Choose your Windows mode" setting: dark? That's what the taskbar and its flyouts
+/// (where our tray icon shows) follow — separate from the app mode above.
+pub fn system_uses_dark_mode() -> bool {
+    personalize_is_dark(w!("SystemUsesLightTheme"))
+}
+
+/// Read one of the Personalize "...UseLightTheme" switches (missing = light, Windows' default).
+fn personalize_is_dark(name: PCWSTR) -> bool {
     let mut light = 1u32;
     let mut size = size_of::<u32>() as u32;
     unsafe {
         let _ = RegGetValueW(
             HKEY_CURRENT_USER,
             w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
-            w!("AppsUseLightTheme"),
+            name,
             RRF_RT_REG_DWORD,
             None,
             Some(&mut light as *mut u32 as *mut _),

@@ -35,6 +35,12 @@ pub struct DockSettings {
     /// whenever Windows' "Animation effects" setting is off.
     #[serde(default = "yes")]
     pub hover_trail: bool,
+    /// How the bar is filled (3.7): acrylic / mica / tinted / clear / opaque.
+    #[serde(default)]
+    pub look: crate::look::Look,
+    /// Looks per state (3.7b), `[dock.look_when]`: a state left out keeps `look`.
+    #[serde(default)]
+    pub look_when: crate::look::Overrides,
 }
 
 // serde's `default = "..."` needs a function name, not a value.
@@ -53,6 +59,8 @@ impl Default for DockSettings {
         Self {
             magnification: default_magnification(),
             hover_trail: yes(),
+            look: Default::default(),
+            look_when: Default::default(),
         }
     }
 }
@@ -105,6 +113,10 @@ const HEADER: &str = "\
 #
 # [dock] magnification = how big the icon under the mouse grows (1.0 = off, max 2.5).
 #        hover_trail = dust clouds behind the mouse when sweeping across the dock (true/false).
+#        look = 'acrylic' (blur behind), 'mica' (blurred wallpaper), 'tinted', 'clear' or
+#        'opaque' — also in the Kiradock menu → Appearance.
+# [dock.look_when] a different look while: window_open, maximized, start_search, task_view,
+#        energy_saver (e.g. maximized = 'opaque'). Left out = same as `look`.
 #
 # [[pinned]] entries are shown first in the dock, in this order. Each needs a `name` and a
 # `shortcut` (a .lnk in the pins folder next to this file) or an `exe`. `app_id` / `exe` are
@@ -146,6 +158,22 @@ pub fn load_or_create() -> Config {
 /// same rule as at startup: never overwrite something the user may be halfway through fixing.
 /// (Comments the user added are lost: the file is rewritten from the parsed values.)
 pub fn save_pins(pinned: &[Pin]) {
+    modify(|config| config.pinned = pinned.to_vec());
+}
+
+/// Save the dock's look (picked in the Kiradock menu).
+pub fn save_look(look: crate::look::Look) {
+    modify(|config| config.dock.look = look);
+}
+
+/// Save the per-state looks.
+pub fn save_overrides(overrides: crate::look::Overrides) {
+    modify(|config| config.dock.look_when = overrides);
+}
+
+/// Read the config file, change it with `change`, write it back. If the file has an error,
+/// leave it alone (the user may be mid-edit) — the change just isn't saved.
+fn modify(change: impl FnOnce(&mut Config)) {
     let Some(path) = config_dir().map(|d| d.join("config.toml")) else {
         return;
     };
@@ -153,20 +181,17 @@ pub fn save_pins(pinned: &[Pin]) {
         Ok(text) => match toml::from_str::<Config>(&text) {
             Ok(config) => config,
             Err(_) => {
-                eprintln!("{} has an error; pin changes not saved", path.display());
+                eprintln!("{} has an error; change not saved", path.display());
                 return;
             }
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
         Err(e) => {
-            eprintln!(
-                "couldn't read {}: {e}; pin changes not saved",
-                path.display()
-            );
+            eprintln!("couldn't read {}: {e}; change not saved", path.display());
             return;
         }
     };
-    config.pinned = pinned.to_vec();
+    change(&mut config);
     if let Err(e) = save(&config) {
         eprintln!("couldn't write {}: {e}", path.display());
     }

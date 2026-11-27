@@ -9,6 +9,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
 # Vector2 (Direct2D points); already part of the `windows` crate family, same locked version.
 windows-numerics = "0.3.1"
+# Needed by `#[implement]` (COM callbacks written in Rust, quick.rs); same locked version.
+windows-core = "0.62.2"
 # Only the Windows API areas we actually use are compiled in (keeps builds fast, binary small).
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
@@ -23,7 +25,6 @@ windows = { version = "0.62.2", features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
-    "Win32_Graphics_DirectComposition",
     # Screen-edge reservation (Phase 1.2)
     "Win32_UI_Shell",
     "Win32_System_Console",
@@ -31,6 +32,8 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_Accessibility",
     # Crash watchdog: wait for the dock process to exit (Phase 1.4)
     "Win32_System_Threading",
+    # Single instance: a named mutex (3.6) — CreateMutexW's signature lives behind this
+    "Win32_Security",
     # Window tracking: cloaked check (Phase 1.5); debug overlay text
     "Win32_Graphics_Dwm",
     "Win32_Graphics_DirectWrite",
@@ -39,6 +42,8 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Com_StructuredStorage", # PROPVARIANT (property values)
     "Win32_System_Variant",
     "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_Shell_Common", # IObjectArray, item ID lists (jump lists, 3.9)
+    "Win32_System_Environment", # %VARIABLES% in jump-list icon paths
     "Win32_Storage_EnhancedStorage",
     "Win32_Storage_Packaging_Appx",
     # Mouse leave tracking for hover (Phase 1.7)
@@ -46,6 +51,26 @@ windows = { version = "0.62.2", features = [
     # Pinned apps: read the taskbar order from the registry (Phase 1.8)
     "Win32_System_Registry",
     "Win32_Storage_FileSystem", # reading .lnk shortcuts
+    # Clock: local time + the user's time/date format (Phase 3.2)
+    "Win32_Globalization",
+    "Win32_System_SystemInformation",
+    # Quick buttons: battery, volume, network + Wi-Fi signal (Phase 3.3)
+    "Win32_System_Power",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_WinSock",
+    # Renderer on Windows.UI.Composition: backdrop blur under the bar (3.7)
+    "Foundation",
+    "Foundation_Numerics",
+    "System",
+    "UI",
+    "UI_Composition",
+    "UI_Composition_Desktop",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
 ] }
 
 # Release builds: smallest + fastest binary. Lightweight is the project's top priority.
