@@ -1,12 +1,29 @@
-//! GPU renderer: Direct3D 11 → DXGI swap chain → Direct2D drawing → DirectComposition.
+//! GPU renderer: Direct3D 11 → DXGI swap chain → Direct2D drawing → Windows.UI.Composition.
 //!
 //! Why this stack: a normal window can't have smooth per-pixel transparency *and* GPU drawing.
-//! DirectComposition can. The chain is:
+//! A composition visual tree can. The chain is:
 //!   1. Direct3D 11 device   = our handle to the GPU
 //!   2. DXGI swap chain      = a pair of off-screen images (with alpha) we draw into
 //!   3. Direct2D context     = the 2D drawing API (shapes, text, images) that draws into it
-//!   4. DirectComposition    = tells Windows' compositor (DWM) "show this image as the window"
+//!   4. Windows.UI.Composition = tells Windows' compositor (DWM) what the window shows:
+//!
+//! ```text
+//! root ─┬─ backdrop: bar     (blur, rounded clip)  ← only for Acrylic / Mica
+//!       ├─ backdrop: island  (same)
+//!       └─ content           (our swap chain, on top)
+//! ```
+//!
+//! Until 3.7 step 4 was DirectComposition, which can't show "what's behind the window". The
+//! newer Windows.UI.Composition (same engine, WinRT API) can: its *host backdrop brush* is the
+//! blur Windows' own acrylic uses (spike in 3.7: ~0.2 MB, documented; the undocumented
+//! "accent policy" TranslucentTB uses ignored our window shape and blurred the whole strip).
+//! The blur layers sit in the same tree as our drawing, so they always line up with it.
 
+use windows::UI::Composition::Desktop::DesktopWindowTarget;
+use windows::UI::Composition::{
+    CompositionBackdropBrush, CompositionBrush, CompositionRoundedRectangleGeometry,
+    CompositionStretch, Compositor, ContainerVisual, SpriteVisual,
+};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -14,10 +31,17 @@ use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP,
 };
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::Win32::Graphics::DirectComposition::*;
+use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::core::{Interface, Result};
+use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
+use windows::Win32::System::WinRT::{
+    CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions,
+};
+use windows::core::{BOOL, Interface, Result};
+use windows_numerics::Vector2;
+
+use crate::look::Blur;
 
 /// The swap chain is created with this flag so it hands out a "ready for the next frame"
 /// waitable object (see `Renderer::frame_waitable`). Every `ResizeBuffers` must repeat it.
@@ -30,11 +54,29 @@ pub struct Renderer {
     /// Signalled when the swap chain can take another frame (about once per screen refresh
     /// while we're drawing). The frame loop waits on it instead of on a timer.
     waitable: HANDLE,
+    /// The visual tree's root, sized to the window.
+    root: ContainerVisual,
+    /// Blur layers under the bar and the island, each clipped to a rounded rectangle.
+    backdrops: [Backdrop; 2],
+    /// The blur brushes: what's behind the window, and the wallpaper (`None` before Windows
+    /// 11). Which one the layers show is `blur`.
+    behind: CompositionBackdropBrush,
+    wallpaper: Option<CompositionBackdropBrush>,
+    blur: Option<Blur>,
     // Not used after setup, but they must stay alive or the window goes blank.
     // (A leading `_` tells Rust "I know this field is never read".)
-    _dcomp_device: IDCompositionDevice,
-    _target: IDCompositionTarget,
-    _visual: IDCompositionVisual,
+    _queue: windows::System::DispatcherQueueController,
+    _compositor: Compositor,
+    _target: DesktopWindowTarget,
+}
+
+/// One blur layer: a sprite showing the host backdrop, clipped to `shape`.
+struct Backdrop {
+    sprite: SpriteVisual,
+    shape: CompositionRoundedRectangleGeometry,
+    /// Last placement (physical px: left, top, right, bottom, radius), to skip identical
+    /// updates.
+    last: Option<[f32; 5]>,
 }
 
 impl Renderer {
@@ -97,22 +139,77 @@ impl Renderer {
             let d2d_device = d2d_factory.CreateDevice(&dxgi_device)?;
             let dc = d2d_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
 
-            // 4) DirectComposition: window ← target ← visual ← swap chain.
-            let dcomp_device: IDCompositionDevice = DCompositionCreateDevice(&dxgi_device)?;
-            let target = dcomp_device.CreateTargetForHwnd(hwnd, true)?;
-            let visual = dcomp_device.CreateVisual()?;
-            visual.SetContent(&swap_chain)?;
-            target.SetRoot(&visual)?;
-            dcomp_device.Commit()?;
+            // 4) Windows.UI.Composition. It needs a "dispatcher queue" on this thread (its way
+            //    of running work on our message loop), and a window opt-in for the backdrop
+            //    blur (documented, Windows 11; on older Windows the blur layers stay empty).
+            let queue = CreateDispatcherQueueController(DispatcherQueueOptions {
+                dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_STA,
+            })?;
+            let on = BOOL(1);
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_HOSTBACKDROPBRUSH,
+                &on as *const BOOL as *const _,
+                size_of::<BOOL>() as u32,
+            );
+            let compositor = Compositor::new()?;
+            // `true` = above anything else drawn in the window (there's nothing else).
+            let target = compositor
+                .cast::<ICompositorDesktopInterop>()?
+                .CreateDesktopWindowTarget(hwnd, true)?;
+            let root = compositor.CreateContainerVisual()?;
+            root.SetSize(Vector2 {
+                X: width as f32,
+                Y: height as f32,
+            })?;
+            let whole = Vector2 { X: 1.0, Y: 1.0 }; // "as big as my parent"
+            // The blur brushes, each shared by both layers.
+            let behind = compositor.CreateHostBackdropBrush()?;
+            let wallpaper = compositor.TryCreateBlurredWallpaperBackdropBrush().ok();
+            let make_backdrop = || -> Result<Backdrop> {
+                let sprite = compositor.CreateSpriteVisual()?;
+                sprite.SetRelativeSizeAdjustment(whole)?;
+                let shape = compositor.CreateRoundedRectangleGeometry()?;
+                sprite.SetClip(&compositor.CreateGeometricClipWithGeometry(&shape)?)?;
+                sprite.SetIsVisible(false)?;
+                root.Children()?.InsertAtTop(&sprite)?;
+                Ok(Backdrop {
+                    sprite,
+                    shape,
+                    last: None,
+                })
+            };
+            let backdrops = [make_backdrop()?, make_backdrop()?];
+            // Our drawing on top: the swap chain as a brush, pinned to the top-left and never
+            // stretched (mid-resize the image and the visual can briefly differ in size).
+            let surface = compositor
+                .cast::<ICompositorInterop>()?
+                .CreateCompositionSurfaceForSwapChain(&swap_chain)?;
+            let content_brush = compositor.CreateSurfaceBrushWithSurface(&surface)?;
+            content_brush.SetStretch(CompositionStretch::None)?;
+            content_brush.SetHorizontalAlignmentRatio(0.0)?;
+            content_brush.SetVerticalAlignmentRatio(0.0)?;
+            let content = compositor.CreateSpriteVisual()?;
+            content.SetRelativeSizeAdjustment(whole)?;
+            content.SetBrush(&content_brush)?;
+            root.Children()?.InsertAtTop(&content)?;
+            target.SetRoot(&root)?;
 
             let renderer = Self {
                 dc,
                 swap_chain,
                 dpi,
                 waitable,
-                _dcomp_device: dcomp_device,
+                root,
+                backdrops,
+                behind,
+                wallpaper,
+                blur: None,
+                _queue: queue,
+                _compositor: compositor,
                 _target: target,
-                _visual: visual,
             };
             renderer.bind_back_buffer()?;
             Ok(renderer)
@@ -158,13 +255,76 @@ impl Renderer {
             self.swap_chain
                 .ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, SWAP_FLAGS)?;
         }
+        self.root.SetSize(Vector2 {
+            X: width as f32,
+            Y: height as f32,
+        })?;
         self.dpi = dpi;
+        // Positions were in the old pixels: place the blur layers again next frame.
+        self.backdrops.iter_mut().for_each(|b| b.last = None);
         self.bind_back_buffer()
     }
 
     /// Surface size in logical pixels (physical size scaled by the DPI).
     pub fn size(&self) -> D2D_SIZE_F {
         unsafe { self.dc.GetSize() }
+    }
+
+    /// Can this Windows draw `blur`? (The wallpaper blur needs Windows 11.)
+    pub fn supports(&self, blur: Blur) -> bool {
+        blur == Blur::Behind || self.wallpaper.is_some()
+    }
+
+    /// Place the blur layers: which blur (`None` = no blur), and one rounded rectangle per
+    /// layer (logical px, window coordinates; `None` = hide that layer). Only changes are
+    /// passed on to the compositor.
+    pub fn set_backdrops(
+        &mut self,
+        blur: Option<Blur>,
+        shapes: [Option<D2D_RECT_F>; 2],
+        radius: f32,
+    ) -> Result<()> {
+        let brush = match blur {
+            Some(Blur::Behind) => Some(&self.behind),
+            Some(Blur::Wallpaper) => self.wallpaper.as_ref(),
+            None => None,
+        };
+        // SetBrush wants the general brush type: `cast` = "use it as its base class".
+        let brush: Option<CompositionBrush> = brush.map(|b| b.cast()).transpose()?;
+        let shapes = if brush.is_some() {
+            shapes
+        } else {
+            [None, None]
+        };
+        if blur != self.blur {
+            self.blur = blur;
+            for backdrop in &self.backdrops {
+                backdrop.sprite.SetBrush(brush.as_ref())?;
+            }
+        }
+        let k = self.dpi / 96.0; // composition works in physical pixels
+        for (backdrop, shape) in self.backdrops.iter_mut().zip(shapes) {
+            let place =
+                shape.map(|r| [r.left * k, r.top * k, r.right * k, r.bottom * k, radius * k]);
+            if place == backdrop.last {
+                continue;
+            }
+            backdrop.last = place;
+            backdrop.sprite.SetIsVisible(place.is_some())?;
+            if let Some([left, top, right, bottom, radius]) = place {
+                let geometry = &backdrop.shape;
+                geometry.SetOffset(Vector2 { X: left, Y: top })?;
+                geometry.SetSize(Vector2 {
+                    X: right - left,
+                    Y: bottom - top,
+                })?;
+                geometry.SetCornerRadius(Vector2 {
+                    X: radius,
+                    Y: radius,
+                })?;
+            }
+        }
+        Ok(())
     }
 
     /// Draw one frame with `paint`, which gets the Direct2D context and the surface size in

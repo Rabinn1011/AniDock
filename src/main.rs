@@ -24,6 +24,7 @@ mod fullscreen; // src/fullscreen.rs
 mod fx; // src/fx.rs
 mod ghost; // src/ghost.rs
 mod icons; // src/icons.rs
+mod look; // src/look.rs
 mod menu; // src/menu.rs
 mod pins; // src/pins.rs
 mod quick; // src/quick.rs
@@ -339,8 +340,13 @@ fn main() -> Result<()> {
             let mut dock = d.borrow_mut();
             dock.set_pins(config.pinned);
             dock.set_magnification(config.dock.magnification);
+            look::choose(config.dock.look);
             TRAIL_SETTING.store(config.dock.hover_trail, Ordering::SeqCst);
             dock.set_trail(config.dock.hover_trail && animations_enabled());
+            STATUS.with(|s| {
+                s.borrow_mut()
+                    .set_trail(config.dock.hover_trail && animations_enabled())
+            });
             dock.update(&tracker);
         });
 
@@ -348,6 +354,7 @@ fn main() -> Result<()> {
         let dpi = GetDpiForWindow(hwnd);
         let (width, height, _) = layout(hwnd, dpi)?;
         let renderer = Renderer::new(hwnd, width as u32, height as u32, dpi as f32)?;
+        look::set_wallpaper_supported(renderer.supports(look::Blur::Wallpaper));
         RENDERER.with(|r| *r.borrow_mut() = Some(renderer));
         request_frame();
 
@@ -665,16 +672,38 @@ const CMD_UNPIN: u32 = 3;
 const CMD_CLOSE: u32 = 4;
 const CMD_EXIT: u32 = 100;
 const CMD_BOOT: u32 = 101;
+/// Appearance → look number i is CMD_LOOK + i.
+const CMD_LOOK: u32 = 200;
 
 /// The Kiradock menu (like TranslucentTB's tray menu: the dock's own settings; just Exit
 /// for now — "Open at boot", looks per state etc. join it in Phase 3). Opened from our tray
 /// icon, the bar's empty ends, and as a submenu of every icon's menu.
 fn kiradock_menu() -> windows::core::Result<menu::Menu> {
     let m = menu::Menu::new()?;
+    let looks = menu::Menu::new()?;
+    for (i, look) in look::Look::ALL.into_iter().enumerate() {
+        looks.check_item(CMD_LOOK + i as u32, look.label(), look == look::chosen());
+    }
+    m.submenu("Appearance", looks);
     m.check_item(CMD_BOOT, "Open at boot", autostart::enabled());
     m.separator();
     m.item(CMD_EXIT, "Exit");
     Ok(m)
+}
+
+/// Settings picked in the Kiradock menu (wherever it was opened from). Exit is handled by the
+/// callers (they must stop touching the dock afterwards).
+fn kiradock_command(picked: Option<u32>) {
+    match picked {
+        Some(CMD_BOOT) => autostart::set(!autostart::enabled()),
+        Some(cmd) if (CMD_LOOK..CMD_LOOK + look::Look::ALL.len() as u32).contains(&cmd) => {
+            let chosen = look::Look::ALL[(cmd - CMD_LOOK) as usize];
+            look::choose(chosen);
+            config::save_look(chosen);
+            request_frame();
+        }
+        _ => {}
+    }
 }
 
 /// The menu for one icon: launch, pin/unpin, close, then the Kiradock submenu.
@@ -741,9 +770,7 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
     if cfg!(debug_assertions) {
         eprintln!("{} menu: picked {picked:?}", log_time());
     }
-    if picked == Some(CMD_BOOT) {
-        autostart::set(!autostart::enabled());
-    }
+    kiradock_command(picked);
     if picked == Some(CMD_EXIT) {
         unsafe {
             let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
@@ -814,9 +841,7 @@ fn show_tray_menu(hwnd: HWND, at: POINT) {
     if cfg!(debug_assertions) {
         eprintln!("{} tray menu: picked {picked:?}", log_time());
     }
-    if picked == Some(CMD_BOOT) {
-        autostart::set(!autostart::enabled());
-    }
+    kiradock_command(picked);
     if picked == Some(CMD_EXIT) {
         unsafe {
             let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
@@ -1027,7 +1052,11 @@ fn check_fullscreen(hwnd: HWND) {
             let _ = ShowWindow(hwnd, SW_HIDE);
             // A hidden window gets no WM_MOUSELEAVE: drop the hover by hand.
             set_pointer(None);
-            STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_hover(None)).ok());
+            STATUS.with(|s| {
+                s.try_borrow_mut()
+                    .map(|mut s| s.set_hover(None) | s.set_pointer(None))
+                    .ok()
+            });
         } else {
             // Back on top: the fullscreen app may have been topmost too.
             let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
@@ -1142,8 +1171,8 @@ fn render_frame() {
     NEEDS_FRAME.set(false);
 
     let drawn = RENDERER.with(|r| {
-        let r = r.try_borrow().ok()?;
-        let renderer = r.as_ref()?;
+        let mut r = r.try_borrow_mut().ok()?;
+        let renderer = r.as_mut()?;
         DOCK.with(|d| {
             let mut dock = d.try_borrow_mut().ok()?;
             dock.set_surface(renderer.size());
@@ -1155,6 +1184,12 @@ fn render_frame() {
                 // The region clips drawing too, so set it *before* this frame goes on screen:
                 // otherwise a growing icon would be cut off for one frame.
                 update_region(&dock, &status);
+                // The blur under the bar and the island (Acrylic / Mica), in step with them.
+                let shapes = [Some(dock.bar_rect()), Some(status.rect())];
+                let blur = look::current().blur();
+                if let Err(e) = renderer.set_backdrops(blur, shapes, dock::BAR_RADIUS) {
+                    eprintln!("backdrop failed: {e}");
+                }
                 Some(())
             })?;
             let drawn = renderer.draw_with(|dc, _| {
@@ -1297,9 +1332,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_SETTINGCHANGE => {
                 menu::follow_dark_mode(); // maybe the app colour mode (light/dark) changed
                 trayicon::refresh(hwnd); // maybe the Windows mode (light/dark) changed
+                if look::refresh() {
+                    request_frame(); // transparency effects switched: blur on/off
+                }
                 tick_clock(hwnd); // maybe the time/date format changed
                 let on = TRAIL_SETTING.load(Ordering::SeqCst) && animations_enabled();
                 DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.set_trail(on)).ok());
+                STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_trail(on)).ok());
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             // Screen resolution changed.
@@ -1393,7 +1432,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         refresh_quick();
                     }
                     // Battery percentage / plugged in or out (registered in quick.rs).
-                    PBT_POWERSETTINGCHANGE | PBT_APMPOWERSTATUSCHANGE => refresh_quick(),
+                    // (Energy saver switches blur off: look::refresh.)
+                    PBT_POWERSETTINGCHANGE | PBT_APMPOWERSTATUSCHANGE => {
+                        refresh_quick();
+                        if look::refresh() {
+                            request_frame();
+                        }
+                    }
                     _ => {}
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -1418,7 +1463,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 // Over the status island: highlight it, and the dock isn't hovered.
                 let (x, y) = (mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
                 let part = status_part(x, y);
-                if STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.set_hover(part))) {
+                let changed = STATUS.with(|s| {
+                    s.try_borrow_mut().is_ok_and(|mut s| {
+                        // `|` (not `||`): do both.
+                        s.set_hover(part) | s.set_pointer(Some((x, y)))
+                    })
+                });
+                if changed {
                     request_frame();
                 }
                 set_pointer(part.is_none().then_some(x));
@@ -1441,7 +1492,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 PRESSED.set(None);
                 set_pointer(None);
-                if STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.set_hover(None))) {
+                let changed = STATUS.with(|s| {
+                    s.try_borrow_mut()
+                        .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
+                });
+                if changed {
                     request_frame();
                 }
                 LRESULT(0)

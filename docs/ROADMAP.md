@@ -60,12 +60,16 @@ in the phase's "Budget check" line.
   optionally tray icons shown inline in the dock.
 - ✅ 3.5 Fullscreen detection: dock steps aside for games/video (`ABN_FULLSCREENAPP`)
 - ✅ 3.6 Start with Windows toggle ("Open at boot" in the Kiradock menu); single-instance guard
-- ☐ 3.7 Dock look per state (like TranslucentTB's feature set — our own implementation, no GPL code):
+- ◐ 3.7 Dock look per state (like TranslucentTB's feature set — our own implementation, no GPL code):
   desktop / visible window / maximized window / Start / Search / Task View opened / battery saver,
   each × clear / tinted (colour) / opaque, chosen in the Kiradock menu. Spike first: blur & acrylic
   behind our DirectComposition bar (composition backdrop brush vs. undocumented accent policy) —
   RAM cost and robustness across Windows updates. Note (3.1): on newer Win11 builds Start and Search
   are one SearchHost.exe panel (both titled "Search") — "Start vs Search opened" needs another signal.
+  - ✅ 3.7a Looks: Acrylic (blur behind) / Mica (blurred wallpaper) / Tinted / Clear / Opaque, picked in
+    Kiradock menu → Appearance; renderer moved to Windows.UI.Composition for the blur.
+  - ☐ 3.7b Per-state: detect desktop / visible window / maximized / Start-Search / Task View / energy
+    saver, and a look per state.
 - ☐ 3.8 Window previews on hover: live thumbnails of an app's windows (DWM thumbnails), click to
   switch (user wants Windows taskbar parity — "don't take away useful features").
 - ☐ 3.9 Jump lists in the right-click menu: recent/pinned files and app tasks.
@@ -445,3 +449,22 @@ Repo stays **private** until this milestone is done.
   `--watchdog` / `--restore-taskbar` skip it. Tested: second copy exits in 45 ms (no second watchdog); user
   ticked + unticked → Run value written / removed. Budget 14.2 + 1.2 MB, idle CPU 0.04%, GPU 0%, exe
   0.77 MB. 50 unit tests.
+
+- 2026-11-27 — 3.7a done. **Spike (blur behind our bar):** (1) undocumented accent policy
+  (`SetWindowCompositionAttribute`, what TranslucentTB uses): acrylic works, plain blur draws black on this
+  build, and it **ignores the window region** (rounded or two-piece) — it would blur our whole full-width
+  strip → dropped. (2) Windows.UI.Composition `HostBackdropBrush`: real blur, smooth rounded clip, +0.2 MB;
+  needs the documented `DWMWA_USE_HOSTBACKDROPBRUSH` window attribute (black without it) → chosen. (3) DWM
+  system backdrop needs a framed window shaped like the bar → not tried. **Renderer** (`render.rs`): last stage
+  DirectComposition → Windows.UI.Composition (dispatcher queue on the UI thread, DesktopWindowTarget, swap
+  chain via `CreateCompositionSurfaceForSwapChain`, brush pinned top-left, no stretch); two backdrop sprites
+  under the content, clipped to rounded-rect geometries placed every frame from `Dock::bar_rect` /
+  `Status::rect` (only changes are sent). **Looks** (`src/look.rs`, saved as `look` in config.toml, Kiradock
+  menu → Appearance): Acrylic (default, user) / Mica = `TryCreateBlurredWallpaperBackdropBrush` (user idea:
+  "use the wallpaper") / Tinted (old look) / Clear / Opaque. **User:** no dark tint on the blur looks — fill
+  0, outline only. Blur falls back to Tinted when Transparency effects are off or energy saver is on
+  (re-checked on WM_SETTINGCHANGE / power broadcasts) or Mica isn't available. User asked whether the
+  island was still tinted: measured — island 9–13 vs wallpaper beside it 11–17 (of 255); their wallpaper's
+  corner is near-black. **Also:** hover trail on the status island too (user request) — sweep logic moved to
+  `fx::Sweep`, island has its own puff pool. Budget 14.2 + 1.1 MB, idle CPU 0.08%, GPU 0%, exe 0.79 MB
+  (first run failed at 1.27% CPU — user was hovering; re-run clean). 53 unit tests.

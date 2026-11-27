@@ -31,6 +31,7 @@ use windows_numerics::Vector2;
 
 use crate::anim::{Tween, ease_out_cubic};
 use crate::dock::BAR_HEIGHT;
+use crate::fx;
 use crate::quick::{self, Net};
 use crate::render::rgba;
 
@@ -57,7 +58,6 @@ const CHEVRON_W: f32 = 14.0;
 const INK: (u32, f32) = (0xFFFFFF, 0.92);
 const DIM: (u32, f32) = (0xFFFFFF, 0.28);
 const LOW_BATTERY: (u32, f32) = (0xFF6B6B, 1.0);
-const BAR_FILL: (u32, f32) = (0x1E1E2A, 0.80);
 
 /// The buttons in the island, left to right.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -85,6 +85,12 @@ pub struct Status {
     surface: (f32, f32),
     /// Hover highlight per part: [Quick, Clock].
     hover: [Tween; 3],
+    /// Hover trail, like the dock's (3.7): on/off, the mouse's x while over the island, and
+    /// the island's own dust.
+    trail: bool,
+    pointer: Option<f32>,
+    sweep: fx::Sweep,
+    puffs: fx::Puffs,
 }
 
 impl Default for Status {
@@ -104,6 +110,10 @@ impl Default for Status {
             quick_w: 0.0,
             surface: (0.0, 0.0),
             hover: [Tween::new(0.0, HOVER_FADE, ease_out_cubic); 3],
+            trail: false,
+            pointer: None,
+            sweep: fx::Sweep::default(),
+            puffs: fx::Puffs::default(),
         };
         status.measure_quick();
         status
@@ -238,12 +248,38 @@ impl Status {
         changed
     }
 
+    /// Switch the hover trail on or off (same setting as the dock's).
+    pub fn set_trail(&mut self, on: bool) {
+        self.trail = on;
+        if !on {
+            self.puffs.clear();
+        }
+    }
+
+    /// The mouse is at (`x`, `y`) (window coordinates, logical px), or gone (`None`). Returns
+    /// true if that needs a frame (the trail follows every move over the island).
+    pub fn set_pointer(&mut self, at: Option<(f32, f32)>) -> bool {
+        let r = self.rect();
+        let x = at
+            .filter(|&(x, y)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
+            .map(|(x, _)| x);
+        let changed = self.trail && x != self.pointer;
+        self.pointer = x;
+        changed
+    }
+
     /// Advance animations; true while something still moves.
     pub fn tick(&mut self, dt: f32) -> bool {
         // `|` (not `||`): step them all.
-        self.hover
+        let mut moving = self
+            .hover
             .iter_mut()
-            .fold(false, |moving, t| t.step(dt) | moving)
+            .fold(false, |moving, t| t.step(dt) | moving);
+        moving |= self.puffs.step(dt);
+        let y = self.rect().top + fx::TRAIL_Y;
+        let pointer = self.pointer.filter(|_| self.trail);
+        moving |= self.sweep.kick(pointer, dt, y, &mut self.puffs);
+        moving
     }
 
     pub fn paint(&self, dc: &ID2D1DeviceContext) -> Result<()> {
@@ -266,10 +302,14 @@ impl Status {
                 radiusX: 18.0,
                 radiusY: 18.0,
             };
-            brush.SetColor(&rgba(BAR_FILL.0, BAR_FILL.1));
+            let look = crate::look::current();
+            brush.SetColor(&look.fill());
             dc.FillRoundedRectangle(&island, &brush);
-            brush.SetColor(&rgba(0xFFFFFF, 0.16));
+            brush.SetColor(&look.outline());
             dc.DrawRoundedRectangle(&island, &brush, 1.0, None);
+
+            // Hover-trail dust: on the island, behind the highlights and icons (as on the dock).
+            self.puffs.paint(dc, &brush);
 
             // Hover highlights, one per part, inset from the island's edge.
             let (tray_end, split) = (self.tray_end(), self.split());
@@ -691,6 +731,33 @@ mod tests {
             height: 80.0,
         });
         s
+    }
+
+    #[test]
+    fn island_gets_its_own_hover_trail() {
+        let frame = 1.0 / 60.0;
+        let mut s = island();
+        s.set_trail(true);
+        let r = s.rect();
+        let y = r.top + 10.0;
+        // Fast sweep (15 px per frame = 900 px/s) across the island: dust.
+        s.set_pointer(Some((r.left + 10.0, y)));
+        s.tick(frame);
+        for i in 1..=6 {
+            assert!(s.set_pointer(Some((r.left + 10.0 + 15.0 * i as f32, y))));
+            s.tick(frame);
+        }
+        assert!(s.puffs.any(), "no puffs over the island");
+        // The same sweep left of the island (over the gap / the dock) is none of its business.
+        s.set_trail(false);
+        s.set_trail(true);
+        s.set_pointer(Some((r.left - 200.0, y)));
+        s.tick(frame);
+        for i in 1..=6 {
+            assert!(!s.set_pointer(Some((r.left - 200.0 + 15.0 * i as f32, y))));
+            s.tick(frame);
+        }
+        assert!(!s.puffs.any());
     }
 
     #[test]

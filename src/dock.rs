@@ -35,7 +35,7 @@ use windows::core::Result;
 
 use crate::anim::{Spring, Tween, ease_out_cubic};
 use crate::config::Pin;
-use crate::fx::Puffs;
+use crate::fx::{self, Puffs};
 use crate::ghost;
 use crate::icons::{self, Pixels};
 use crate::render::rgba;
@@ -46,6 +46,8 @@ use crate::winops::Action;
 /// Height of the bar itself — same as Windows 11's own taskbar (was 56 until 2.2; the user
 /// found icons too big once magnified).
 pub const BAR_HEIGHT: f32 = 48.0;
+/// Corner radius of the bar and the status island (logical px).
+pub const BAR_RADIUS: f32 = 18.0;
 /// Transparent space above the bar inside our window, for magnified icons to grow into
 /// (1.9 spike: the window is taller than the reserved strip; see main.rs `layout`).
 /// Fits the largest magnification: 24 × 2.5 = 60 tall, minus the 34 below the icon top.
@@ -82,17 +84,6 @@ const MAGNIFICATION_RANGE: (f32, f32) = (1.0, 2.5);
 const BOUNCE_HEIGHT: f32 = 12.0;
 const BOUNCE_PERIOD: f32 = 0.55;
 const BOUNCE_TIMEOUT: f32 = 6.0;
-
-/// Hover trail (2.3): sweeps slower than this (logical px/s) leave no puffs...
-const TRAIL_MIN_SPEED: f32 = 220.0;
-/// ...and puffs reach full size this much faster than that.
-const TRAIL_FULL_SPEED: f32 = 900.0;
-/// One puff per this many px swept.
-const TRAIL_STEP: f32 = 15.0;
-/// Puffs start this far behind the pointer...
-const TRAIL_BEHIND: f32 = 8.0;
-/// ...at this height in the bar: along the "floor" by the pills, where dust gets kicked up.
-const TRAIL_Y: f32 = 39.0;
 
 /// Dragging (2.5): a pin dragged this far above the bar's top edge (logical px — one bar
 /// height, well clear of the headroom) is "off the dock": let go to unpin it.
@@ -431,10 +422,8 @@ pub struct Dock {
     /// Hover trail (dust puffs behind a sweeping mouse) switched on.
     trail: bool,
     puffs: Puffs,
-    /// Pointer x at the previous frame, while inside: how far it moved since.
-    trail_from: Option<f32>,
-    /// Distance swept since the last puff.
-    trail_dist: f32,
+    /// Turns the pointer's sweeps into puffs.
+    sweep: fx::Sweep,
 }
 
 impl Default for Dock {
@@ -475,8 +464,7 @@ impl Default for Dock {
             inside: false,
             trail: false,
             puffs: Puffs::default(),
-            trail_from: None,
-            trail_dist: 0.0,
+            sweep: fx::Sweep::default(),
         }
     }
 }
@@ -874,32 +862,9 @@ impl Dock {
     /// Hover trail: if the pointer swept fast enough since the last frame, drop puffs along
     /// the way, one per `TRAIL_STEP` px, just behind it. Returns whether any were added.
     fn kick_up_puffs(&mut self, dt: f32) -> bool {
-        let now = self.inside.then_some(self.pointer);
-        let from = std::mem::replace(&mut self.trail_from, now);
-        let (Some(from), Some(now), true) = (from, now, self.trail) else {
-            self.trail_dist = 0.0;
-            return false;
-        };
-        let moved = now - from;
-        let speed = moved.abs() / dt.max(0.001); // logical px per second
-        if speed < TRAIL_MIN_SPEED {
-            self.trail_dist = 0.0; // slow, careful moves leave no trail
-            return false;
-        }
-        let dir = moved.signum();
-        // Faster sweep = bigger puffs.
-        let size = 0.7 + 0.6 * ((speed - TRAIL_MIN_SPEED) / TRAIL_FULL_SPEED).min(1.0);
-        let y = self.bar_origin().1 + TRAIL_Y;
-        self.trail_dist += moved.abs();
-        let mut spawned = false;
-        while self.trail_dist >= TRAIL_STEP {
-            self.trail_dist -= TRAIL_STEP;
-            // Where the sweep crossed the step mark: `trail_dist` behind the pointer now.
-            let x = now - dir * (self.trail_dist + TRAIL_BEHIND);
-            self.puffs.spawn(x, y, dir, size);
-            spawned = true;
-        }
-        spawned
+        let now = (self.inside && self.trail).then_some(self.pointer);
+        let y = self.bar_origin().1 + fx::TRAIL_Y;
+        self.sweep.kick(now, dt, y, &mut self.puffs)
     }
 
     /// Switch the hover trail on or off (setting, or Windows' "Animation effects" off).
@@ -1005,6 +970,23 @@ impl Dock {
     /// sliding past each other can momentarily need more room than the bound above allows,
     /// and the mouse is captured anyway.
     pub fn hot_rect(&self) -> D2D_RECT_F {
+        self.hot_rect_inner()
+    }
+
+    /// The bar as drawn by the last `paint` (surface coordinates, logical px), widened by the
+    /// magnified icons — where the renderer puts the blur (3.7).
+    pub fn bar_rect(&self) -> D2D_RECT_F {
+        let (ox, oy) = self.bar_origin();
+        let half_spread = self.spread / 2.0;
+        D2D_RECT_F {
+            left: ox - half_spread,
+            top: oy,
+            right: ox + self.rest_width + half_spread,
+            bottom: oy + BAR_HEIGHT,
+        }
+    }
+
+    fn hot_rect_inner(&self) -> D2D_RECT_F {
         let busy = self.drag.is_some()
             || self.drag_icon.is_some()
             || self.groups.iter().any(|g| g.shift.is_moving());
@@ -1490,12 +1472,15 @@ impl Dock {
                     bar_width + half_spread - inset,
                     BAR_HEIGHT - inset,
                 ),
-                radiusX: 18.0,
-                radiusY: 18.0,
+                radiusX: BAR_RADIUS,
+                radiusY: BAR_RADIUS,
             };
-            brush.SetColor(&rgba(0x1E1E2A, 0.80));
+            // Fill and edge from the dock's look (3.7; Acrylic/Mica: the blur is underneath,
+            // put there by the renderer at `bar_rect`).
+            let look = crate::look::current();
+            brush.SetColor(&look.fill());
             dc.FillRoundedRectangle(&bar, &brush);
-            brush.SetColor(&rgba(0xFFFFFF, 0.16));
+            brush.SetColor(&look.outline());
             dc.DrawRoundedRectangle(&bar, &brush, 1.0, None);
 
             let (mut dpi, mut _dpi_y) = (96.0, 96.0);

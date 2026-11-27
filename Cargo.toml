@@ -25,7 +25,6 @@ windows = { version = "0.62.2", features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
-    "Win32_Graphics_DirectComposition",
     # Screen-edge reservation (Phase 1.2)
     "Win32_UI_Shell",
     "Win32_System_Console",
@@ -61,6 +60,15 @@ windows = { version = "0.62.2", features = [
     "Win32_NetworkManagement_Ndis",
     "Win32_NetworkManagement_WiFi",
     "Win32_Networking_WinSock",
+    # Renderer on Windows.UI.Composition: backdrop blur under the bar (3.7)
+    "Foundation",
+    "Foundation_Numerics",
+    "System",
+    "UI",
+    "UI_Composition",
+    "UI_Composition_Desktop",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Composition",
 ] }
 
 # Release builds: smallest + fastest binary. Lightweight is the project's top priority.
