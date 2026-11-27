@@ -7,7 +7,7 @@
 //!   3. Direct2D context     = the 2D drawing API (shapes, text, images) that draws into it
 //!   4. DirectComposition    = tells Windows' compositor (DWM) "show this image as the window"
 
-use windows::Win32::Foundation::{HMODULE, HWND};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::{
@@ -19,10 +19,17 @@ use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Interface, Result};
 
+/// The swap chain is created with this flag so it hands out a "ready for the next frame"
+/// waitable object (see `Renderer::frame_waitable`). Every `ResizeBuffers` must repeat it.
+const SWAP_FLAGS: DXGI_SWAP_CHAIN_FLAG = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+
 pub struct Renderer {
     dc: ID2D1DeviceContext,
     swap_chain: IDXGISwapChain1,
     dpi: f32,
+    /// Signalled when the swap chain can take another frame (about once per screen refresh
+    /// while we're drawing). The frame loop waits on it instead of on a timer.
+    waitable: HANDLE,
     // Not used after setup, but they must stay alive or the window goes blank.
     // (A leading `_` tells Rust "I know this field is never read".)
     _dcomp_device: IDCompositionDevice,
@@ -74,9 +81,15 @@ impl Renderer {
                 BufferCount: 2,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
                 AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
+                Flags: SWAP_FLAGS.0 as u32,
                 ..Default::default()
             };
             let swap_chain = factory.CreateSwapChainForComposition(&dxgi_device, &desc, None)?;
+            // At most one frame queued ahead of the screen: lowest latency, and the waitable
+            // object then means "the previous frame is on screen, draw the next one".
+            let swap_chain2: IDXGISwapChain2 = swap_chain.cast()?;
+            swap_chain2.SetMaximumFrameLatency(1)?;
+            let waitable = swap_chain2.GetFrameLatencyWaitableObject();
 
             // 3) Direct2D on the same GPU device.
             let d2d_factory: ID2D1Factory1 =
@@ -96,6 +109,7 @@ impl Renderer {
                 dc,
                 swap_chain,
                 dpi,
+                waitable,
                 _dcomp_device: dcomp_device,
                 _target: target,
                 _visual: visual,
@@ -103,6 +117,12 @@ impl Renderer {
             renderer.bind_back_buffer()?;
             Ok(renderer)
         }
+    }
+
+    /// Handle that is signalled when it's time to draw the next frame. Wait on it (once per
+    /// frame) before drawing; see the frame loop in main.rs.
+    pub fn frame_waitable(&self) -> HANDLE {
+        self.waitable
     }
 
     /// Point Direct2D at the swap chain's back buffer. Needed after creation and every resize.
@@ -135,16 +155,16 @@ impl Renderer {
         unsafe {
             // The back buffer can't be resized while Direct2D still points at it.
             self.dc.SetTarget(None);
-            self.swap_chain.ResizeBuffers(
-                0,
-                width,
-                height,
-                DXGI_FORMAT_UNKNOWN,
-                DXGI_SWAP_CHAIN_FLAG(0),
-            )?;
+            self.swap_chain
+                .ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, SWAP_FLAGS)?;
         }
         self.dpi = dpi;
         self.bind_back_buffer()
+    }
+
+    /// Surface size in logical pixels (physical size scaled by the DPI).
+    pub fn size(&self) -> D2D_SIZE_F {
+        unsafe { self.dc.GetSize() }
     }
 
     /// Draw one frame with `paint`, which gets the Direct2D context and the surface size in
@@ -169,6 +189,16 @@ impl Renderer {
             self.swap_chain.Present(1, DXGI_PRESENT(0)).ok()?;
         }
         Ok(())
+    }
+}
+
+impl Drop for Renderer {
+    /// The waitable object is a plain Windows handle we own, so close it ourselves (the COM
+    /// objects release themselves).
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.waitable);
+        }
     }
 }
 

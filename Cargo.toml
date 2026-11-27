@@ -7,6 +7,8 @@ description = "A featherweight, customizable taskbar replacement for Windows"
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
+# Vector2 (Direct2D points); already part of the `windows` crate family, same locked version.
+windows-numerics = "0.3.1"
 # Only the Windows API areas we actually use are compiled in (keeps builds fast, binary small).
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",

@@ -3,7 +3,7 @@
 > キラ (*kira*) = sparkle. A featherweight, customizable taskbar replacement for Windows 10/11
 > with a macOS-style magnifying dock, widget sections, and original anime-style motion effects.
 
-Last updated: 2026-11-26
+Last updated: 2026-11-27
 
 ---
 
@@ -44,6 +44,7 @@ A feature that breaks a budget doesn't ship until it fits.
 | Metric | Budget |
 |---|---|
 | Idle RAM (private working set, dock process) | **≤ 40 MB** |
+| RAM while an effect is playing | ≤ 100 MB (user decision 2026-11-27; back under 40 MB when idle) |
 | Idle CPU | **~0%** (no frames rendered when nothing moves) |
 | CPU while animating (magnify, effects) | < 3% on the dev laptop |
 | Cold start to dock visible | < 300 ms |
@@ -124,8 +125,9 @@ kiradock-settings.exe     (only runs while the settings window is open)
 2. **Click-through → window region.** `SetWindowRgn` to the hot rects (bar + magnified icons);
    everything else passes clicks through. The region also clips drawing, so effects that leave
    the dock need a bigger region while they play, or a separate click-through overlay
-   (`WS_EX_LAYERED | WS_EX_TRANSPARENT`, works with DirectComposition). ~1 ms per update: change
-   it when the hovered set changes, not per frame.
+   (`WS_EX_LAYERED | WS_EX_TRANSPARENT`, works with DirectComposition). ~1.3 ms per update, so
+   never per frame: 2.2 uses the bar at rest and one fixed band (the magnified dock's exact maximum
+   footprint) while hovering.
 3. **Foreground rules → fine from a click.** We received the input event, so
    `SetForegroundWindow` is allowed; `AllowSetForegroundWindow(ASFW_ANY)` before launching so the
    new app can take focus. When minimizing the focused window, pick the successor ourselves
