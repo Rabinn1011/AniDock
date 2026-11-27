@@ -18,6 +18,7 @@ fn dock_with_system(system: Vec<Item>, running: &[&str]) -> Dock {
         Section {
             name: "system".into(),
             running: false,
+            collapsed: false,
             items: system,
         },
     ]);
@@ -39,7 +40,10 @@ fn a_widget_is_a_tile_in_its_section_with_its_own_width() {
     assert!(width > ICON, "wider than an icon: {width}");
     // The bar makes room for it: three icons, a divider, and the widget.
     let icons_only = dock_with_system(vec![], &["x"]);
-    assert_eq!(dock.rest_width, icons_only.rest_width + width + SPACING + DIVIDER);
+    assert_eq!(
+        dock.rest_width,
+        icons_only.rest_width + width + SPACING + DIVIDER
+    );
 }
 
 #[test]
@@ -85,7 +89,8 @@ fn widgets_are_clicked_not_dragged_or_menued() {
     let mut dock = dock_with_system(vec![widget("cpu")], &[]);
     let (x, y) = icon_center(&dock, 2);
     assert!(!dock.begin_drag(2, x, y), "moving widgets comes with 4.4");
-    assert!(dock.menu_facts(2).is_none(), "the Kiradock menu instead");
+    let menu = dock.menu_facts(2).expect("its section's menu");
+    assert!(!menu.app, "no launch / pin / close items");
     assert!(dock.preview_facts("widget:cpu").is_none());
     assert!(!dock.launching(2), "no launch bounce");
     let Some(Action::Launch { target, .. }) = dock.click(2, false) else {

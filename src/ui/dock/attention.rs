@@ -18,16 +18,28 @@ impl Dock {
         if self.foreground == Some(hwnd) {
             return false;
         }
-        let Some(g) = self
+        let Some(owner) = self
             .tiles
-            .iter_mut()
-            .find(|g| !g.leaving && g.windows.contains(&hwnd))
+            .iter()
+            .position(|g| !g.leaving && g.windows.contains(&hwnd))
         else {
             return false; // not one of ours (a tool window, a window we don't show)
         };
         if self.attention.contains(&hwnd) {
             return false; // still blinking: already lit (and maybe still pulsing)
         }
+        // Folded into a collapsed section (4.3): its folder tile pulses instead.
+        let section = self.tiles[owner].section;
+        let pulsing = if self.tiles[owner].folded {
+            self.tiles
+                .iter()
+                .position(|g| g.folder.is_some() && !g.leaving && g.section == section)
+        } else {
+            Some(owner)
+        };
+        let Some(g) = pulsing.map(|i| &mut self.tiles[i]) else {
+            return false;
+        };
         if g.pulse.is_none() {
             g.pulse = Some(0.0);
         }

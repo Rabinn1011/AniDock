@@ -38,6 +38,9 @@ pub struct Section {
     /// the file, so only the one that matters shows.)
     #[serde(default, skip_serializing_if = "is_false")]
     pub running: bool,
+    /// Folded into one tile (4.3): a mini grid of its icons; click it to open the section.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub collapsed: bool,
     /// What it holds, in order: `[[section.item]]` tables.
     #[serde(default, rename = "item")]
     pub items: Vec<Item>,
@@ -49,6 +52,7 @@ impl Section {
         Self {
             name: "Apps".into(),
             running: true,
+            collapsed: false,
             items: pins.into_iter().map(Item::App).collect(),
         }
     }
@@ -200,7 +204,8 @@ const HEADER: &str = "\
 #
 # [[section]] = a part of the dock, left to right, with a thin divider between sections.
 #        name = what it's called. running = true on one section: open apps that aren't
-#        pinned show up at its end (default: the first section).
+#        pinned show up at its end (default: the first section). collapsed = true folds it into
+#        one tile (right-click an icon → Collapse; click the tile to open it again).
 # [[section.item]] = what a section holds, in order. kind = 'app' is a pinned app: it needs a
 #        `name` and a `shortcut` (a .lnk in the pins folder next to this file) or an `exe`.
 #        `app_id` / `exe` are how running windows are matched to it. Dragging pins in the
@@ -348,6 +353,7 @@ mod tests {
         config.sections.push(Section {
             name: "Tools".into(),
             running: false,
+            collapsed: true,
             items: vec![Item::Widget(WidgetItem {
                 widget: "cpu".into(),
             })],
@@ -355,6 +361,11 @@ mod tests {
         let text = toml::to_string_pretty(&config).unwrap();
         assert!(text.contains("[[section.item]]") && text.contains("kind = \"app\""));
         assert!(text.contains("kind = \"widget\"") && text.contains("widget = \"cpu\""));
+        assert_eq!(
+            text.matches("collapsed = true").count(),
+            1,
+            "only where it's set"
+        );
         assert!(!text.contains("pinned"));
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back.sections, config.sections);

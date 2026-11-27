@@ -7,6 +7,7 @@ use super::*;
 mod apps;
 mod attention;
 mod drag;
+mod folders;
 mod layout;
 mod menu;
 mod sections;
@@ -131,6 +132,7 @@ fn dock_sections(sections: &[(&[&str], bool)], running: &[&str]) -> Dock {
             .map(|(i, (pins, gets_running))| Section {
                 name: format!("s{i}"),
                 running: *gets_running,
+                collapsed: false,
                 items: pins.iter().map(|a| Item::App(pin(a))).collect(),
             })
             .collect(),

@@ -167,13 +167,9 @@ pub(super) fn set_pointer(x: Option<f32>) {
     if changed {
         request_frame();
     }
-    // Hover preview (3.8): only when the icon under the mouse changes.
-    let app = x.and_then(|x| {
-        DOCK.with(|d| {
-            let d = d.try_borrow().ok()?;
-            d.app_id_at(d.hit_test(x)?).map(str::to_owned)
-        })
-    });
+    // Hover preview (3.8): only when what's under the mouse changes — an icon, or (4.3) a
+    // folder or a divider, which show their section names.
+    let app = x.and_then(|x| DOCK.with(|d| d.try_borrow().ok()?.hover_key(x)));
     let changed = HOVER_APP.with(|h| {
         let mut h = h.borrow_mut();
         (*h != app).then(|| *h = app.clone()).is_some()

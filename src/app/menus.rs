@@ -8,6 +8,8 @@ pub(super) const CMD_LAUNCH: u32 = 1;
 pub(super) const CMD_PIN: u32 = 2;
 pub(super) const CMD_UNPIN: u32 = 3;
 pub(super) const CMD_CLOSE: u32 = 4;
+/// Collapse / expand the section (4.3).
+pub(super) const CMD_SECTION: u32 = 5;
 pub(super) const CMD_EXIT: u32 = 100;
 pub(super) const CMD_BOOT: u32 = 101;
 /// Jump-list entry number i (3.9) is CMD_JUMP + i.
@@ -80,8 +82,8 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
     }
 }
 
-/// The menu for one icon: its jump list (3.9), launch, pin/unpin, close, then the Kiradock
-/// submenu.
+/// The menu for one tile: an app's jump list (3.9), launch, pin/unpin, close; for every tile
+/// collapse / expand its section (4.3); then the Kiradock submenu.
 pub(super) fn icon_menu(
     facts: &dock::MenuFacts,
     jump: Option<&jumplist::JumpList>,
@@ -102,23 +104,36 @@ pub(super) fn icon_menu(
         m.separator();
     }
     let running = !facts.windows.is_empty();
-    if facts.can_launch {
-        m.item(CMD_LAUNCH, if running { "New window" } else { "Open" });
-    }
-    if facts.pinned {
-        m.item(CMD_UNPIN, "Unpin from dock");
-    } else {
-        m.item(CMD_PIN, "Pin to dock");
-    }
-    if running {
-        m.separator();
-        let close = if facts.windows.len() == 1 {
-            "Close window"
+    if facts.app {
+        if facts.can_launch {
+            m.item(CMD_LAUNCH, if running { "New window" } else { "Open" });
+        }
+        if facts.pinned {
+            m.item(CMD_UNPIN, "Unpin from dock");
         } else {
-            "Close all windows"
-        };
-        m.item(CMD_CLOSE, close);
+            m.item(CMD_PIN, "Pin to dock");
+        }
+        if running {
+            m.separator();
+            let close = if facts.windows.len() == 1 {
+                "Close window"
+            } else {
+                "Close all windows"
+            };
+            m.item(CMD_CLOSE, close);
+        }
+        m.separator();
     }
+    let verb = if facts.collapsed {
+        "Expand"
+    } else {
+        "Collapse"
+    };
+    let name = match facts.section.trim() {
+        "" => "section",
+        name => name,
+    };
+    m.item(CMD_SECTION, &format!("{verb} {name}"));
     m.separator();
     m.submenu("Kiradock", kiradock_menu()?);
     Ok(m)
@@ -134,7 +149,7 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
     // AppUserModelID (keyed by exe path) have none we can find.
     let jump = facts
         .as_ref()
-        .filter(|f| !tracker::is_path_id(&f.app_id))
+        .filter(|f| f.app && !tracker::is_path_id(&f.app_id))
         .map(|f| {
             let started = Instant::now();
             let dpi = unsafe { GetDpiForWindow(hwnd) };
@@ -231,6 +246,12 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
                 if let Some(action) = action {
                     DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.launching(i)).ok());
                     winops::perform(action);
+                }
+            }
+            CMD_SECTION => {
+                let sections = DOCK.with(|d| d.try_borrow_mut().ok()?.toggle_section(i));
+                if let Some(sections) = sections {
+                    config::save_sections(&sections);
                 }
             }
             CMD_PIN | CMD_UNPIN => {

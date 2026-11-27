@@ -1,4 +1,5 @@
-//! Drawing the bar: Start sparkle, Search pill, dividers, icons, pills, glows, widgets.
+//! Drawing the bar: Start sparkle, Search pill, dividers, icons, pills, glows, widgets,
+//! folders.
 
 use super::*;
 
@@ -47,6 +48,11 @@ impl Dock {
             let (mut dpi, mut _dpi_y) = (96.0, 96.0);
             dc.GetDpi(&mut dpi, &mut _dpi_y);
             let fetch_px = (ICON * ICON_FETCH_SCALE * dpi / 96.0).round() as i32;
+
+            // Icons first (a folder shows icons of tiles drawn after it), then the folders'
+            // pictures from them.
+            self.load_icons(dc, fetch_px);
+            self.fill_folders();
 
             // Hover-trail puffs: on the bar but behind the icons (and pills), so the icons
             // stay crisp and the dust reads as kicked up behind them.
@@ -103,12 +109,9 @@ impl Dock {
             // Dividers between sections (4.1): a thin line in the middle of the gap, fading
             // with the room it takes.
             for &(i, weight) in &self.dividers {
-                let (Some(prev), Some(next)) =
-                    (self.shown.get(i.wrapping_sub(1)), self.shown.get(i))
-                else {
+                let Some(x) = self.divider_x(i) else {
                     continue;
                 };
-                let x = (prev.left + prev.size + next.left) / 2.0;
                 let mid = ICON_TOP + ICON / 2.0;
                 brush.SetColor(&rgba(DIVIDER_LINE.0, DIVIDER_LINE.1 * weight));
                 let line = D2D1_ROUNDED_RECT {
@@ -190,25 +193,15 @@ impl Dock {
                     dc.FillRoundedRectangle(&plate, &brush);
                 }
 
-                if !group.icon_tried {
-                    group.icon_tried = true;
-                    let shortcut = group.pin.as_ref().and_then(Pin::shortcut_path);
-                    let shortcut = shortcut.as_deref().and_then(|p| p.to_str()).unwrap_or("");
-                    let source = icons::Source {
-                        shortcut,
-                        app_id: &group.app_id,
-                        exe_path: &group.exe_path,
-                        window: group.windows.first().copied(),
-                    };
-                    let pixels = icons::load(&source, fetch_px);
-                    group.icon = pixels.as_ref().and_then(|px| upload(dc, px).ok());
-                    group.pixels = pixels;
-                }
                 // Magnified icons push each other apart, so they never overlap.
-                draw_icon(dc, &brush, group, &{
+                let rect = {
                     let (l, t, r, b) = place.drawn();
                     at(l, t, r, b)
-                });
+                };
+                match &group.folder {
+                    Some(folder) => draw_folder(dc, &brush, folder, &rect),
+                    None => draw_icon(dc, &brush, group, &rect),
+                }
 
                 // Indicator pill (width 0 = app not running). Width and colour animate between
                 // "running" and "focused". It stays on the bar, centred under the icon.
@@ -243,6 +236,26 @@ impl Dock {
 }
 
 impl Dock {
+    /// Load the icons of apps that don't have theirs yet (once each: a missing icon isn't
+    /// retried every frame).
+    pub(super) fn load_icons(&mut self, dc: &ID2D1DeviceContext, fetch_px: i32) {
+        let apps = self.tiles.iter_mut();
+        for group in apps.filter(|g| g.widget.is_none() && g.folder.is_none() && !g.icon_tried) {
+            group.icon_tried = true;
+            let shortcut = group.pin.as_ref().and_then(Pin::shortcut_path);
+            let shortcut = shortcut.as_deref().and_then(|p| p.to_str()).unwrap_or("");
+            let source = icons::Source {
+                shortcut,
+                app_id: &group.app_id,
+                exe_path: &group.exe_path,
+                window: group.windows.first().copied(),
+            };
+            let pixels = icons::load(&source, fetch_px);
+            group.icon = pixels.as_ref().and_then(|px| upload(dc, px).ok());
+            group.pixels = pixels;
+        }
+    }
+
     /// The Search pill: a rounded box with a magnifier and "Search", like Windows' own.
     pub(super) fn paint_search(
         &mut self,
@@ -507,6 +520,65 @@ pub(super) fn draw_icon(
                     radiusY: 7.0,
                 };
                 dc.FillRoundedRectangle(&tile, brush);
+            }
+        }
+    }
+}
+
+/// A collapsed section's folder (4.3) in `rect`: a frosted rounded square with its first four
+/// tiles in a 2×2 grid, like a phone's app folder.
+pub(super) fn draw_folder(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    folder: &Folder,
+    rect: &D2D_RECT_F,
+) {
+    let size = rect.right - rect.left;
+    if size < 1.0 {
+        return;
+    }
+    // Proportions of the icon's size, so it magnifies cleanly.
+    let pad = size * 0.14;
+    let gap = size * 0.08;
+    let cell = (size - 2.0 * pad - gap) / 2.0;
+    unsafe {
+        let plate = D2D1_ROUNDED_RECT {
+            rect: *rect,
+            radiusX: size * 0.28,
+            radiusY: size * 0.28,
+        };
+        brush.SetColor(&rgba(0xFFFFFF, 0.16));
+        dc.FillRoundedRectangle(&plate, brush);
+        brush.SetColor(&rgba(0xFFFFFF, 0.22));
+        dc.DrawRoundedRectangle(&plate, brush, 1.0, None);
+        for (k, mini) in folder.minis.iter().enumerate() {
+            let (col, row) = ((k % 2) as f32, (k / 2) as f32);
+            let left = rect.left + pad + col * (cell + gap);
+            let top = rect.top + pad + row * (cell + gap);
+            let cell_rect = D2D_RECT_F {
+                left,
+                top,
+                right: left + cell,
+                bottom: top + cell,
+            };
+            match mini {
+                Some(bitmap) => dc.DrawBitmap(
+                    bitmap,
+                    Some(&cell_rect),
+                    1.0,
+                    D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR,
+                    None,
+                    None,
+                ),
+                None => {
+                    brush.SetColor(&rgba(0xFFFFFF, 0.35));
+                    let blank = D2D1_ROUNDED_RECT {
+                        rect: cell_rect,
+                        radiusX: cell * 0.25,
+                        radiusY: cell * 0.25,
+                    };
+                    dc.FillRoundedRectangle(&blank, brush);
+                }
             }
         }
     }

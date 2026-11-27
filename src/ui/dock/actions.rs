@@ -8,8 +8,12 @@ impl Dock {
     /// its bounce. Returns true if it started (needs frames).
     pub fn launching(&mut self, index: usize) -> bool {
         let focused = self.focused == Some(index);
-        // Widgets don't bounce (a click on the CPU widget opens Task Manager — not *it*).
-        let Some(g) = self.tiles.get_mut(index).filter(|g| g.widget.is_none()) else {
+        // Only apps bounce (a click on the CPU widget opens Task Manager — not *it*).
+        let Some(g) = self
+            .tiles
+            .get_mut(index)
+            .filter(|g| g.widget.is_none() && g.folder.is_none())
+        else {
             return false;
         };
         match &mut g.bounce {
@@ -37,13 +41,17 @@ impl Dock {
     ///  - focused, one window      → minimize it
     ///  - focused, several windows → focus the next one (cycle)
     ///
-    /// A widget does its own thing (`Widget::click`).
+    /// A widget does its own thing (`Widget::click`); a folder opens its section, which isn't
+    /// an `Action` (see `expand`), so `None` here.
     ///
     /// Only decides; the caller performs the returned action (see `winops::Action`).
     pub fn click(&self, index: usize, new_instance: bool) -> Option<Action> {
         let group = self.tiles.get(index)?;
         if let Some(w) = &group.widget {
             return w.live.widget.click();
+        }
+        if group.folder.is_some() {
+            return None;
         }
         let first = match group.windows.first() {
             Some(&first) if !new_instance => first,
@@ -79,17 +87,17 @@ impl Dock {
         }
     }
 
-    /// What the right-click menu (2.6) needs to know about the icon at `index`. `None` for an
-    /// icon on its way out, and for widgets (they get the Kiradock menu until 4.4 gives them
-    /// their own).
+    /// What the right-click menu (2.6) needs to know about the tile at `index`. `None` for
+    /// one on its way out.
     pub fn menu_facts(&self, index: usize) -> Option<MenuFacts> {
-        let g = self
-            .tiles
-            .get(index)
-            .filter(|g| !g.leaving && g.widget.is_none())?;
+        let g = self.tiles.get(index).filter(|g| !g.hidden())?;
         let (x, y, size) = self.slot_center(&g.app_id)?;
+        let section = self.sections.get(g.section);
         Some(MenuFacts {
             app_id: g.app_id.clone(),
+            app: g.widget.is_none() && g.folder.is_none(),
+            section: section.map_or_else(String::new, |s| s.name.clone()),
+            collapsed: section.is_some_and(|s| s.collapsed),
             windows: g.windows.clone(),
             pinned: g.pin.is_some(),
             can_launch: g.launch_target().is_some(),
@@ -97,19 +105,17 @@ impl Dock {
         })
     }
 
-    /// Which app the icon at `index` is (`None` for one on its way out).
-    pub fn app_id_at(&self, index: usize) -> Option<&str> {
-        let g = self.tiles.get(index).filter(|g| !g.leaving)?;
-        Some(&g.app_id)
-    }
-
     /// What the hover preview (3.8) shows for `app_id`, if it's an app in the dock (widgets
     /// have no preview).
     pub fn preview_facts(&self, app_id: &str) -> Option<PreviewFacts> {
+        // A folder or a divider: its section name(s) (4.3).
+        if let Some(label) = self.section_label(app_id) {
+            return Some(label);
+        }
         let g = self
             .tiles
             .iter()
-            .find(|g| g.app_id == app_id && !g.leaving && g.widget.is_none())?;
+            .find(|g| g.app_id == app_id && !g.hidden() && g.widget.is_none())?;
         let (x, _, _) = self.slot_center(app_id)?;
         let title = |h: &HWND| {
             let w = self.windows.iter().find(|w| w.hwnd == *h);
@@ -123,17 +129,22 @@ impl Dock {
                 file.trim_end_matches(".exe").to_owned()
             }
         };
-        // Icons grow upwards from their bottom edge: the most magnified one reaches
-        // `ICON * magnification` above it. Popup 8 px above that, or above the bar.
-        let top = self.bar_origin().1;
-        let icon_top = top + ICON_TOP + ICON - ICON * self.magnification;
         Some(PreviewFacts {
             name,
             windows: g.windows.iter().map(|h| (*h, title(h))).collect(),
             pixels: g.pixels.clone(),
             x,
-            bottom: icon_top.min(top) - 8.0,
+            bottom: self.preview_bottom(),
         })
+    }
+
+    /// Where a hover popup's bottom edge goes (window coordinates): icons grow upwards from
+    /// their bottom edge, the most magnified one reaching `ICON * magnification` above it —
+    /// 8 px above that, or above the bar.
+    pub(super) fn preview_bottom(&self) -> f32 {
+        let top = self.bar_origin().1;
+        let icon_top = top + ICON_TOP + ICON - ICON * self.magnification;
+        icon_top.min(top) - 8.0
     }
 
     /// The icon of `app_id` right now (by identity: indexes go stale while a menu is open).
@@ -148,7 +159,7 @@ impl Dock {
     pub fn pin(&mut self, index: usize) -> Option<Vec<Section>> {
         self.tiles
             .get(index)
-            .filter(|g| !g.leaving && !g.is_item())?;
+            .filter(|g| !g.hidden() && !g.is_item() && g.folder.is_none())?;
         let pin = self.pin_from_running(index);
         // Take the pin's identity, so the rebuild keeps this icon (see `end_drag`).
         self.tiles[index].app_id = pin_id(&pin);

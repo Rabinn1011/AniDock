@@ -10,6 +10,8 @@ impl Tile {
             exe_path,
             pin,
             widget: None,
+            folder: None,
+            folded: false,
             section: 0,
             windows: Vec::new(),
             last_active: None,
@@ -45,6 +47,19 @@ impl Tile {
             }),
             ..Self::new(id, String::new(), None)
         }
+    }
+
+    /// A collapsed section's folder tile (`id` = `folder:<section>`).
+    pub(super) fn folder(id: String) -> Self {
+        Self {
+            folder: Some(Folder { minis: Vec::new() }),
+            ..Self::new(id, String::new(), None)
+        }
+    }
+
+    /// Not there for the mouse: shrinking away, or folded into a collapsed section.
+    pub(super) fn hidden(&self) -> bool {
+        self.leaving || self.folded
     }
 
     /// Width at rest (logical px): an icon's, or the widget's own.

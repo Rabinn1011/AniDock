@@ -53,7 +53,7 @@ impl Dock {
         let live = self
             .tiles
             .iter_mut()
-            .filter(|t| !t.leaving)
+            .filter(|t| !t.hidden()) // folded away: nobody sees it, so don't update it
             .filter_map(|t| t.widget.as_mut().map(|w| &mut w.live));
         widgets::run_due(live, now)
     }
@@ -122,6 +122,13 @@ impl Dock {
         // Pins and widgets, section by section.
         let mut widget_names: Vec<&str> = Vec::new(); // to number repeats: cpu, cpu#2, ...
         for (s, section) in self.sections.iter().enumerate() {
+            // A collapsed section starts with its folder tile (its items follow, folded).
+            if section.collapsed {
+                let id = format!("folder:{s}");
+                let mut folder = reuse(&id).unwrap_or_else(|| Tile::folder(id));
+                folder.section = s;
+                self.tiles.push(folder);
+            }
             for item in &section.items {
                 let mut tile = match item {
                     Item::App(pin) => {
@@ -201,6 +208,12 @@ impl Dock {
             self.tiles.insert(at, g);
         }
         self.place_dragged();
+        // Everything in a collapsed section folds away behind its folder tile (4.3) —
+        // including running apps that landed there and a pin dragged into it.
+        for g in &mut self.tiles {
+            let collapsed = self.sections.get(g.section).is_some_and(|s| s.collapsed);
+            g.folded = collapsed && g.folder.is_none();
+        }
 
         let focused_before = self.focused;
         let foreground = self.foreground;
@@ -273,9 +286,20 @@ impl Dock {
             .as_ref()
             .filter(|d| d.slot == Slot::Off)
             .map(|d| d.app_id.as_str());
+        // A folder tile stands in for its section's folded apps: running pill if one runs,
+        // focused if one has the focus, amber if one wants attention. Per section:
+        // (running, focused, alert).
+        let mut inside = vec![(false, false, false); self.sections.len()];
+        for (i, g) in self.tiles.iter().enumerate() {
+            if let Some(s) = inside.get_mut(g.section).filter(|_| g.folded && !g.leaving) {
+                s.0 |= !g.windows.is_empty();
+                s.1 |= self.focused == Some(i);
+                s.2 |= g.windows.iter().any(|w| self.attention.contains(w));
+            }
+        }
         for (i, g) in self.tiles.iter_mut().enumerate() {
             // New icons start at presence 0 (`Tile::new`), so they grow in.
-            let target = if g.leaving || off == Some(g.app_id.as_str()) {
+            let target = if g.leaving || g.folded || off == Some(g.app_id.as_str()) {
                 0.0
             } else {
                 1.0
@@ -286,9 +310,17 @@ impl Dock {
                 g.presence.snap(target);
                 g.pop.snap(target);
             }
-            let running = !g.windows.is_empty();
-            let focused = self.focused == Some(i);
-            let alert = g.windows.iter().any(|w| self.attention.contains(w));
+            let (running, focused, alert) = if g.folder.is_some() {
+                inside.get(g.section).copied().unwrap_or_default()
+            } else if g.folded {
+                (false, false, false) // its folder shows it
+            } else {
+                (
+                    !g.windows.is_empty(),
+                    self.focused == Some(i),
+                    g.windows.iter().any(|w| self.attention.contains(w)),
+                )
+            };
             // Wants attention: the long pill (in amber, see `paint`), like a focused app's.
             let pill = match (running, focused || alert) {
                 (false, _) => 0.0,

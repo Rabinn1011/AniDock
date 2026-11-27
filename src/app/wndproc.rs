@@ -354,6 +354,14 @@ pub(super) extern "system" fn wndproc(
                 if let Some(i) = at
                     && pressed == Some(i)
                 {
+                    // A collapsed section's folder (4.3): open the section.
+                    let opened = DOCK.with(|d| d.try_borrow_mut().ok()?.expand(i));
+                    if let Some(sections) = opened {
+                        preview::hide();
+                        config::save_sections(&sections);
+                        request_frame();
+                        return LRESULT(0);
+                    }
                     // Shift+click = new instance, as on the Windows taskbar.
                     let shift = wparam.0 & MK_SHIFT != 0;
                     // Decide while borrowing the dock, act after the borrow ends.

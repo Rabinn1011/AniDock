@@ -95,7 +95,7 @@ Repo stays **private** until this milestone is done.
 ## Phase 4 — Sections & widget framework
 - ✅ 4.1 Layout model: dock → sections → items (apps or widgets), stored in config
 - ✅ 4.2 `Widget` trait: update cadence, measure, draw, click; shared low-rate scheduler
-- ☐ 4.3 Section headers/dividers; collapse/expand a section
+- ✅ 4.3 Section headers/dividers; collapse/expand a section
 - ☐ 4.4 Add/remove/reorder widgets and sections via right-click menu (pre-settings UI)
 - ☐ 4.5 Config hot reload (edit TOML → dock updates live)
 - Budget check: —
@@ -128,7 +128,10 @@ Repo stays **private** until this milestone is done.
 ## Phase 7 — Settings window
 - ☐ 7.1 Decide: WebView2 (`wry`) vs native for the on-demand settings process
 - ☐ 7.2 General: position, size, auto-hide, taskbar hide mode, start with Windows
-- ☐ 7.3 Sections & widgets editor (drag & drop)
+- ☐ 7.3 Sections & widgets editor (drag & drop) (user, 4.2): create / rename / delete / reorder your own
+  sections; put widgets anywhere — any section, any position, including the very left of the dock
+  (before Start + Search, which today are fixed first: make them movable tiles too, or allow a section
+  in front of them)
 - ☐ 7.3b "Pin apps" page (user, 4.1): installed apps (Start menu) with a pin toggle + section picker —
   pin apps without opening them first
 - ☐ 7.4 Theme picker + live preview; effect intensity slider
@@ -584,3 +587,14 @@ Repo stays **private** until this milestone is done.
   "?" tile instead of breaking the file. User's config got a "System" section with the CPU widget.
   Widgets aren't draggable yet (4.4 menu). 90 tests. Budget with the live CPU widget: 16.0–16.1 + 1.2
   MB, idle CPU 0.04–0.06%, GPU ~0%, exe 0.99 MB.
+- 2026-11-27 — 4.3 (user picks): section names on hover (over a divider "Apps | Dev", over a folder its
+  name; the preview's name label, keyed `divider:<s>` / `folder:<s>`); right-click any tile → "Collapse
+  Dev", a folder → "Expand Dev"; a collapsed section = one folder tile (2×2 mini grid of its first four
+  tiles, magnifies like an icon), click it to open. `collapsed = true` saved per section. Its tiles stay
+  in the list folded (presence 0: they shrink into the folder and grow back out, keep icons / windows /
+  widget state); the folder shows their running / focused pill and attention glow (pulses on a flash,
+  stays collapsed); running apps and pins dropped on a folder go inside; folded widgets don't update.
+  Fixed: a divider next to zero-width tiles was drawn off-centre (measured from a folded/shrunk tile).
+  Icon loading moved to a pass before drawing (folders show icons of tiles drawn after them). Phase 7.3
+  extended (user): own sections, widgets anywhere incl. left of Start. 100 tests. Budget 15.1–15.6 + 1.2
+  MB, idle CPU 0–0.04%, GPU 0%, exe 0.99 MB.

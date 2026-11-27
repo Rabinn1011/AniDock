@@ -6,12 +6,12 @@ use super::*;
 impl Dock {
     /// Lift the icon at `index` off the dock: the mouse (`x`, `y`, window coordinates) moved
     /// far enough with the button held. Returns false if it can't be dragged (an icon on its
-    /// way out, or a widget — moving those comes with their menu in 4.4).
+    /// way out, a widget — moving those comes with their menu in 4.4 — or a folder).
     pub fn begin_drag(&mut self, index: usize, x: f32, y: f32) -> bool {
         let Some(g) = self
             .tiles
             .get(index)
-            .filter(|g| !g.leaving && g.widget.is_none())
+            .filter(|g| !g.hidden() && g.widget.is_none() && g.folder.is_none())
         else {
             return false;
         };
@@ -127,6 +127,15 @@ impl Dock {
         }
         let x = drag.x - self.bar_origin().0;
         let section = self.section_at(x);
+        // Over a collapsed section's folder (4.3): into it, at the end.
+        if self.sections.get(section).is_some_and(|s| s.collapsed) {
+            let at = self
+                .tiles
+                .iter()
+                .filter(|g| g.is_item() && g.section == section && g.app_id != drag.app_id)
+                .count();
+            return Slot::Pin { section, at };
+        }
         // A pin goes wherever it's dropped (over a section's running apps: after its pins and
         // widgets).
         let at = self
@@ -143,7 +152,7 @@ impl Dock {
     /// Which section `x` (bar coordinates) is over, in the rest layout: sections meet at the
     /// middle of the divider between them; before the first / after the last = those.
     pub(super) fn section_at(&self, x: f32) -> usize {
-        let mut shown = self.tiles.iter().filter(|g| !g.leaving);
+        let mut shown = self.tiles.iter().filter(|g| !g.hidden());
         let Some(first) = shown.next() else {
             return self.running_section();
         };

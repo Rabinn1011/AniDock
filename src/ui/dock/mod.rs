@@ -36,6 +36,7 @@
 //!   actions.rs   clicks, pin / unpin, facts for menus and previews
 //!   drag.rs      drag and drop
 //!   attention.rs flashing windows (3.10)
+//!   folders.rs   collapsed sections (4.3): folder tiles, collapse / expand, names on hover
 //!   tile.rs      one tile's state, launch bounce, matching pins to programs
 //!   paint.rs     drawing
 //!   tests/       unit tests, one file per area
@@ -43,6 +44,7 @@
 mod actions;
 mod attention;
 mod drag;
+mod folders;
 mod layout;
 mod model;
 mod paint;
@@ -150,8 +152,9 @@ const HOVER_FADE: f32 = 0.12;
 /// scaling, and settling sooner means fewer frames (= less CPU) at the end of each motion.
 const PX: f32 = 0.25;
 
-/// One thing in the dock row: an app's icon, or a widget (then `widget` is set and the app
-/// fields stay empty: no pin, no windows, no icon).
+/// One thing in the dock row: an app's icon, a widget (then `widget` is set), or a collapsed
+/// section's folder (then `folder` is set). Widgets and folders leave the app fields empty: no
+/// pin, no windows, no icon.
 struct Tile {
     /// Identity: the pin's app ID (or exe) for pins, the windows' app ID otherwise;
     /// `widget:<name>` (`widget:<name>#2`, ... for more of the same) for widgets.
@@ -161,6 +164,11 @@ struct Tile {
     pin: Option<Pin>,
     /// Set for widgets (4.2).
     widget: Option<WidgetTile>,
+    /// Set for a collapsed section's folder tile (4.3).
+    folder: Option<Folder>,
+    /// In a collapsed section: shrunk away behind the section's folder tile, not clickable.
+    /// Kept in the list (not dropped) so its icon, windows and widget state stay known.
+    folded: bool,
     /// Which section (4.1) it's in: an index into `Dock::sections`. Tiles are kept in
     /// section order, so each section's icons sit side by side.
     section: usize,
@@ -216,6 +224,13 @@ struct WidgetTile {
     live: widgets::Live,
 }
 
+/// A collapsed section's tile (4.3): a mini grid of the section's first four tiles. The
+/// pictures are refreshed before each paint (`Dock::fill_folders`); `None` = a widget or an
+/// app without an icon (drawn as a little blank square).
+struct Folder {
+    minis: Vec<Option<ID2D1Bitmap1>>,
+}
+
 /// What `Dock::update` found changed.
 #[derive(PartialEq, Eq, Debug)]
 pub enum Change {
@@ -252,9 +267,14 @@ struct Bounce {
     focused_at_start: bool,
 }
 
-/// What a right-click menu shows for one icon (see `Dock::menu_facts`).
+/// What a right-click menu shows for one tile (see `Dock::menu_facts`).
 pub struct MenuFacts {
     pub app_id: String,
+    /// An app (launch / pin / close items); false for widgets and folders.
+    pub app: bool,
+    /// Its section's name, and whether that's collapsed ("Collapse Dev" / "Expand Dev").
+    pub section: String,
+    pub collapsed: bool,
     /// Its open windows (empty = not running).
     pub windows: Vec<HWND>,
     pub pinned: bool,
