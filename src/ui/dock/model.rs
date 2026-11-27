@@ -1,0 +1,332 @@
+//! What's in the dock: sections and pins from the config, windows from the tracker, turned
+//! into icons (`rebuild`), and their animations pointed at the new state (`set_targets`, `tick`).
+
+use super::*;
+
+impl Dock {
+    /// The sections and their pins (from the config). There's always at least one.
+    pub fn set_sections(&mut self, sections: Vec<Section>) {
+        self.sections = sections;
+        if self.sections.is_empty() {
+            self.sections.push(Section::apps(Vec::new()));
+        }
+    }
+
+    /// The section that gets unpinned open apps: the one marked `running`, else the first.
+    pub(super) fn running_section(&self) -> usize {
+        self.sections.iter().position(|s| s.running).unwrap_or(0)
+    }
+
+    /// Every pin, in dock order. (Only `pin_from_running` needs it, outside tests.)
+    #[cfg(not(test))]
+    pub(super) fn all_pins(&self) -> Vec<Pin> {
+        self.sections
+            .iter()
+            .flat_map(Section::pins)
+            .cloned()
+            .collect()
+    }
+
+    /// Re-derive each section's pins from the icons' order (after a drag or a pin).
+    pub(super) fn sections_from_groups(&mut self) {
+        for (s, section) in self.sections.iter_mut().enumerate() {
+            section.items = self
+                .groups
+                .iter()
+                .filter(|g| g.section == s && !g.leaving)
+                .filter_map(|g| g.pin.clone().map(Item::App))
+                .collect();
+        }
+    }
+
+    pub fn set_magnification(&mut self, magnification: f32) {
+        let (lo, hi) = MAGNIFICATION_RANGE;
+        // `clamp` would panic on NaN (e.g. `nan` in the config); `max/min` just ignore it.
+        self.magnification = magnification.max(lo).min(hi);
+    }
+
+    /// The drawing surface's size (logical px). Call before `tick`.
+    pub fn set_surface(&mut self, size: D2D_SIZE_F) {
+        self.surface = (size.width, size.height);
+    }
+
+    /// Take the tracker's latest window list and focus, and rebuild the icons from them.
+    pub fn update(&mut self, tracker: &Tracker) -> Change {
+        // `clone_from` reuses our Vec's memory instead of allocating a new one.
+        self.windows.clone_from(&tracker.windows);
+        self.foreground = tracker.foreground;
+        let start_changed =
+            std::mem::replace(&mut self.start_open, tracker.start_open) != tracker.start_open;
+        self.start_pill.set_target(if tracker.start_open {
+            PILL_FOCUSED_WIDTH
+        } else {
+            0.0
+        });
+        match self.rebuild() {
+            Change::None if start_changed => Change::Repaint,
+            change => change,
+        }
+    }
+
+    /// Rebuild the icon list (pins, then running apps) and note which app has focus.
+    pub(super) fn rebuild(&mut self) -> Change {
+        // (app, running?) per icon, to tell what kind of change happened.
+        let snapshot = |groups: &[AppGroup]| -> Vec<(String, bool)> {
+            groups
+                .iter()
+                .map(|g| (g.app_id.clone(), !g.windows.is_empty()))
+                .collect()
+        };
+        let before = snapshot(&self.groups);
+        // Where each icon sat, to slide the ones that change places (below).
+        let rest_before: Vec<(String, f32)> = self
+            .groups
+            .iter()
+            .map(|g| (g.app_id.clone(), g.rest_left))
+            .collect();
+        // `mem::take` moves the groups out (leaving an empty Vec) so we can rebuild the list
+        // while still reusing the old entries (and their loaded icons). Each keeps its old
+        // position, so a closing app can shrink away where it was.
+        let mut old: Vec<(usize, AppGroup)> = std::mem::take(&mut self.groups)
+            .into_iter()
+            .enumerate()
+            .collect();
+        let mut reuse = |app_id: &str| -> Option<AppGroup> {
+            let i = old.iter().position(|(_, g)| g.app_id == app_id)?;
+            let (_, mut g) = old.remove(i);
+            g.windows.clear();
+            g.leaving = false; // e.g. reopened while it was shrinking away: grows back
+            Some(g)
+        };
+
+        // Pins, section by section.
+        for (s, section) in self.sections.iter().enumerate() {
+            for pin in section.pins() {
+                let app_id = pin_id(pin);
+                let mut group =
+                    reuse(&app_id).unwrap_or_else(|| AppGroup::new(app_id, pin.exe.clone(), None));
+                group.pin = Some(pin.clone());
+                group.section = s;
+                self.groups.push(group);
+            }
+        }
+        // Each window goes to its pin, else to a running app's icon (made on first sight).
+        let home = self.running_section();
+        let mut running: Vec<AppGroup> = Vec::new();
+        for win in &self.windows {
+            let owner = self
+                .groups
+                .iter_mut()
+                .chain(running.iter_mut())
+                .find(|g| g.owns(win));
+            if let Some(group) = owner {
+                group.windows.push(win.hwnd);
+                continue;
+            }
+            let mut group = reuse(&win.app_id)
+                .unwrap_or_else(|| AppGroup::new(win.app_id.clone(), win.exe_path.clone(), None));
+            group.pin = None;
+            group.section = home;
+            group.windows.push(win.hwnd);
+            running.push(group);
+        }
+        // Running apps go at the end of their section, before the next section's pins.
+        let at = self
+            .groups
+            .iter()
+            .position(|g| g.section > home)
+            .unwrap_or(self.groups.len());
+        self.groups.splice(at..at, running);
+        // Whatever is left in `old` belongs to apps that closed. They stay a moment to shrink
+        // away (`leaving`), back at their old position; once fully shrunk, the next update
+        // drops them — and their GPU icons are freed when `old` goes out of scope here. (Rust
+        // frees things automatically when their owner ends — no manual cleanup.)
+        for (at, mut g) in old {
+            let gone = g.leaving && !g.presence.is_moving() && g.presence.value() <= 0.0;
+            if gone || !self.started {
+                continue;
+            }
+            g.leaving = true;
+            g.bounce = None;
+            g.pin = None;
+            // Its windows are gone (only `reuse` clears them, and this one wasn't reused);
+            // stale handles would keep its "running" pill showing after the icon is gone.
+            g.windows.clear();
+            g.last_active = None;
+            let at = at.min(self.groups.len());
+            // Keep the sections in order: one that ends up among another section's icons
+            // (its neighbours moved) joins them, so no stray divider appears around it.
+            let before = at.checked_sub(1).map(|i| self.groups[i].section);
+            let after = self.groups.get(at).map(|n| n.section);
+            g.section = g
+                .section
+                .max(before.unwrap_or(0))
+                .min(after.unwrap_or(usize::MAX));
+            self.groups.insert(at, g);
+        }
+        self.place_dragged();
+
+        let focused_before = self.focused;
+        let foreground = self.foreground;
+        self.focused = foreground.and_then(|fg| {
+            let i = self.groups.iter().position(|g| g.windows.contains(&fg))?;
+            self.groups[i].last_active = Some(fg);
+            Some(i)
+        });
+        // Attention ends once the window has the focus (like Windows: clicking it, Alt+Tab,
+        // anything) or is gone.
+        let (windows, fg) = (&self.windows, self.foreground);
+        let wants = |h: &HWND| Some(*h) != fg && windows.iter().any(|w| w.hwnd == *h);
+        self.attention.retain(wants);
+        self.flash_off.retain(wants);
+        // A bouncing app has answered once it has a new window, or (apps that reuse their
+        // open window, e.g. Shift+click on Discord) once it takes focus.
+        let focused = self.focused;
+        for (i, g) in self.groups.iter_mut().enumerate() {
+            if let Some(b) = &mut g.bounce
+                && (g.windows.len() > b.windows_at_start
+                    || (focused == Some(i) && !b.focused_at_start))
+            {
+                b.done = true;
+            }
+        }
+        self.set_targets();
+        self.place(); // hit-tests before the next frame must see the new icon list
+
+        // Slide icons that changed places. Their rest spot jumped to the new place; nudging
+        // `shift` by the jump puts them back where they were drawn, and the spring glides
+        // them over. (Animators call this trick "FLIP".) Opening/closing apps doesn't move
+        // anyone's rest spot at this instant — new icons start at zero width and closing
+        // ones stay in place — so only real reorders slide.
+        let mut slid = false;
+        for g in &mut self.groups {
+            if let Some((_, was)) = rest_before.iter().find(|(id, _)| *id == g.app_id) {
+                let jump = was - g.rest_left;
+                if jump.abs() > 0.01 {
+                    g.shift.nudge(jump);
+                    slid = true;
+                }
+            }
+        }
+        if slid {
+            self.place();
+        }
+
+        let after = snapshot(&self.groups);
+        let same_icons = after
+            .iter()
+            .map(|(id, _)| id)
+            .eq(before.iter().map(|(id, _)| id));
+        if !same_icons {
+            self.hovered = None; // icons moved under the mouse; the next mouse move fixes it
+            Change::Relayout
+        } else if after != before || self.focused != focused_before {
+            Change::Repaint
+        } else {
+            Change::None
+        }
+    }
+
+    /// Point every animation at where things should end up now. The first time, jump there.
+    pub(super) fn set_targets(&mut self) {
+        let animate = self.started;
+        self.started = true;
+        // A pin dragged off the dock gives up its slot (the gap closes) until it comes back.
+        let off = self
+            .drag
+            .as_ref()
+            .filter(|d| d.slot == Slot::Off)
+            .map(|d| d.app_id.as_str());
+        for (i, g) in self.groups.iter_mut().enumerate() {
+            // New icons start at presence 0 (`AppGroup::new`), so they grow in.
+            let target = if g.leaving || off == Some(g.app_id.as_str()) {
+                0.0
+            } else {
+                1.0
+            };
+            g.presence.set_target(target);
+            g.pop.set_target(target);
+            if !animate {
+                g.presence.snap(target);
+                g.pop.snap(target);
+            }
+            let running = !g.windows.is_empty();
+            let focused = self.focused == Some(i);
+            let alert = g.windows.iter().any(|w| self.attention.contains(w));
+            // Wants attention: the long pill (in amber, see `paint`), like a focused app's.
+            let pill = match (running, focused || alert) {
+                (false, _) => 0.0,
+                (true, false) => PILL_RUNNING_WIDTH,
+                (true, true) => PILL_FOCUSED_WIDTH,
+            };
+            g.pill_width.set_target(pill);
+            g.pill_focus.set_target(if focused { 1.0 } else { 0.0 });
+            g.alert.set_target(if alert { 1.0 } else { 0.0 });
+            if !alert {
+                g.pulse = None;
+            }
+            if !animate {
+                g.pill_width.snap(pill);
+                g.pill_focus.snap(g.pill_focus.target());
+            }
+        }
+    }
+
+    /// Advance every animation by `dt` seconds. Returns true while anything is still moving
+    /// (the frame loop keeps drawing until this says false).
+    pub fn tick(&mut self, dt: f32) -> bool {
+        // `|=` (not `||`) so every animation steps, even after one reports "moving".
+        let mut moving = self.magnify.step(dt);
+        moving |= self.start_pill.step(dt);
+        moving |= self.start_hover.step(dt);
+        moving |= self.search_hover.step(dt);
+        for g in &mut self.groups {
+            moving |= g.presence.step(dt);
+            moving |= g.pop.step(dt);
+            moving |= g.shift.step(dt);
+            if let Some(b) = &mut g.bounce {
+                if b.step(dt) {
+                    moving = true;
+                } else {
+                    g.bounce = None; // landed
+                }
+            }
+            moving |= g.pill_width.step(dt);
+            moving |= g.pill_focus.step(dt);
+            moving |= g.hover.step(dt);
+            moving |= g.alert.step(dt);
+            if let Some(t) = &mut g.pulse {
+                *t += dt;
+                if *t < ALERT_PULSES * ALERT_PULSE_PERIOD {
+                    moving = true;
+                } else {
+                    g.pulse = None; // steady from here on: no more frames
+                }
+            }
+        }
+        self.place();
+        // Note: the pointer moving isn't an "animation" — each mouse move asks for one frame
+        // itself (app/mouse.rs), so a still mouse over the dock costs nothing.
+        moving |= self.puffs.step(dt);
+        moving |= self.kick_up_puffs(dt);
+        moving |= self.poof.step(dt);
+        moving |= self.step_drag_icon(dt);
+        moving
+    }
+
+    /// Hover trail: if the pointer swept fast enough since the last frame, drop puffs along
+    /// the way, one per `TRAIL_STEP` px, just behind it. Returns whether any were added.
+    pub(super) fn kick_up_puffs(&mut self, dt: f32) -> bool {
+        let now = (self.inside && self.trail).then_some(self.pointer);
+        let y = self.bar_origin().1 + dust::TRAIL_Y;
+        self.sweep.kick(now, dt, y, &mut self.puffs)
+    }
+
+    /// Switch the hover trail on or off (setting, or Windows' "Animation effects" off).
+    pub fn set_trail(&mut self, on: bool) {
+        self.trail = on;
+        if !on {
+            self.puffs.clear();
+        }
+    }
+}

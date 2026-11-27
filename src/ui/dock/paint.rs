@@ -1,0 +1,465 @@
+//! Drawing the bar: Start sparkle, Search pill, dividers, icons, pills, glows.
+
+use super::*;
+
+impl Dock {
+    /// Draw the bar and its icons at the bottom centre of the surface (the space above is
+    /// transparent headroom for magnified icons). Uses the layout from the last `tick`.
+    pub fn paint(&mut self, dc: &ID2D1DeviceContext) -> Result<()> {
+        let (ox, oy) = self.bar_origin();
+        // Rect in bar coordinates → surface coordinates.
+        let at = |left: f32, top: f32, right: f32, bottom: f32| D2D_RECT_F {
+            left: ox + left,
+            top: oy + top,
+            right: ox + right,
+            bottom: oy + bottom,
+        };
+        // The bar widens by the magnified icons' extra width, half on each side.
+        let half_spread = self.spread / 2.0;
+        let bar_width = self.rest_width;
+        // With magnification on, the growing icon is the hover feedback; the highlight
+        // rectangle is only for magnification = off.
+        let highlight = self.magnification <= 1.0;
+        unsafe {
+            // One brush, recoloured as we go (cheap).
+            let brush = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 1.0), None)?;
+
+            let inset = 0.5; // keeps the 1px outline inside the bar, crisp
+            let bar = D2D1_ROUNDED_RECT {
+                rect: at(
+                    inset - half_spread,
+                    inset,
+                    bar_width + half_spread - inset,
+                    BAR_HEIGHT - inset,
+                ),
+                radiusX: BAR_RADIUS,
+                radiusY: BAR_RADIUS,
+            };
+            // Fill and edge from the dock's look (3.7; Acrylic/Mica: the blur is underneath,
+            // put there by the renderer at `bar_rect`).
+            let look = crate::render::look::style();
+            let halo_strength = look.halo();
+            brush.SetColor(&look.fill);
+            dc.FillRoundedRectangle(&bar, &brush);
+            brush.SetColor(&look.outline);
+            dc.DrawRoundedRectangle(&bar, &brush, 1.0, None);
+
+            let (mut dpi, mut _dpi_y) = (96.0, 96.0);
+            dc.GetDpi(&mut dpi, &mut _dpi_y);
+            let fetch_px = (ICON * ICON_FETCH_SCALE * dpi / 96.0).round() as i32;
+
+            // Hover-trail puffs: on the bar but behind the icons (and pills), so the icons
+            // stay crisp and the dust reads as kicked up behind them.
+            self.puffs.paint(dc, &brush);
+
+            // Everything on the bar from here on gets a readability halo in see-through
+            // looks (render/mod.rs `Halo`): the Search label, the pills, the sparkle.
+            let halo = crate::render::Halo::begin(dc, halo_strength)?;
+
+            // The Start button (3.1): our own "kira" sparkle in the accent colour.
+            let s = self.start;
+            let hover = self.start_hover.value();
+            if hover > 0.0 && highlight {
+                brush.SetColor(&rgba(HOVER.0, HOVER.1 * hover));
+                let hover = D2D1_ROUNDED_RECT {
+                    rect: at(
+                        s.left - HOVER_PAD,
+                        ICON_TOP - HOVER_PAD + 2.0,
+                        s.left + ICON + HOVER_PAD,
+                        BAR_HEIGHT - 3.0,
+                    ),
+                    radiusX: 8.0,
+                    radiusY: 8.0,
+                };
+                dc.FillRoundedRectangle(&hover, &brush);
+            }
+            if self.sparkle.is_none() {
+                self.sparkle = sparkle_geometry(dc).ok();
+            }
+            if let Some(sparkle) = &self.sparkle {
+                let (l, t, r, b) = s.drawn();
+                draw_sparkle(dc, &brush, sparkle, &at(l, t, r, b));
+            }
+            self.paint_search(dc, &brush, ox, oy);
+
+            // Accent pill while Windows' Start menu is open, like a focused app's.
+            let width = self.start_pill.value();
+            if width > 0.5 {
+                brush.SetColor(&rgba(PILL_FOCUSED.0, PILL_FOCUSED.1));
+                let center_x = s.left + s.size / 2.0;
+                let pill = D2D1_ROUNDED_RECT {
+                    rect: at(
+                        center_x - width / 2.0,
+                        PILL_CENTER_Y - PILL_HEIGHT / 2.0,
+                        center_x + width / 2.0,
+                        PILL_CENTER_Y + PILL_HEIGHT / 2.0,
+                    ),
+                    radiusX: PILL_HEIGHT / 2.0,
+                    radiusY: PILL_HEIGHT / 2.0,
+                };
+                dc.FillRoundedRectangle(&pill, &brush);
+            }
+
+            // Dividers between sections (4.1): a thin line in the middle of the gap, fading
+            // with the room it takes.
+            for &(i, weight) in &self.dividers {
+                let (Some(prev), Some(next)) =
+                    (self.shown.get(i.wrapping_sub(1)), self.shown.get(i))
+                else {
+                    continue;
+                };
+                let x = (prev.left + prev.size + next.left) / 2.0;
+                let mid = ICON_TOP + ICON / 2.0;
+                brush.SetColor(&rgba(DIVIDER_LINE.0, DIVIDER_LINE.1 * weight));
+                let line = D2D1_ROUNDED_RECT {
+                    rect: at(
+                        x - 0.5,
+                        mid - DIVIDER_HEIGHT / 2.0,
+                        x + 0.5,
+                        mid + DIVIDER_HEIGHT / 2.0,
+                    ),
+                    radiusX: 0.5,
+                    radiusY: 0.5,
+                };
+                dc.FillRoundedRectangle(&line, &brush);
+            }
+
+            // The lifted icon is drawn by the drag window; its slot stays empty (the gap).
+            let lifted = match (&self.drag, &self.drag_icon) {
+                (Some(drag), _) => Some(drag.app_id.as_str()),
+                (None, Some(icon)) if icon.phase == Phase::Land => Some(icon.app_id.as_str()),
+                _ => None,
+            };
+
+            // `zip` walks both lists side by side. Rust allows borrowing two different fields
+            // of `self` (one mutably) at the same time.
+            for (group, place) in self.groups.iter_mut().zip(&self.shown) {
+                if lifted == Some(group.app_id.as_str()) {
+                    continue;
+                }
+                let x = place.left;
+                let hover = group.hover.value();
+                if hover > 0.0 && highlight {
+                    brush.SetColor(&rgba(HOVER.0, HOVER.1 * hover));
+                    let hover = D2D1_ROUNDED_RECT {
+                        rect: at(
+                            x - HOVER_PAD,
+                            ICON_TOP - HOVER_PAD + 2.0,
+                            x + ICON + HOVER_PAD,
+                            BAR_HEIGHT - 3.0,
+                        ),
+                        radiusX: 8.0,
+                        radiusY: 8.0,
+                    };
+                    dc.FillRoundedRectangle(&hover, &brush);
+                }
+
+                // Attention glow (3.10): a backplate behind the icon, like Windows' flashing
+                // button. It stays inside the bar (the slot widens as the icon magnifies; a
+                // big icon pokes out of the top), so it never needs a bigger window region.
+                let glow = group.glow();
+                if glow > 0.0 {
+                    brush.SetColor(&rgba(ALERT_GLOW, glow));
+                    let plate = D2D1_ROUNDED_RECT {
+                        rect: at(
+                            x - HOVER_PAD,
+                            ICON_TOP - HOVER_PAD + 2.0,
+                            x + place.size + HOVER_PAD,
+                            BAR_HEIGHT - 3.0,
+                        ),
+                        radiusX: 8.0,
+                        radiusY: 8.0,
+                    };
+                    dc.FillRoundedRectangle(&plate, &brush);
+                }
+
+                if !group.icon_tried {
+                    group.icon_tried = true;
+                    let shortcut = group.pin.as_ref().and_then(Pin::shortcut_path);
+                    let shortcut = shortcut.as_deref().and_then(|p| p.to_str()).unwrap_or("");
+                    let source = icons::Source {
+                        shortcut,
+                        app_id: &group.app_id,
+                        exe_path: &group.exe_path,
+                        window: group.windows.first().copied(),
+                    };
+                    let pixels = icons::load(&source, fetch_px);
+                    group.icon = pixels.as_ref().and_then(|px| upload(dc, px).ok());
+                    group.pixels = pixels;
+                }
+                // Magnified icons push each other apart, so they never overlap.
+                draw_icon(dc, &brush, group, &{
+                    let (l, t, r, b) = place.drawn();
+                    at(l, t, r, b)
+                });
+
+                // Indicator pill (width 0 = app not running). Width and colour animate between
+                // "running" and "focused". It stays on the bar, centred under the icon.
+                let width = group.pill_width.value();
+                if width > 0.5 {
+                    let color = mix(PILL_RUNNING, PILL_FOCUSED, group.pill_focus.value());
+                    brush.SetColor(&blend(
+                        color,
+                        rgba(ALERT_PILL.0, ALERT_PILL.1),
+                        group.alert.value(),
+                    ));
+                    let center_x = x + place.size / 2.0;
+                    let pill = D2D1_ROUNDED_RECT {
+                        rect: at(
+                            center_x - width / 2.0,
+                            PILL_CENTER_Y - PILL_HEIGHT / 2.0,
+                            center_x + width / 2.0,
+                            PILL_CENTER_Y + PILL_HEIGHT / 2.0,
+                        ),
+                        radiusX: PILL_HEIGHT / 2.0,
+                        radiusY: PILL_HEIGHT / 2.0,
+                    };
+                    dc.FillRoundedRectangle(&pill, &brush);
+                }
+            }
+            if let Some(halo) = halo {
+                halo.finish()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Dock {
+    /// The Search pill: a rounded box with a magnifier and "Search", like Windows' own.
+    pub(super) fn paint_search(
+        &mut self,
+        dc: &ID2D1DeviceContext,
+        brush: &ID2D1SolidColorBrush,
+        ox: f32,
+        oy: f32,
+    ) {
+        use windows_numerics::Vector2;
+        if self.search_font.is_none() {
+            self.search_font = search_font().ok();
+        }
+        let left = ox + self.search_left;
+        let top = oy + ICON_TOP + ICON / 2.0 - SEARCH_H / 2.0;
+        let hover = self.search_hover.value();
+        let box_ = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left,
+                top,
+                right: left + SEARCH_W,
+                bottom: top + SEARCH_H,
+            },
+            radiusX: SEARCH_H / 2.0,
+            radiusY: SEARCH_H / 2.0,
+        };
+        let mid = top + SEARCH_H / 2.0;
+        unsafe {
+            brush.SetColor(&rgba(0xFFFFFF, 0.07 + 0.07 * hover));
+            dc.FillRoundedRectangle(&box_, brush);
+            brush.SetColor(&rgba(0xFFFFFF, 0.12));
+            dc.DrawRoundedRectangle(&box_, brush, 1.0, None);
+            // Magnifier: a ring and a short handle down-right.
+            let (cx, cy, r) = (left + 15.0, mid - 1.0, 4.5);
+            brush.SetColor(&rgba(0xFFFFFF, 0.8));
+            let ring = D2D1_ELLIPSE {
+                point: Vector2 { X: cx, Y: cy },
+                radiusX: r,
+                radiusY: r,
+            };
+            dc.DrawEllipse(&ring, brush, 1.5, None);
+            let d = r * 0.72;
+            dc.DrawLine(
+                Vector2 {
+                    X: cx + d,
+                    Y: cy + d,
+                },
+                Vector2 {
+                    X: cx + d + 3.5,
+                    Y: cy + d + 3.5,
+                },
+                brush,
+                1.6,
+                None,
+            );
+            if let Some(font) = &self.search_font {
+                brush.SetColor(&rgba(0xFFFFFF, 0.7));
+                let text = windows::core::HSTRING::from("Search");
+                let rect = D2D_RECT_F {
+                    left: left + 27.0,
+                    top,
+                    right: left + SEARCH_W - 8.0,
+                    bottom: top + SEARCH_H,
+                };
+                dc.DrawText(
+                    &text,
+                    font,
+                    &rect,
+                    brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                    DWRITE_MEASURING_MODE_NATURAL,
+                );
+            }
+        }
+    }
+}
+
+/// The Search pill's label font: Segoe UI (Windows' UI font), vertically centred.
+pub(super) fn search_font() -> Result<IDWriteTextFormat> {
+    unsafe {
+        let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        let font = dwrite.CreateTextFormat(
+            windows::core::w!("Segoe UI"),
+            None,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            12.5,
+            windows::core::w!("en-us"),
+        )?;
+        font.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        font.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        Ok(font)
+    }
+}
+
+/// Blend two (colour, alpha) pairs: `t` = 0 gives `a`, 1 gives `b`.
+pub(super) fn mix(a: (u32, f32), b: (u32, f32), t: f32) -> D2D1_COLOR_F {
+    blend(rgba(a.0, a.1), rgba(b.0, b.1), t)
+}
+
+/// Blend two colours: `t` = 0 gives `ca`, 1 gives `cb`.
+pub(super) fn blend(ca: D2D1_COLOR_F, cb: D2D1_COLOR_F, t: f32) -> D2D1_COLOR_F {
+    let lerp = |x: f32, y: f32| x + (y - x) * t;
+    D2D1_COLOR_F {
+        r: lerp(ca.r, cb.r),
+        g: lerp(ca.g, cb.g),
+        b: lerp(ca.b, cb.b),
+        a: lerp(ca.a, cb.a),
+    }
+}
+
+/// How far in the sparkle's curves are pulled: smaller = thinner, sharper points. (Shared with
+/// the tray icon, trayicon.rs, which draws the same shape without Direct2D.)
+pub const SPARKLE_PINCH: f32 = 0.16;
+
+/// The Start button's shape: a four-point sparkle ("kira") in a unit box (−1..1). Each side
+/// is a curve pulled in towards the centre, which pinches the points sharp — the classic
+/// twinkle of manga/anime highlights, built from plain curves (no image).
+pub(super) fn sparkle_geometry(dc: &ID2D1DeviceContext) -> Result<ID2D1PathGeometry> {
+    use windows_numerics::Vector2;
+    const PINCH: f32 = SPARKLE_PINCH;
+    let point = |x: f32, y: f32| Vector2 { X: x, Y: y };
+    unsafe {
+        let geometry = dc.GetFactory()?.CreatePathGeometry()?;
+        let sink = geometry.Open()?;
+        sink.BeginFigure(point(0.0, -1.0), D2D1_FIGURE_BEGIN_FILLED);
+        // Top → right → bottom → left → back to top.
+        let tips = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
+        let controls = [
+            (PINCH, -PINCH),
+            (PINCH, PINCH),
+            (-PINCH, PINCH),
+            (-PINCH, -PINCH),
+        ];
+        for ((x, y), (cx, cy)) in tips.into_iter().zip(controls) {
+            sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
+                point1: point(cx, cy),
+                point2: point(x, y),
+            });
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        Ok(geometry)
+    }
+}
+
+/// Draw the Start sparkle filling `rect`: a big accent sparkle, a little low-left, and a small
+/// white one twinkling at its top right.
+pub(super) fn draw_sparkle(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    sparkle: &ID2D1PathGeometry,
+    rect: &D2D_RECT_F,
+) {
+    use windows_numerics::Matrix3x2;
+    let r = (rect.right - rect.left) / 2.0;
+    let (cx, cy) = (
+        (rect.left + rect.right) / 2.0,
+        (rect.top + rect.bottom) / 2.0,
+    );
+    // Scale the unit shape by `k`, centred on (x, y).
+    let place = |k: f32, x: f32, y: f32| Matrix3x2 {
+        M11: k,
+        M12: 0.0,
+        M21: 0.0,
+        M22: k,
+        M31: x,
+        M32: y,
+    };
+    unsafe {
+        dc.SetTransform(&place(r * 0.86, cx - r * 0.12, cy + r * 0.12));
+        brush.SetColor(&rgba(PILL_FOCUSED.0, PILL_FOCUSED.1));
+        dc.FillGeometry(sparkle, brush, None);
+        dc.SetTransform(&place(r * 0.34, cx + r * 0.6, cy - r * 0.6));
+        brush.SetColor(&rgba(0xFFFFFF, 0.95));
+        dc.FillGeometry(sparkle, brush, None);
+        dc.SetTransform(&Matrix3x2::identity());
+    }
+}
+
+/// An app's icon in `rect`, or a plain rounded tile if it has none.
+pub(super) fn draw_icon(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    group: &AppGroup,
+    rect: &D2D_RECT_F,
+) {
+    unsafe {
+        match &group.icon {
+            Some(bitmap) => dc.DrawBitmap(
+                bitmap,
+                Some(rect),
+                1.0,
+                // Made for shrinking bitmaps (icons are fetched at 2x): as smooth as
+                // high-quality cubic here, at a quarter of the GPU-flush cost (measured in 2.2).
+                D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR,
+                None,
+                None,
+            ),
+            None => {
+                brush.SetColor(&rgba(0xFFFFFF, 0.25));
+                let tile = D2D1_ROUNDED_RECT {
+                    rect: *rect,
+                    radiusX: 7.0,
+                    radiusY: 7.0,
+                };
+                dc.FillRoundedRectangle(&tile, brush);
+            }
+        }
+    }
+}
+
+/// Copy icon pixels into a GPU bitmap.
+pub(super) fn upload(dc: &ID2D1DeviceContext, px: &icons::Pixels) -> Result<ID2D1Bitmap1> {
+    let props = D2D1_BITMAP_PROPERTIES1 {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        // 96 = "1 bitmap pixel per logical pixel"; we always draw into an explicit rect, so
+        // this only matters for code that would draw it at its natural size.
+        dpiX: 96.0,
+        dpiY: 96.0,
+        ..Default::default()
+    };
+    unsafe {
+        dc.CreateBitmap(
+            D2D_SIZE_U {
+                width: px.width,
+                height: px.height,
+            },
+            Some(px.bgra.as_ptr() as *const _),
+            px.width * 4,
+            &props,
+        )
+    }
+}

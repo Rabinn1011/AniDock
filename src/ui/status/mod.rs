@@ -1,0 +1,301 @@
+//! The status island (3.2–3.3): a small bar of its own in the bottom-right corner, like the
+//! right end of Windows' taskbar:
+//!
+//!   ╭──────────────────────────────╮
+//!   │ (wifi) (volume) (battery 83%) │  1:10 PM  │
+//!   │                               │ 11/27/2026│
+//!   ╰──────────────────────────────╯
+//!     quick group → Quick Settings      clock → notification center + calendar
+//!
+//! The tray (3.4) joins it on the left later.
+//!
+//! Drawn on the dock's own surface (our window spans the whole screen width), so it costs no
+//! extra window or GPU memory; the app adds its rectangle to the window region.
+//!
+//! Clock text comes from Windows itself (`GetTimeFormatEx` / `GetDateFormatEx` with the user's
+//! locale), so 12/24-hour time and the date order follow the user's own settings. It's
+//! refreshed once a minute, just after the minute turns (app/mod.rs `CLOCK_TIMER`). The quick
+//! icons are our own shapes (original-art rule; the anime theme can restyle them) and change
+//! only when Windows reports a change (quick.rs).
+
+pub mod quick;
+
+mod clock;
+mod draw;
+#[cfg(test)]
+mod tests;
+
+// The files call each other's functions; these make them visible in all of them.
+pub use clock::ms_to_next_minute;
+use clock::*;
+
+use windows::Win32::Foundation::SYSTEMTIME;
+use windows::Win32::Globalization::{
+    DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
+};
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::core::{PCWSTR, Result, w};
+use windows_numerics::Vector2;
+
+use crate::anim::dust;
+use crate::anim::{Tween, ease_out_cubic};
+use crate::render::rgba;
+use crate::ui::dock::BAR_HEIGHT;
+use quick::Net;
+
+/// Padding inside the island's ends (logical px).
+const PAD: f32 = 12.0;
+/// Gap between the island and the show-desktop sliver at the screen's right edge.
+const RIGHT_GAP: f32 = 6.0 + crate::ui::corner::WIDTH;
+/// Text size and line height (Windows 11's clock uses the same size).
+const FONT_SIZE: f32 = 12.0;
+const LINE: f32 = 16.0;
+/// Hover highlight fade (seconds).
+const HOVER_FADE: f32 = 0.12;
+/// Quick icons: box size for Wi-Fi and speaker, the battery's width, the gap between icons,
+/// between the battery and its percentage, and between the quick group and the clock.
+const ICON: f32 = 16.0;
+const BATTERY_W: f32 = 20.0;
+const ICON_GAP: f32 = 10.0;
+const TEXT_GAP: f32 = 4.0;
+const GROUP_GAP: f32 = 14.0;
+/// The tray's `^` button at the island's left end (3.4): its width.
+const CHEVRON_W: f32 = 14.0;
+
+/// Colours (theme engine comes in 6.1).
+const INK: (u32, f32) = (0xFFFFFF, 0.92);
+const DIM: (u32, f32) = (0xFFFFFF, 0.28);
+/// Status colours (user request, 3.7): red = critical / disconnected, amber = getting low,
+/// green = charging. Soft tones that read on the dark (or blurred) bar.
+const RED: (u32, f32) = (0xFF6B6B, 1.0);
+const AMBER: (u32, f32) = (0xFFB84D, 1.0);
+const GREEN: (u32, f32) = (0x5BD97A, 1.0);
+
+/// The buttons in the island, left to right.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Part {
+    /// `^` → Windows' hidden-icons flyout (the tray).
+    Tray,
+    /// Wi-Fi / volume / battery → Windows' Quick Settings.
+    Quick,
+    /// Clock → notification center + calendar.
+    Clock,
+}
+
+pub struct Status {
+    dwrite: Option<IDWriteFactory>,
+    font: Option<IDWriteTextFormat>,
+    time: String,
+    date: String,
+    /// The clock's two lines, laid out (measured) for drawing, and their widths.
+    lines: Vec<(IDWriteTextLayout, f32)>,
+    clock_w: f32,
+    quick: quick::State,
+    /// "83%" next to the battery, laid out, and its width.
+    battery_text: Option<(IDWriteTextLayout, f32)>,
+    quick_w: f32,
+    surface: (f32, f32),
+    /// Hover highlight per part: [Quick, Clock].
+    hover: [Tween; 3],
+    /// Hover trail, like the dock's (3.7): on/off, the mouse's x while over the island, and
+    /// the island's own dust.
+    trail: bool,
+    pointer: Option<f32>,
+    sweep: dust::Sweep,
+    puffs: dust::Puffs,
+}
+
+impl Default for Status {
+    fn default() -> Self {
+        let dwrite: Option<IDWriteFactory> =
+            unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok() };
+        let font = dwrite.as_ref().and_then(|d| clock_font(d).ok());
+        let mut status = Self {
+            dwrite,
+            font,
+            time: String::new(),
+            date: String::new(),
+            lines: Vec::new(),
+            clock_w: 0.0,
+            quick: quick::State::default(),
+            battery_text: None,
+            quick_w: 0.0,
+            surface: (0.0, 0.0),
+            hover: [Tween::new(0.0, HOVER_FADE, ease_out_cubic); 3],
+            trail: false,
+            pointer: None,
+            sweep: dust::Sweep::default(),
+            puffs: dust::Puffs::default(),
+        };
+        status.measure_quick();
+        status
+    }
+}
+
+impl Status {
+    /// Re-read the clock. Returns true if the text changed (needs a frame).
+    pub fn refresh(&mut self) -> bool {
+        let now = unsafe { GetLocalTime() };
+        let (time, date) = (format_time(&now), format_date(&now));
+        if time == self.time && date == self.date {
+            return false;
+        }
+        self.time = time;
+        self.date = date;
+        let lines: Vec<_> = [&self.time, &self.date]
+            .into_iter()
+            .filter_map(|text| self.layout(text))
+            .collect();
+        self.lines = lines;
+        self.clock_w = self
+            .lines
+            .iter()
+            .map(|(_, w)| *w)
+            .fold(0.0, f32::max)
+            .ceil();
+        true
+    }
+
+    /// New network / volume / battery state. Returns true if anything drawn changed.
+    pub fn set_quick(&mut self, state: quick::State) -> bool {
+        if state == self.quick {
+            return false;
+        }
+        let percent_changed =
+            state.battery.map(|b| b.percent) != self.quick.battery.map(|b| b.percent);
+        self.quick = state;
+        if percent_changed {
+            self.battery_text = state
+                .battery
+                .and_then(|b| self.layout(&format!("{}%", b.percent)));
+        }
+        self.measure_quick();
+        true
+    }
+
+    /// Lay out one line of text in the island's font: (layout, width).
+    fn layout(&self, text: &str) -> Option<(IDWriteTextLayout, f32)> {
+        let (dwrite, font) = (self.dwrite.as_ref()?, self.font.as_ref()?);
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let layout = unsafe { dwrite.CreateTextLayout(&wide, font, 400.0, LINE) }.ok()?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        unsafe { layout.GetMetrics(&mut metrics) }.ok()?;
+        Some((layout, metrics.widthIncludingTrailingWhitespace))
+    }
+
+    /// Width of the quick group: Wi-Fi, speaker (if there's an output device), battery and
+    /// its percentage (if there's a battery).
+    fn measure_quick(&mut self) {
+        let mut w = ICON;
+        if self.quick.volume.is_some() {
+            w += ICON_GAP + ICON;
+        }
+        if self.quick.battery.is_some() {
+            w += ICON_GAP + BATTERY_W;
+            if let Some((_, text_w)) = &self.battery_text {
+                w += TEXT_GAP + text_w;
+            }
+        }
+        self.quick_w = w.ceil();
+    }
+
+    /// The drawing surface's size (logical px). Call before `rect` / `paint`.
+    pub fn set_surface(&mut self, size: D2D_SIZE_F) {
+        self.surface = (size.width, size.height);
+    }
+
+    fn width(&self) -> f32 {
+        PAD + CHEVRON_W + ICON_GAP + self.quick_w + GROUP_GAP + self.clock_w + PAD
+    }
+
+    /// Where the island is (surface coordinates, logical px): bottom-right, level with the
+    /// dock's bar.
+    pub fn rect(&self) -> D2D_RECT_F {
+        let (w, h) = self.surface;
+        let right = w - RIGHT_GAP;
+        D2D_RECT_F {
+            left: right - self.width(),
+            top: h - BAR_HEIGHT,
+            right,
+            bottom: h,
+        }
+    }
+
+    /// Where the `^` button ends and the quick group begins (surface x).
+    fn tray_end(&self) -> f32 {
+        self.rect().left + PAD + CHEVRON_W + ICON_GAP / 2.0
+    }
+
+    /// Where the quick group ends and the clock begins (surface x).
+    fn split(&self) -> f32 {
+        self.rect().left + PAD + CHEVRON_W + ICON_GAP + self.quick_w + GROUP_GAP / 2.0
+    }
+
+    /// Which part of the island is at (`x`, `y`) (window coordinates), if any.
+    pub fn hit(&self, x: f32, y: f32) -> Option<Part> {
+        let r = self.rect();
+        if x < r.left || x >= r.right || y < r.top || y >= r.bottom {
+            return None;
+        }
+        Some(if x < self.tray_end() {
+            Part::Tray
+        } else if x < self.split() {
+            Part::Quick
+        } else {
+            Part::Clock
+        })
+    }
+
+    /// The mouse is over `part` (or not over the island). Returns true if that needs a redraw.
+    pub fn set_hover(&mut self, part: Option<Part>) -> bool {
+        let mut changed = false;
+        let parts = [Part::Tray, Part::Quick, Part::Clock];
+        for (p, tween) in parts.into_iter().zip(&mut self.hover) {
+            let target = if part == Some(p) { 1.0 } else { 0.0 };
+            if tween.target() != target {
+                tween.set_target(target);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Switch the hover trail on or off (same setting as the dock's).
+    pub fn set_trail(&mut self, on: bool) {
+        self.trail = on;
+        if !on {
+            self.puffs.clear();
+        }
+    }
+
+    /// The mouse is at (`x`, `y`) (window coordinates, logical px), or gone (`None`). Returns
+    /// true if that needs a frame (the trail follows every move over the island).
+    pub fn set_pointer(&mut self, at: Option<(f32, f32)>) -> bool {
+        let r = self.rect();
+        let x = at
+            .filter(|&(x, y)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
+            .map(|(x, _)| x);
+        let changed = self.trail && x != self.pointer;
+        self.pointer = x;
+        changed
+    }
+
+    /// Advance animations; true while something still moves.
+    pub fn tick(&mut self, dt: f32) -> bool {
+        // `|` (not `||`): step them all.
+        let mut moving = self
+            .hover
+            .iter_mut()
+            .fold(false, |moving, t| t.step(dt) | moving);
+        moving |= self.puffs.step(dt);
+        let y = self.rect().top + dust::TRAIL_Y;
+        let pointer = self.pointer.filter(|_| self.trail);
+        moving |= self.sweep.kick(pointer, dt, y, &mut self.puffs);
+        moving
+    }
+}
+
+// ---- Icons: our own shapes, centred on (cx, cy), about 16 logical px. ----

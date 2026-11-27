@@ -129,6 +129,8 @@ Repo stays **private** until this milestone is done.
 - ☐ 7.1 Decide: WebView2 (`wry`) vs native for the on-demand settings process
 - ☐ 7.2 General: position, size, auto-hide, taskbar hide mode, start with Windows
 - ☐ 7.3 Sections & widgets editor (drag & drop)
+- ☐ 7.3b "Pin apps" page (user, 4.1): installed apps (Start menu) with a pin toggle + section picker —
+  pin apps without opening them first
 - ☐ 7.4 Theme picker + live preview; effect intensity slider
 - Budget check: —
 
@@ -559,3 +561,12 @@ Repo stays **private** until this milestone is done.
   sections that pinned apps by accident). Pinning = right-click → Pin to dock only. Considered and left out:
   remembering an unpinned app's spot without pinning it. Later: a "Pin apps" page in the Phase 7 settings
   window (installed apps with pin toggle + section picker).
+- 2026-11-27 — Code reorganized (user request, before widgets add more): `src/` was 28 flat files with
+  dock.rs at 3,100 and main.rs at 2,000 lines. Now one folder per area — `app/` (was main.rs: startup,
+  wndproc, frame, mouse, menus, events), `shell/`, `apps/`, `render/`, `anim/`, `ui/` (dock/, status/,
+  preview/, ghost, menu, corner) — and the big files split by job, tests in their own files (dock: one
+  test file per area). Pure moves (split by script, every line checked, `git mv` for whole files); no
+  behaviour change: 77 tests pass, clippy clean, live dock + status island checked. Largest file now
+  ~500 lines. PROJECT_SCOPE's architecture tree updated. Budget 16.2–16.5 + 1.2 MB, idle CPU 0–0.12%
+  (3 runs, noisy), GPU 0%, exe 0.99 MB.
+

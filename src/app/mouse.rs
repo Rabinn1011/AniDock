@@ -1,0 +1,203 @@
+//! The mouse over the dock: where it is, what's under it (icon, Start, Search, status
+//! island), hover, magnification, previews, and dragging icons.
+
+use super::*;
+
+/// The mouse's x in logical px from our window's left edge. `lparam` of a mouse message holds
+/// the position in physical pixels relative to the window: x in the low 16 bits (signed).
+pub(super) fn mouse_x(hwnd: HWND, lparam: LPARAM) -> f32 {
+    let x_physical = (lparam.0 & 0xFFFF) as i16 as f32;
+    let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
+    x_physical * 96.0 / dpi
+}
+
+/// The mouse's y in logical px from our window's top edge (high 16 bits, signed: negative
+/// above the window, which happens while we hold the mouse capture during a drag).
+pub(super) fn mouse_y(hwnd: HWND, lparam: LPARAM) -> f32 {
+    let y_physical = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+    let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
+    y_physical * 96.0 / dpi
+}
+
+/// The mouse position in physical px, as the message gave it.
+pub(super) fn mouse_px(lparam: LPARAM) -> (i32, i32) {
+    let x = (lparam.0 & 0xFFFF) as i16 as i32;
+    let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+    (x, y)
+}
+
+/// Has the mouse moved far enough from where the button went down to count as a drag?
+/// Windows' own threshold (a few px; the same one Explorer uses), so a slightly shaky click
+/// stays a click.
+pub(super) fn past_drag_threshold(lparam: LPARAM) -> bool {
+    let ((x, y), (x0, y0)) = (mouse_px(lparam), PRESS_AT.get());
+    let (dx, dy) = unsafe { (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)) };
+    (x - x0).abs() > dx || (y - y0).abs() > dy
+}
+
+/// Pressed on icon `index` and moved: lift it off the dock and open the drag window.
+pub(super) fn start_drag(hwnd: HWND, index: usize, lparam: LPARAM) {
+    let (x, y) = (mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
+    // `Option<Option<Pixels>>`: outer = did the drag start, inner = does the icon have pixels.
+    let started = DOCK.with(|d| {
+        let mut dock = d.try_borrow_mut().ok()?;
+        dock.begin_drag(index, x, y).then(|| dock.drag_pixels())
+    });
+    let Some(pixels) = started else {
+        return;
+    };
+    PRESSED.set(None); // no click when the button comes up
+    DRAGGING.set(true);
+    if cfg!(debug_assertions) {
+        eprintln!("{} drag icon {index}", log_time());
+    }
+    // Made after the dock borrow ends: creating a window sends messages.
+    match ghost::Ghost::new(pixels.as_ref(), unsafe { GetDpiForWindow(hwnd) }) {
+        Ok(g) => GHOST.with(|cell| *cell.borrow_mut() = Some(g)),
+        Err(e) => eprintln!("drag window failed: {e}"), // the drag still works, unseen
+    }
+    drag_to(hwnd, lparam);
+}
+
+pub(super) fn drag_to(hwnd: HWND, lparam: LPARAM) {
+    let (x, y) = (mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
+    DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.drag_to(x, y)).ok());
+    request_frame();
+}
+
+/// The button came up (or, `cancelled`, the capture was taken away): drop the icon, save
+/// the pins if they changed, give the mouse back.
+pub(super) fn finish_drag(hwnd: HWND, cancelled: bool) {
+    DRAGGING.set(false); // first: ReleaseCapture below re-enters with WM_CAPTURECHANGED
+    let pins = DOCK.with(|d| {
+        let mut dock = d.try_borrow_mut().ok()?;
+        if cancelled {
+            dock.cancel_drag();
+            None
+        } else {
+            dock.end_drag()
+        }
+    });
+    if cfg!(debug_assertions) {
+        let what = if cancelled { "cancelled" } else { "dropped" };
+        let saved = pins.as_ref().map_or(0, Vec::len);
+        eprintln!("{} drag {what}; sections saved: {saved}", log_time());
+    }
+    if let Some(pins) = pins {
+        config::save_sections(&pins);
+    }
+    unsafe {
+        let _ = ReleaseCapture();
+    }
+    resync();
+    // Dropped somewhere off the dock: it isn't hovered any more.
+    if !mouse_over(hwnd) {
+        set_pointer(None);
+    }
+    request_frame();
+}
+
+/// Show (or end) the drag window for this frame. Called from `render_frame` with the dock.
+pub(super) fn update_ghost(dock: &Dock) {
+    let Some(view) = dock.ghost_view() else {
+        return; // `render_frame` drops the window after the dock borrow ends
+    };
+    let (x, y, ..) = LAST_PLACEMENT.get(); // our window's top-left on screen
+    GHOST.with(|g| {
+        if let Ok(mut g) = g.try_borrow_mut()
+            && let Some(ghost) = g.as_mut()
+            && let Err(e) = ghost.show(&view, (x, y))
+        {
+            eprintln!("drag window draw failed: {e}");
+        }
+    });
+}
+
+/// Which part of the status island is at (`x`, `y`) (window coordinates, logical px)?
+pub(super) fn status_part(x: f32, y: f32) -> Option<status::Part> {
+    STATUS.with(|s| s.try_borrow().ok()?.hit(x, y))
+}
+
+/// Is the mouse on the Start button?
+pub(super) fn on_start(hwnd: HWND, lparam: LPARAM) -> bool {
+    let x = mouse_x(hwnd, lparam);
+    DOCK.with(|d| d.try_borrow().is_ok_and(|d| d.start_hit(x)))
+}
+
+/// Is the mouse on the Start button or the Search pill? Gives the keys that open it.
+///
+/// Both open Start (the Windows key): Start's panel has its search field at the top and
+/// typing goes straight into it. Win+S was tried first (3.1), but with the user's taskbar set
+/// to "Search box", Windows draws Search's input field where the hidden taskbar's search
+/// box would be — right over our dock.
+pub(super) fn shell_button_at(hwnd: HWND, lparam: LPARAM) -> Option<&'static [VIRTUAL_KEY]> {
+    let x = mouse_x(hwnd, lparam);
+    let search = DOCK.with(|d| d.try_borrow().is_ok_and(|d| d.search_hit(x)));
+    (on_start(hwnd, lparam) || search).then_some(&[VK_LWIN])
+}
+
+/// Which icon is under the mouse?
+pub(super) fn icon_at(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
+    let x = mouse_x(hwnd, lparam);
+    // `try_borrow`: if we got here re-entrantly while the dock is busy, just say "nothing".
+    DOCK.with(|d| d.try_borrow().ok()?.hit_test(x))
+}
+
+/// Ask Windows for one WM_MOUSELEAVE when the mouse leaves our window (it's one-shot).
+pub(super) fn track_mouse_leave(hwnd: HWND) {
+    let mut tme = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    TRACKING_MOUSE.set(unsafe { TrackMouseEvent(&mut tme) }.is_ok());
+}
+
+/// Is the mouse over our window's clickable part right now? (`WindowFromPoint` respects the
+/// window region, so the click-through headroom doesn't count.)
+pub(super) fn mouse_over(hwnd: HWND) -> bool {
+    let mut pos = POINT::default();
+    unsafe { GetCursorPos(&mut pos).is_ok() && WindowFromPoint(pos) == hwnd }
+}
+
+/// Tell the dock where the mouse is (`None` = it left): drives magnification and hover.
+pub(super) fn set_pointer(x: Option<f32>) {
+    let changed = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.set_pointer(x)));
+    if changed {
+        request_frame();
+    }
+    // Hover preview (3.8): only when the icon under the mouse changes.
+    let app = x.and_then(|x| {
+        DOCK.with(|d| {
+            let d = d.try_borrow().ok()?;
+            d.app_id_at(d.hit_test(x)?).map(str::to_owned)
+        })
+    });
+    let changed = HOVER_APP.with(|h| {
+        let mut h = h.borrow_mut();
+        (*h != app).then(|| *h = app.clone()).is_some()
+    });
+    if changed {
+        preview::hover(app.as_deref());
+    }
+}
+
+/// The hover preview asks what's at an icon (see ui/preview). `None` = busy right now.
+pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
+    let facts = DOCK.with(|d| Some(d.try_borrow().ok()?.preview_facts(app_id)))?;
+    let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    let dpi = unsafe { GetDpiForWindow(main) };
+    let scale = dpi as f32 / 96.0;
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(main, &mut r).ok()? };
+    Some(facts.map(|f| preview::Facts {
+        app_id: app_id.to_owned(),
+        name: f.name,
+        windows: f.windows,
+        pixels: f.pixels,
+        x: r.left + (f.x * scale).round() as i32,
+        bottom: r.top + (f.bottom * scale).round() as i32,
+        dpi,
+    }))
+}

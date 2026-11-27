@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::pins;
+use crate::apps::pins;
 
 #[derive(Serialize, Deserialize, Default, Debug)]
 pub struct Config {
@@ -105,10 +105,10 @@ pub struct DockSettings {
     pub hover_trail: bool,
     /// How the bar is filled (3.7): acrylic / mica / tinted / clear / opaque.
     #[serde(default)]
-    pub look: crate::look::Look,
+    pub look: crate::render::look::Look,
     /// Looks per state (3.7b), `[dock.look_when]`: a state left out keeps `look`.
     #[serde(default)]
-    pub look_when: crate::look::Overrides,
+    pub look_when: crate::render::look::Overrides,
 }
 
 // serde's `default = "..."` needs a function name, not a value.
@@ -254,12 +254,12 @@ pub fn save_sections(sections: &[Section]) {
 }
 
 /// Save the dock's look (picked in the Kiradock menu).
-pub fn save_look(look: crate::look::Look) {
+pub fn save_look(look: crate::render::look::Look) {
     modify(|config| config.dock.look = look);
 }
 
 /// Save the per-state looks.
-pub fn save_overrides(overrides: crate::look::Overrides) {
+pub fn save_overrides(overrides: crate::render::look::Overrides) {
     modify(|config| config.dock.look_when = overrides);
 }
 

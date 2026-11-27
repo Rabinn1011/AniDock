@@ -78,18 +78,24 @@ authored (paths, gradients, transforms), so effects stay cheap to write and chea
 ## 6. Architecture (initial sketch)
 
 ```
-kiradock.exe  (always running, the dock)
+kiradock.exe  (always running, the dock)          src/
+ ├─ main.rs      modes: the dock, --watchdog, --restore-taskbar
+ ├─ app/         the dock process: startup + shared state, window messages (wndproc), frames and
+ │               window region (frame), mouse / drag (mouse), menus, window events + re-sync (events)
  ├─ shell/       AppBar registration, hide/restore real taskbar, TaskbarCreated handling,
- │               fullscreen detection, watchdog
- ├─ tracker/     open windows (shell hook + EnumWindows), grouping by AppUserModelID,
- │               pinned apps, icons, activate/minimize
- ├─ render/      D2D/DComp device, swap chain, frame scheduling (on-demand), DPI
- ├─ anim/        springs, tweens, easing, fixed-capacity particle pool
- ├─ fx/          anime effect library built on anim/ (see §8)
- ├─ layout/      dock → sections → items (app icons / widgets), magnification math
- ├─ widgets/     Widget trait + built-ins (cpu, ram, net, disk, battery, clock, media, ...)
- ├─ theme/       theme tokens, loading, hot reload
- └─ config/      user config (sections, pins, widgets, behavior), hot reload
+ │               fullscreen detection, watchdog, autostart, desktop state (scene), tray, own tray icon
+ ├─ apps/        open windows (shell hook + EnumWindows), grouping by AppUserModelID, icons,
+ │               pins' shortcuts, jump lists, activate/minimize/close/launch (winops)
+ ├─ render/      D3D/D2D device, Windows.UI.Composition visuals + blur, readability halo; look.rs =
+ │               the dock's looks per state
+ ├─ anim/        springs, tweens, easing; dust.rs = hover-trail / poof particles
+ │               (Phase 6: fixed-capacity particle pool + the anime effect library, see §8)
+ ├─ ui/          what's on screen: dock/ (sections → items, magnification, drag, paint),
+ │               status/ (clock, quick buttons, tray chevron), preview/, ghost, menu, corner
+ ├─ config.rs    user config (sections, pins, looks, behavior)
+ ├─ widgets/     (Phase 4–5) Widget trait + built-ins (cpu, ram, net, disk, battery, media, ...)
+ └─ theme/       (Phase 6) theme tokens, loading, hot reload
+ Rule of thumb: one folder per area; files stay under ~500 lines; tests in their own file(s).
 
 kiradock.exe --watchdog   (tiny companion process, same exe)
  └─ if the dock dies unexpectedly → restore the real taskbar, exit
