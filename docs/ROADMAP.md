@@ -54,7 +54,7 @@ in the phase's "Budget check" line.
   quick buttons and tray in a bottom-right status island; show-desktop sliver in the very corner.
 - ✅ 3.2 Clock + date (click opens Windows calendar flyout)
 - ✅ 3.3 Quick buttons: volume, network, battery → open Windows' own flyouts
-- ☐ 3.4 Tray: spike first — does Windows' notification-area overflow flyout open while the taskbar is
+- ◐ 3.4 Tray: spike first — does Windows' notification-area overflow flyout open while the taskbar is
   hidden? Yes → overflow button that opens it. No → our own tray host (receive apps' tray icons
   ourselves). Then: Kiradock's own tray icon opening the Kiradock menu (TranslucentTB-style), and
   optionally tray icons shown inline in the dock.
@@ -395,3 +395,17 @@ Repo stays **private** until this milestone is done.
   `ms-actioncenter:` links to avoid Quick Settings' keyboard-focus ring on the Wi-Fi tile: the ring stays
   (Windows draws it whenever the panel isn't opened from its own taskbar button) and links don't toggle —
   keys do. Budget: 14.1 + 1.2 MB, idle CPU 0.04%, GPU 0%, exe 0.75 MB. 44 unit tests.
+- 2026-11-27 — 3.4 part 1 (`src/tray.rs`, `^` at the island's left end). **Spike answer: yes** — Windows'
+  hidden-icons flyout (`TopLevelWindowForOverflowXamlIsland`) opens with the taskbar hidden. No API, and UI
+  Automation sees nothing inside a hidden taskbar, so: Win+B (focus → first tray item), then UIA
+  `GetFocusedElement` must report AutomationId `SystemTrayIcon` ("Show Hidden Icons") before we Invoke
+  it — else Esc (with all icons shown there's no `^` and Enter would launch an app's icon). Runs on a
+  short thread (MTA COM). Windows opens it where the hidden taskbar's `^` would be — over our island
+  and our `^` (a second click hit the flyout) → lifted above the island with SetWindowPos once it has
+  the focus (works: it's a plain top-level window, unlike the Win+X XAML popup). Click again = Esc.
+  **Found + fixed:** closing the flyout (or Win+X → Esc) leaves focus on the *hidden* taskbar → guard:
+  EVENT_SYSTEM_FOREGROUND on Shell_TrayWnd → 600 ms timer → still there → hand focus to the top app
+  window; Windows refused (anti-focus-stealing: the last input wasn't ours) → `AttachThreadInput` to
+  the focused thread around SetForegroundWindow (the usual workaround). **Found + fixed:** the WLAN
+  service reports background scans every ~10 s → a re-read (~60 ms debug) each time → only connection /
+  disconnection / signal-change codes count now. Budget 14.1 + 1.2 MB, idle CPU 0.02–0.06%, GPU 0%.

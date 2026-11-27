@@ -29,6 +29,7 @@ mod render; // src/render.rs
 mod status; // src/status.rs
 mod taskbar; // src/taskbar.rs
 mod tracker; // src/tracker.rs
+mod tray; // src/tray.rs
 mod watchdog; // src/watchdog.rs
 mod winops; // src/winops.rs
 
@@ -79,6 +80,8 @@ thread_local! {
     static STATUS: RefCell<status::Status> = RefCell::new(status::Status::default());
     /// The left button went down on this part of the status island.
     static PRESSED_STATUS: Cell<Option<status::Part>> = const { Cell::new(None) };
+    /// The hidden-icons flyout was open when the `^` was pressed (then the click closes it).
+    static TRAY_WAS_OPEN: Cell<bool> = const { Cell::new(false) };
     /// Network / volume / battery watchers for the island's quick icons (3.3).
     static QUICK: RefCell<Option<quick::Watchers>> = const { RefCell::new(None) };
     /// Guards against re-entering layout: talking to the shell can deliver messages to us
@@ -179,6 +182,12 @@ const TEST_PANIC_TIMER: usize = 1;
 
 /// Timer ID for the clock: fires just after each minute turns (re-armed every time).
 const CLOCK_TIMER: usize = 2;
+
+/// Timer ID: the hidden taskbar got the focus a moment ago — check whether it still has it.
+const TASKBAR_FOCUS_TIMER: usize = 3;
+/// How long the hidden taskbar may keep the focus: Win+B / Win+X sequences pass through it
+/// on their way to the flyout or menu.
+const TASKBAR_FOCUS_GRACE_MS: u32 = 600;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -883,6 +892,17 @@ unsafe extern "system" fn on_window_event(
     // Focus changes are rare (one per user action) and always worth a look.
     if event == EVENT_SYSTEM_FOREGROUND {
         request_rescan();
+        if is_taskbar(hwnd) {
+            let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+            unsafe {
+                SetTimer(
+                    Some(main),
+                    TASKBAR_FOCUS_TIMER,
+                    TASKBAR_FOCUS_GRACE_MS,
+                    None,
+                );
+            }
+        }
         return;
     }
     // Whole top-level windows only, not parts inside them (buttons, text, ...).
@@ -907,6 +927,14 @@ unsafe extern "system" fn on_window_event(
         }
         request_rescan();
     }
+}
+
+/// Is `hwnd` Windows' (hidden) taskbar?
+fn is_taskbar(hwnd: HWND) -> bool {
+    let mut class = [0u16; 32];
+    let n = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
+    let class = String::from_utf16_lossy(&class[..n]);
+    class == "Shell_TrayWnd" || class == "Shell_SecondaryTrayWnd"
 }
 
 /// Ask for a re-scan soon; any number of requests before it runs cost one re-scan.
@@ -1176,6 +1204,21 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // `#[cfg]` removes this match arm from release builds entirely).
             #[cfg(debug_assertions)]
             WM_TIMER if wparam.0 == TEST_PANIC_TIMER => panic!("--test-panic"),
+            // The hidden taskbar still has the focus (left there after Win+X → Esc, or the
+            // tray flyout closing): typing would go nowhere — pass it to the top app window.
+            WM_TIMER if wparam.0 == TASKBAR_FOCUS_TIMER => {
+                let _ = KillTimer(Some(hwnd), TASKBAR_FOCUS_TIMER);
+                if is_taskbar(GetForegroundWindow()) && !tray::busy() {
+                    if cfg!(debug_assertions) {
+                        eprintln!(
+                            "{} hidden taskbar kept the focus: handing it on",
+                            log_time()
+                        );
+                    }
+                    winops::hand_focus_away(&[]);
+                }
+                LRESULT(0)
+            }
             WM_TIMER if wparam.0 == CLOCK_TIMER => {
                 tick_clock(hwnd);
                 LRESULT(0)
@@ -1248,6 +1291,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_LBUTTONDOWN => {
                 if let Some(part) = status_part(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam)) {
                     PRESSED_STATUS.set(Some(part));
+                    TRAY_WAS_OPEN.set(tray::flyout_open());
                     return LRESULT(0);
                 }
                 if let Some(keys) = shell_button_at(hwnd, lparam) {
@@ -1291,11 +1335,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if let Some(pressed) = PRESSED_STATUS.take() {
                     let at = status_part(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
                     if at == Some(pressed) && mouse_over(hwnd) {
-                        let key = match pressed {
-                            status::Part::Clock => VK_N,
-                            status::Part::Quick => VK_A,
-                        };
-                        winops::press_keys(&[VK_LWIN, key]);
+                        match pressed {
+                            status::Part::Tray => {
+                                // Keep the flyout above the island (8 px gap).
+                                let (_, window_top, ..) = LAST_PLACEMENT.get();
+                                let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
+                                let bar_top = window_top + (dock::HEADROOM * scale) as i32;
+                                tray::toggle(TRAY_WAS_OPEN.get(), bar_top - (8.0 * scale) as i32)
+                            }
+                            status::Part::Clock => winops::press_keys(&[VK_LWIN, VK_N]),
+                            status::Part::Quick => winops::press_keys(&[VK_LWIN, VK_A]),
+                        }
                     }
                     return LRESULT(0);
                 }

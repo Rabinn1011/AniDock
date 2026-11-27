@@ -327,8 +327,34 @@ unsafe extern "system" fn on_route_change(
     post_change();
 }
 
-unsafe extern "system" fn on_wlan(_data: *mut L2_NOTIFICATION_DATA, _ctx: *mut core::ffi::c_void) {
-    post_change();
+/// Wi-Fi events. Only the ones that change our icon: the WLAN service also reports its
+/// background scans every ~10 s (seen in 3.4 as a re-read every 10 s with nothing changed).
+unsafe extern "system" fn on_wlan(data: *mut L2_NOTIFICATION_DATA, _ctx: *mut core::ffi::c_void) {
+    let Some(data) = (unsafe { data.as_ref() }) else {
+        return;
+    };
+    let code = data.NotificationCode as i32;
+    let relevant = if data.NotificationSource == WLAN_NOTIFICATION_SOURCE_ACM {
+        [
+            wlan_notification_acm_connection_complete.0,
+            wlan_notification_acm_disconnected.0,
+            wlan_notification_acm_interface_arrival.0,
+            wlan_notification_acm_interface_removal.0,
+        ]
+        .contains(&code)
+    } else if data.NotificationSource == WLAN_NOTIFICATION_SOURCE_MSM {
+        [
+            wlan_notification_msm_connected.0,
+            wlan_notification_msm_disconnected.0,
+            wlan_notification_msm_signal_quality_change.0,
+        ]
+        .contains(&code)
+    } else {
+        false
+    };
+    if relevant {
+        post_change();
+    }
 }
 
 fn read_battery() -> Option<Battery> {

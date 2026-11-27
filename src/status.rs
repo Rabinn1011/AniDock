@@ -50,6 +50,8 @@ const BATTERY_W: f32 = 20.0;
 const ICON_GAP: f32 = 10.0;
 const TEXT_GAP: f32 = 4.0;
 const GROUP_GAP: f32 = 14.0;
+/// The tray's `^` button at the island's left end (3.4): its width.
+const CHEVRON_W: f32 = 14.0;
 
 /// Colours (theme engine comes in 6.1).
 const INK: (u32, f32) = (0xFFFFFF, 0.92);
@@ -57,9 +59,11 @@ const DIM: (u32, f32) = (0xFFFFFF, 0.28);
 const LOW_BATTERY: (u32, f32) = (0xFF6B6B, 1.0);
 const BAR_FILL: (u32, f32) = (0x1E1E2A, 0.80);
 
-/// The two buttons in the island.
+/// The buttons in the island, left to right.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Part {
+    /// `^` → Windows' hidden-icons flyout (the tray).
+    Tray,
     /// Wi-Fi / volume / battery → Windows' Quick Settings.
     Quick,
     /// Clock → notification center + calendar.
@@ -80,7 +84,7 @@ pub struct Status {
     quick_w: f32,
     surface: (f32, f32),
     /// Hover highlight per part: [Quick, Clock].
-    hover: [Tween; 2],
+    hover: [Tween; 3],
 }
 
 impl Default for Status {
@@ -99,7 +103,7 @@ impl Default for Status {
             battery_text: None,
             quick_w: 0.0,
             surface: (0.0, 0.0),
-            hover: [Tween::new(0.0, HOVER_FADE, ease_out_cubic); 2],
+            hover: [Tween::new(0.0, HOVER_FADE, ease_out_cubic); 3],
         };
         status.measure_quick();
         status
@@ -179,7 +183,7 @@ impl Status {
     }
 
     fn width(&self) -> f32 {
-        PAD + self.quick_w + GROUP_GAP + self.clock_w + PAD
+        PAD + CHEVRON_W + ICON_GAP + self.quick_w + GROUP_GAP + self.clock_w + PAD
     }
 
     /// Where the island is (surface coordinates, logical px): bottom-right, level with the
@@ -195,9 +199,14 @@ impl Status {
         }
     }
 
+    /// Where the `^` button ends and the quick group begins (surface x).
+    fn tray_end(&self) -> f32 {
+        self.rect().left + PAD + CHEVRON_W + ICON_GAP / 2.0
+    }
+
     /// Where the quick group ends and the clock begins (surface x).
     fn split(&self) -> f32 {
-        self.rect().left + PAD + self.quick_w + GROUP_GAP / 2.0
+        self.rect().left + PAD + CHEVRON_W + ICON_GAP + self.quick_w + GROUP_GAP / 2.0
     }
 
     /// Which part of the island is at (`x`, `y`) (window coordinates), if any.
@@ -206,7 +215,9 @@ impl Status {
         if x < r.left || x >= r.right || y < r.top || y >= r.bottom {
             return None;
         }
-        Some(if x < self.split() {
+        Some(if x < self.tray_end() {
+            Part::Tray
+        } else if x < self.split() {
             Part::Quick
         } else {
             Part::Clock
@@ -216,7 +227,8 @@ impl Status {
     /// The mouse is over `part` (or not over the island). Returns true if that needs a redraw.
     pub fn set_hover(&mut self, part: Option<Part>) -> bool {
         let mut changed = false;
-        for (p, tween) in [Part::Quick, Part::Clock].into_iter().zip(&mut self.hover) {
+        let parts = [Part::Tray, Part::Quick, Part::Clock];
+        for (p, tween) in parts.into_iter().zip(&mut self.hover) {
             let target = if part == Some(p) { 1.0 } else { 0.0 };
             if tween.target() != target {
                 tween.set_target(target);
@@ -228,8 +240,10 @@ impl Status {
 
     /// Advance animations; true while something still moves.
     pub fn tick(&mut self, dt: f32) -> bool {
-        // `|` (not `||`): step both.
-        self.hover[0].step(dt) | self.hover[1].step(dt)
+        // `|` (not `||`): step them all.
+        self.hover
+            .iter_mut()
+            .fold(false, |moving, t| t.step(dt) | moving)
     }
 
     pub fn paint(&self, dc: &ID2D1DeviceContext) -> Result<()> {
@@ -258,8 +272,12 @@ impl Status {
             dc.DrawRoundedRectangle(&island, &brush, 1.0, None);
 
             // Hover highlights, one per part, inset from the island's edge.
-            let split = self.split();
-            let parts = [(r.left + 5.0, split), (split, r.right - 5.0)];
+            let (tray_end, split) = (self.tray_end(), self.split());
+            let parts = [
+                (r.left + 5.0, tray_end),
+                (tray_end, split),
+                (split, r.right - 5.0),
+            ];
             for ((left, right), tween) in parts.into_iter().zip(&self.hover) {
                 let hover = tween.value();
                 if hover > 0.0 {
@@ -278,9 +296,27 @@ impl Status {
                 }
             }
 
+            // The tray's `^`.
+            brush.SetColor(&rgba(INK.0, INK.1));
+            let cx = r.left + PAD + CHEVRON_W / 2.0;
+            dc.DrawLine(
+                point(cx - 4.5, mid + 2.5),
+                point(cx, mid - 2.5),
+                &brush,
+                1.5,
+                None,
+            );
+            dc.DrawLine(
+                point(cx, mid - 2.5),
+                point(cx + 4.5, mid + 2.5),
+                &brush,
+                1.5,
+                None,
+            );
+
             // Quick group, left to right.
             let factory = dc.GetFactory()?;
-            let mut x = r.left + PAD;
+            let mut x = r.left + PAD + CHEVRON_W + ICON_GAP;
             draw_net(dc, &factory, &brush, self.quick.net, x + ICON / 2.0, mid)?;
             x += ICON;
             if let Some((level, muted)) = self.quick.volume {
@@ -665,7 +701,9 @@ mod tests {
         assert!(r.right < 1536.0 && r.left < r.right - PAD * 2.0);
         assert_eq!(r.bottom - r.top, BAR_HEIGHT);
         assert_eq!(s.hit(r.left - 1.0, r.top + 1.0), None);
-        assert_eq!(s.hit(r.left + 1.0, r.top + 1.0), Some(Part::Quick));
+        assert_eq!(s.hit(r.left + 1.0, r.top + 1.0), Some(Part::Tray));
+        let quick = r.left + PAD + CHEVRON_W + ICON_GAP + 2.0;
+        assert_eq!(s.hit(quick, r.top + 1.0), Some(Part::Quick));
         assert_eq!(s.hit(r.right - 1.0, r.top + 1.0), Some(Part::Clock));
     }
 

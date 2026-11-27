@@ -11,6 +11,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
     KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_LWIN, VK_RWIN,
@@ -18,8 +19,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, GW_HWNDNEXT, GetForegroundWindow, GetShellWindow,
-    GetTopWindow, GetWindow, IsIconic, PostMessageW, SC_CLOSE, SW_RESTORE, SW_SHOWMINNOACTIVE,
-    SW_SHOWNORMAL, SetForegroundWindow, ShowWindowAsync, WM_SYSCOMMAND,
+    GetTopWindow, GetWindow, GetWindowThreadProcessId, IsIconic, PostMessageW, SC_CLOSE,
+    SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindowAsync,
+    WM_SYSCOMMAND,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
@@ -154,7 +156,20 @@ pub fn hand_focus_away(except: &[HWND]) {
             }
             next = GetWindow(h, GW_HWNDNEXT).ok();
         }
-        let _ = SetForegroundWindow(next.unwrap_or_else(|| GetShellWindow()));
+        let target = next.unwrap_or_else(|| GetShellWindow());
+        if !SetForegroundWindow(target).as_bool() {
+            // Refused: Windows only lets the app that got the last input move the focus
+            // (found in 3.4 — the user's Esc went to Explorer, not us). Briefly sharing input
+            // state with the thread that has the focus lifts that, the usual workaround.
+            let fg = GetForegroundWindow();
+            let fg_thread = GetWindowThreadProcessId(fg, None);
+            let me = GetCurrentThreadId();
+            if fg_thread != 0 && fg_thread != me && AttachThreadInput(me, fg_thread, true).as_bool()
+            {
+                let _ = SetForegroundWindow(target);
+                let _ = AttachThreadInput(me, fg_thread, false);
+            }
+        }
     }
 }
 
