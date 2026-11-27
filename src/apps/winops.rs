@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindowAsync,
     WM_SYSCOMMAND,
 };
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR};
 
 use crate::apps::tracker::is_app_window;
 
@@ -176,7 +176,7 @@ pub fn hand_focus_away(except: &[HWND]) {
 /// Start a program, shortcut, or `shell:AppsFolder\<AppUserModelID>` — whatever Explorer's
 /// "open" would do with it.
 ///
-/// On a separate thread: ShellExecute takes ~1 s (resolving the shortcut, starting the
+/// On a separate thread: ShellExecute takes 0.2 s or more (resolving the shortcut, starting the
 /// process) and doesn't return until then. On the UI thread that froze the dock — the launch
 /// bounce only started once the app was already booting (found in 2.4). A thread also keeps
 /// ShellExecute's internal message loop from re-entering our window procedure (the 1.8 bug).
@@ -202,9 +202,13 @@ pub fn launch_in(target: &str, args: &str, dir: &str) {
             let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
             let args = (!args.is_empty()).then(|| HSTRING::from(args.as_str()));
             let dir = (!dir.is_empty()).then(|| HSTRING::from(dir.as_str()));
+            // No verb (null) = the target's default action, which for programs and shortcuts
+            // is "open" anyway. Naming "open" explicitly made Windows take ~0.8 s longer
+            // before it even started the app (measured with Firefox: ~1 s vs ~0.2 s), which
+            // made launching from the dock a second slower than from the taskbar.
             let result = ShellExecuteW(
                 None,
-                w!("open"),
+                PCWSTR::null(),
                 &HSTRING::from(target.as_str()),
                 args.as_ref().map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr())),
                 dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),

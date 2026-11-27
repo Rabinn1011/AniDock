@@ -570,3 +570,7 @@ Repo stays **private** until this milestone is done.
   ~500 lines. PROJECT_SCOPE's architecture tree updated. Budget 16.2–16.5 + 1.2 MB, idle CPU 0–0.12%
   (3 runs, noisy), GPU 0%, exe 0.99 MB.
 
+- 2026-11-27 — Launch speed fix (user: "Firefox takes 2–3 s from the dock"). Measured click → window:
+  taskbar ~1.35 s, dock 2.5–3.1 s; the extra second was ShellExecute itself — passing the verb "open"
+  costs ~0.8 s before Windows even starts the app, no verb (= default action) ~0.2 s. Now null verb:
+  dock 1.37–1.53 s, same as the taskbar. Budget 15.5 + 1.2 MB, idle CPU 0.04%, GPU 0%.
