@@ -340,6 +340,10 @@ impl Status {
                 }
             }
 
+            // The content (not the island itself) gets a readability halo in see-through
+            // looks; `finish` below draws it.
+            let halo = crate::render::Halo::begin(dc, look.halo())?;
+
             // The tray's `^`.
             brush.SetColor(&rgba(INK.0, INK.1));
             let cx = r.left + PAD + CHEVRON_W / 2.0;
@@ -397,6 +401,9 @@ impl Status {
                     Y: top + i as f32 * LINE,
                 };
                 dc.DrawTextLayout(origin, layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
+            if let Some(halo) = halo {
+                halo.finish()?;
             }
         }
         Ok(())

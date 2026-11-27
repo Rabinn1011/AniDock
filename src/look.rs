@@ -124,6 +124,16 @@ pub struct Style {
     pub blur_opacity: f32,
 }
 
+impl Style {
+    /// How strong a readability halo the content needs (render.rs `Halo`): full when the
+    /// bar is see-through (Clear, Acrylic, Mica — whatever is behind may be white), fading
+    /// out as the fill gets solid (Tinted: barely; Opaque: none).
+    pub fn halo(&self) -> f32 {
+        let solid = Look::Tinted.fill().a;
+        ((solid - self.fill.a) / solid).clamp(0.0, 1.0)
+    }
+}
+
 /// `a` → `b`, `t` from 0 to 1.
 fn mix(a: Style, b: Style, t: f32) -> Style {
     let lerp = |x: f32, y: f32| x + (y - x) * t;
@@ -490,6 +500,16 @@ mod tests {
         assert_eq!(mix(a, b, 1.0).blur_opacity, 0.0);
         // Blur fading in.
         assert_eq!(mix(b, a, 0.1).blur, Some(Blur::Behind));
+    }
+
+    #[test]
+    fn halo_only_where_the_bar_is_see_through() {
+        assert_eq!(Look::Clear.style().halo(), 1.0);
+        assert_eq!(Look::Acrylic.style().halo(), 1.0);
+        assert_eq!(Look::Tinted.style().halo(), 0.0);
+        assert_eq!(Look::Opaque.style().halo(), 0.0);
+        let half = mix(Look::Clear.style(), Look::Tinted.style(), 0.5);
+        assert!((half.halo() - 0.5).abs() < 1e-6);
     }
 
     #[test]

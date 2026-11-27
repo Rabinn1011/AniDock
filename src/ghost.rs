@@ -284,7 +284,8 @@ impl Drop for Ghost {
     }
 }
 
-fn upload(target: &ID2D1DCRenderTarget, px: &Pixels) -> Result<ID2D1Bitmap> {
+/// Copy icon pixels into a bitmap of `target` (also used by the preview popup).
+pub fn upload(target: &ID2D1DCRenderTarget, px: &Pixels) -> Result<ID2D1Bitmap> {
     let props = D2D1_BITMAP_PROPERTIES {
         pixelFormat: D2D1_PIXEL_FORMAT {
             format: DXGI_FORMAT_B8G8R8A8_UNORM,

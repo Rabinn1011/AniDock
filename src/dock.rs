@@ -317,6 +317,19 @@ pub struct MenuFacts {
     pub anchor: (f32, f32),
 }
 
+/// What a hover preview (3.8) shows for one icon. Positions in window coordinates, logical px.
+pub struct PreviewFacts {
+    /// For the name label of an app that isn't running.
+    pub name: String,
+    /// Open windows with their titles, in click-cycle order.
+    pub windows: Vec<(HWND, String)>,
+    pub pixels: Option<Pixels>,
+    /// The icon's centre x, and where the popup's bottom edge goes (just above the icon at its
+    /// most magnified).
+    pub x: f32,
+    pub bottom: f32,
+}
+
 /// Where a dragged icon would go if dropped now.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Slot {
@@ -1395,6 +1408,44 @@ impl Dock {
         })
     }
 
+    /// Which app the icon at `index` is (`None` for one on its way out).
+    pub fn app_id_at(&self, index: usize) -> Option<&str> {
+        let g = self.groups.get(index).filter(|g| !g.leaving)?;
+        Some(&g.app_id)
+    }
+
+    /// What the hover preview (3.8) shows for `app_id`, if it's in the dock.
+    pub fn preview_facts(&self, app_id: &str) -> Option<PreviewFacts> {
+        let g = self
+            .groups
+            .iter()
+            .find(|g| g.app_id == app_id && !g.leaving)?;
+        let (x, _, _) = self.slot_center(app_id)?;
+        let title = |h: &HWND| {
+            let w = self.windows.iter().find(|w| w.hwnd == *h);
+            w.map_or_else(String::new, |w| w.title.clone())
+        };
+        // Pinned: the pin's name. Otherwise the program's file name, e.g. "notepad".
+        let name = match &g.pin {
+            Some(pin) => pin.name.clone(),
+            None => {
+                let file = g.exe_path.rsplit('\\').next().unwrap_or(&g.app_id);
+                file.trim_end_matches(".exe").to_owned()
+            }
+        };
+        // Icons grow upwards from their bottom edge: the most magnified one reaches
+        // `ICON * magnification` above it. Popup 8 px above that, or above the bar.
+        let top = self.bar_origin().1;
+        let icon_top = top + ICON_TOP + ICON - ICON * self.magnification;
+        Some(PreviewFacts {
+            name,
+            windows: g.windows.iter().map(|h| (*h, title(h))).collect(),
+            pixels: g.pixels.clone(),
+            x,
+            bottom: icon_top.min(top) - 8.0,
+        })
+    }
+
     /// The icon of `app_id` right now (by identity: indexes go stale while a menu is open).
     pub fn index_of(&self, app_id: &str) -> Option<usize> {
         self.groups
@@ -1478,6 +1529,7 @@ impl Dock {
             // Fill and edge from the dock's look (3.7; Acrylic/Mica: the blur is underneath,
             // put there by the renderer at `bar_rect`).
             let look = crate::look::style();
+            let halo_strength = look.halo();
             brush.SetColor(&look.fill);
             dc.FillRoundedRectangle(&bar, &brush);
             brush.SetColor(&look.outline);
@@ -1490,6 +1542,10 @@ impl Dock {
             // Hover-trail puffs: on the bar but behind the icons (and pills), so the icons
             // stay crisp and the dust reads as kicked up behind them.
             self.puffs.paint(dc, &brush);
+
+            // Everything on the bar from here on gets a readability halo in see-through
+            // looks (render.rs `Halo`): the Search label, the pills, the sparkle.
+            let halo = crate::render::Halo::begin(dc, halo_strength)?;
 
             // The Start button (3.1): our own "kira" sparkle in the accent colour.
             let s = self.start;
@@ -1603,6 +1659,9 @@ impl Dock {
                     };
                     dc.FillRoundedRectangle(&pill, &brush);
                 }
+            }
+            if let Some(halo) = halo {
+                halo.finish()?;
             }
         }
         Ok(())

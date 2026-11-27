@@ -395,6 +395,95 @@ fn create_d3d_device(
     Ok(device.expect("D3D11CreateDevice returned no device"))
 }
 
+/// A soft dark glow behind light content, so white text and glyphs stay readable when a
+/// see-through look sits over a white page (user, 3.8). Like the shadow under desktop icon
+/// labels; our own recipe: Direct2D's built-in shadow effect.
+///
+/// How: `begin` points drawing at a *command list* (a recording of drawing commands) instead
+/// of the screen. `finish` points it back, then plays the recording twice — once through the
+/// shadow effect (blurred, dark), once as it is on top. If painting fails in between, `Drop`
+/// still points drawing back at the screen, so a failed frame can't leave the dock drawing
+/// into a recording forever.
+pub struct Halo {
+    dc: ID2D1DeviceContext,
+    /// What we were drawing to before (the swap chain's bitmap); `None` once put back.
+    target: Option<ID2D1Image>,
+    list: ID2D1CommandList,
+    strength: f32,
+}
+
+/// Blur radius of the glow (standard deviation, logical px) and its darkness at full strength.
+const HALO_BLUR: f32 = 1.5;
+const HALO_ALPHA: f32 = 0.85;
+
+impl Halo {
+    /// Start recording. `strength` 0..1 (0 = no halo: returns `None`, draw straight away).
+    pub fn begin(dc: &ID2D1DeviceContext, strength: f32) -> Result<Option<Halo>> {
+        if strength < 0.01 {
+            return Ok(None);
+        }
+        unsafe {
+            let target = dc.GetTarget()?;
+            let list = dc.CreateCommandList()?;
+            dc.SetTarget(&list);
+            Ok(Some(Halo {
+                dc: dc.clone(), // a COM clone: one more reference to the same object
+                target: Some(target),
+                list,
+                strength,
+            }))
+        }
+    }
+
+    /// Stop recording and draw: glow first, content on top.
+    pub fn finish(mut self) -> Result<()> {
+        let dc = self.dc.clone();
+        unsafe {
+            if let Some(target) = self.target.take() {
+                dc.SetTarget(&target);
+            }
+            self.list.Close()?;
+            let shadow = dc.CreateEffect(&CLSID_D2D1Shadow)?;
+            shadow.SetInput(0, &self.list, true);
+            shadow.SetValue(
+                D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION.0 as u32,
+                D2D1_PROPERTY_TYPE_FLOAT,
+                &HALO_BLUR.to_le_bytes(),
+            )?;
+            let colour: Vec<u8> = [0.0f32, 0.0, 0.0, HALO_ALPHA * self.strength]
+                .iter()
+                .flat_map(|c| c.to_le_bytes())
+                .collect();
+            shadow.SetValue(
+                D2D1_SHADOW_PROP_COLOR.0 as u32,
+                D2D1_PROPERTY_TYPE_VECTOR4,
+                &colour,
+            )?;
+            let glow = shadow.GetOutput()?;
+            let draw = |image: &ID2D1Image| {
+                dc.DrawImage(
+                    image,
+                    None,
+                    None,
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                    D2D1_COMPOSITE_MODE_SOURCE_OVER,
+                );
+            };
+            draw(&glow);
+            draw(&self.list.cast()?);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Halo {
+    fn drop(&mut self) {
+        if let Some(target) = self.target.take() {
+            unsafe { self.dc.SetTarget(&target) };
+        }
+    }
+}
+
 /// Colour from 0xRRGGBB plus alpha (0.0 = invisible, 1.0 = solid).
 pub fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {

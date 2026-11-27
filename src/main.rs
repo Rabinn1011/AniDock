@@ -27,6 +27,7 @@ mod icons; // src/icons.rs
 mod look; // src/look.rs
 mod menu; // src/menu.rs
 mod pins; // src/pins.rs
+mod preview; // src/preview.rs
 mod quick; // src/quick.rs
 mod render; // src/render.rs
 mod scene; // src/scene.rs
@@ -114,6 +115,8 @@ thread_local! {
     static DRAGGING: Cell<bool> = const { Cell::new(false) };
     /// A fullscreen app is in front: the dock is hidden (3.5).
     static FULLSCREEN: Cell<bool> = const { Cell::new(false) };
+    /// The app whose icon is under the mouse (for the hover preview, 3.8).
+    static HOVER_APP: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The window-moved hook, while a "Maximized window" look is set (see `watch_locations`).
     static LOCATION_HOOK: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     /// A right-click menu is open (the dock has the focus on purpose).
@@ -381,6 +384,7 @@ fn main() -> Result<()> {
         TRACKER.with(|t| *t.borrow_mut() = Some(tracker));
         update_scene();
         watch_locations();
+        preview::set_source(preview_facts);
         tick_clock(hwnd);
         QUICK.with(|q| *q.borrow_mut() = Some(quick::Watchers::start(hwnd)));
         refresh_quick();
@@ -1161,6 +1165,9 @@ fn check_fullscreen(hwnd: HWND) {
         eprintln!("{} fullscreen app {what}", log_time());
     }
     corner::step_aside(now);
+    if now {
+        preview::hide();
+    }
     unsafe {
         if now {
             let _ = ShowWindow(hwnd, SW_HIDE);
@@ -1245,6 +1252,9 @@ fn resync() -> bool {
     // Focus changes come through here: has a fullscreen app come to the front, or left it?
     check_fullscreen(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _));
     update_scene();
+    if change != Change::None {
+        preview::refresh(); // a window opened / closed / was retitled
+    }
     // The window doesn't change size with the icons (it spans the monitor), so a different
     // set of apps is just a redraw (which also updates the region).
     if change != Change::None {
@@ -1262,6 +1272,39 @@ fn set_pointer(x: Option<f32>) {
     if changed {
         request_frame();
     }
+    // Hover preview (3.8): only when the icon under the mouse changes.
+    let app = x.and_then(|x| {
+        DOCK.with(|d| {
+            let d = d.try_borrow().ok()?;
+            d.app_id_at(d.hit_test(x)?).map(str::to_owned)
+        })
+    });
+    let changed = HOVER_APP.with(|h| {
+        let mut h = h.borrow_mut();
+        (*h != app).then(|| *h = app.clone()).is_some()
+    });
+    if changed {
+        preview::hover(app.as_deref());
+    }
+}
+
+/// The hover preview asks what's at an icon (see preview.rs). `None` = busy right now.
+fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
+    let facts = DOCK.with(|d| Some(d.try_borrow().ok()?.preview_facts(app_id)))?;
+    let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    let dpi = unsafe { GetDpiForWindow(main) };
+    let scale = dpi as f32 / 96.0;
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(main, &mut r).ok()? };
+    Some(facts.map(|f| preview::Facts {
+        app_id: app_id.to_owned(),
+        name: f.name,
+        windows: f.windows,
+        pixels: f.pixels,
+        x: r.left + (f.x * scale).round() as i32,
+        bottom: r.top + (f.bottom * scale).round() as i32,
+        dpi,
+    }))
 }
 
 /// Something visible changed: draw a frame at the next screen refresh. (Cheap — just a flag;
@@ -1625,6 +1668,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
+                preview::hide(); // a click on the dock closes the preview, as on the taskbar
                 if let Some(part) = status_part(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam)) {
                     PRESSED_STATUS.set(Some(part));
                     TRAY_WAS_OPEN.set(tray::flyout_open());
@@ -1768,6 +1812,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Right-click: the icon's menu, or the Kiradock menu on the bar's empty ends.
             // On the Start button: Windows' own Win+X menu (Power User menu), as on the taskbar.
             WM_RBUTTONUP => {
+                preview::hide();
                 if on_start(hwnd, lparam) {
                     winops::press_keys(&[VK_LWIN, VK_X]);
                 } else if !DRAGGING.get() {

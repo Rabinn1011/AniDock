@@ -70,7 +70,7 @@ in the phase's "Budget check" line.
     Kiradock menu → Appearance; renderer moved to Windows.UI.Composition for the blur.
   - ✅ 3.7b Per-state: detect desktop / visible window / maximized / Start-Search / Task View / energy
     saver, and a look per state.
-- ☐ 3.8 Window previews on hover: live thumbnails of an app's windows (DWM thumbnails), click to
+- ✅ 3.8 Window previews on hover: live thumbnails of an app's windows (DWM thumbnails), click to
   switch (user wants Windows taskbar parity — "don't take away useful features").
 - ☐ 3.9 Jump lists in the right-click menu: recent/pinned files and app tasks.
 - ☐ 3.10 Attention: icon flashes when an app wants attention (theme-neutral now; anime emote in 6.7).
@@ -84,7 +84,10 @@ Repo stays **private** until this milestone is done.
 - ☐ P.1b App icon redesign (user, 3.4): the four-point sparkle reads as a generic "AI assistant" glyph.
   Design our own Kiradock mark; it's used by the Start button (dock.rs `sparkle_geometry`) and the tray
   icon (trayicon.rs `sparkle_outline`), plus the future .exe/installer icon.
-- ☐ P.2 Name check: "Kiradock" free on GitHub / trademark search / no existing app with that name
+- ☐ P.2 **Rename the app** (user, 3.7b): "KiraDock" is already taken — a Mac-style magnifying dock launcher by
+  haga-sys.jp in the Microsoft Store. Pick a new name (check GitHub / Store / trademarks), then rename
+  everywhere: crate + exe, window classes (`KiradockBar`, ...), mutex `Local\Kiradock.Dock`, `%APPDATA%\Kiradock`
+  + `%LOCALAPPDATA%\Kiradock` (migrate the old folders), HKCU Run value, tray icon tooltip, menus, docs.
 - ☐ P.3 Budget proof: measured idle RAM/CPU, side-by-side with Seelen UI / stock taskbar
 - ☐ P.4 README: screenshots + GIF, install, "how to restore the taskbar" note, contributing basics
 - ☐ P.5 Release build + GitHub Release; flip repo to public
@@ -489,3 +492,19 @@ Repo stays **private** until this milestone is done.
   fill/outline colours and the blur layer's opacity (`SpriteVisual::SetOpacity`), ~10 frames then idle; mid-
   fade changes start from what's on screen; instant when "Animation effects" is off. User tested every state:
   "everything works flawlessly". Budget 14.6 + 1.1 MB, idle CPU 0.04%, GPU 0%, exe 0.83 MB. 58 unit tests.
+- 2026-11-27 — 3.8 done (`src/preview.rs`). **User decisions:** Windows-like cards (icon + title, live picture,
+  × on hover; click = switch, middle-click = close), a name pill for pinned apps that aren't running, Windows
+  timing (show after 400 ms on an icon, switch instantly once open, close 300 ms after leaving icon and popup;
+  labels go at once). **Spike:** DWM thumbnails (`DwmRegisterThumbnail`) draw on top of a per-pixel-alpha
+  layered window as well as on a system-backdrop popup → layered window drawn on the CPU like the drag ghost
+  (no GPU chain; bitmap only while shown). Live pictures cost us nothing — DWM composites them. Cards side
+  by side, shrinking (to half) to fit the screen; thumbnails kept across refreshes for windows still there;
+  a click on the dock / menu / fullscreen app closes it; window list changes refresh it. **Follow-ups (user):**
+  too much padding → the pictures included the windows' invisible ~8 px resize borders (a maximized window's
+  hang off every screen edge): crop to `DWMWA_EXTENDED_FRAME_BOUNDS` (`rcSource`), and tighter spacing.
+  Island unreadable over a white page in Acrylic/Clear → **readability halo** (user picked it over auto
+  light/dark content and a tint floor): island content and the dock's sparkle / Search text / pills / icons are
+  recorded into a Direct2D command list and drawn over a blurred dark copy (built-in shadow effect), strength
+  by look (full on Clear/Acrylic/Mica, ~0 on Tinted, none on Opaque; `Style::halo`). User: "perfect". Also
+  found (user): the name "KiraDock" is taken → ROADMAP P.2 rename. Budget 17.5 + 1.2 MB (+3 MB, likely
+  Direct2D's effect pipeline for the halo), idle CPU 0.04%, GPU 0%, exe 0.86 MB. 63 unit tests.
