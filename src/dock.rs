@@ -59,6 +59,12 @@ const MAGNIFY_REACH: f32 = 2.5 * (ICON + SPACING);
 /// Allowed `magnification` setting range. The headroom would fit (34 + 32) / 24 = 2.75×.
 const MAGNIFICATION_RANGE: (f32, f32) = (1.0, 2.5);
 
+/// Launch bounce (2.4): hop height (logical px), seconds per hop, and when to give up (an app
+/// that never shows a window, or a launch that failed).
+const BOUNCE_HEIGHT: f32 = 12.0;
+const BOUNCE_PERIOD: f32 = 0.55;
+const BOUNCE_TIMEOUT: f32 = 6.0;
+
 /// Hover trail (2.3): sweeps slower than this (logical px/s) leave no puffs...
 const TRAIL_MIN_SPEED: f32 = 220.0;
 /// ...and puffs reach full size this much faster than that.
@@ -94,13 +100,18 @@ struct AppGroup {
     icon: Option<ID2D1Bitmap1>,
     /// We tried loading the icon (so a missing icon isn't retried on every frame).
     icon_tried: bool,
-    /// Just created by this `update` (appears in place instead of sliding in).
-    fresh: bool,
+    /// An unpinned app whose last window closed: kept in the list while it shrinks away,
+    /// not clickable, dropped by the next `update` once `presence` reaches 0.
+    leaving: bool,
+    /// Launch bounce in progress (clicked to start; hops until its window shows up).
+    bounce: Option<Bounce>,
 
     // Animated (see anim.rs). Targets are set in `update` / `set_hovered`, values are
     // advanced in `tick` and drawn in `paint`.
-    /// Left edge of the icon inside the bar (logical px): icons slide when others come/go.
-    x: Spring,
+    /// How much of the icon is in the dock, 0..1: scales the icon *and* its slot, so it grows
+    /// in when an app opens, shrinks out when it closes, and the neighbours slide to make (or
+    /// close) the room. Icon positions and the bar's width all follow from these.
+    presence: Spring,
     /// Indicator pill width; 0 = no pill (app not running).
     pill_width: Spring,
     /// Pill colour blend: 0 = "running" colour, 1 = "focused" colour.
@@ -129,8 +140,11 @@ impl AppGroup {
             last_active: None,
             icon: None,
             icon_tried: false,
-            fresh: true,
-            x: Spring::gentle(0.0, PX),
+            leaving: false,
+            bounce: None,
+            // "Gentle" overshoots a little: a new icon pops in slightly too big, then settles.
+            // 0.005 of a slot ≈ 0.2 px.
+            presence: Spring::gentle(0.0, 0.005),
             pill_width: Spring::snappy(0.0, PX),
             pill_focus: Spring::snappy(0.0, 0.01),
             hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
@@ -151,6 +165,17 @@ impl AppGroup {
                 .pin
                 .as_ref()
                 .is_some_and(|pin| pin_runs(pin, &win.app_id))
+    }
+
+    /// Presence for drawing and layout. The spring may overshoot below 0 on the way out;
+    /// a negative size would draw a flipped icon, so clamp.
+    fn presence(&self) -> f32 {
+        self.presence.value().max(0.0)
+    }
+
+    /// How far the launch bounce lifts the icon right now (logical px, ≥ 0).
+    fn lift(&self) -> f32 {
+        self.bounce.as_ref().map_or(0.0, Bounce::height)
     }
 
     /// What to run for a launch click: the pin's shortcut, else its exe, else (running,
@@ -178,19 +203,61 @@ impl AppGroup {
 struct Place {
     left: f32,
     size: f32,
+    /// Launch bounce: how far the icon is lifted off its resting spot.
+    lift: f32,
 }
 
 impl Place {
-    /// Icons grow upwards: the bottom edge stays where the unmagnified icon's is.
+    /// Icons grow upwards: the bottom edge stays where the unmagnified icon's is (unless
+    /// it's bouncing).
+    fn bottom(&self) -> f32 {
+        ICON_TOP + ICON - self.lift
+    }
+
     fn top(&self) -> f32 {
-        ICON_TOP + ICON - self.size
+        self.bottom() - self.size
+    }
+}
+
+/// Launch bounce: the clicked icon hops until the app answers — a new window appears, or (for
+/// an app that just reuses its open window) it takes focus. Theme-neutral motion: plain
+/// parabolic hops, like a ball thrown up again and again. Gives up after `BOUNCE_TIMEOUT`.
+struct Bounce {
+    /// Seconds since the click.
+    t: f32,
+    /// Stop at the end of the current hop (never freeze mid-air).
+    done: bool,
+    /// The app's window count when clicked: one more = it launched.
+    windows_at_start: usize,
+    /// Whether the app had focus when clicked (if not, gaining it also counts).
+    focused_at_start: bool,
+}
+
+impl Bounce {
+    /// Lift above the resting position: 0 on the ground, `BOUNCE_HEIGHT` at the top of a hop.
+    fn height(&self) -> f32 {
+        let u = (self.t / BOUNCE_PERIOD).fract();
+        // 4u(1−u) is a parabola: 0 at u = 0 and 1, peak 1 at u = ½ — the path of a ball.
+        BOUNCE_HEIGHT * 4.0 * u * (1.0 - u)
+    }
+
+    /// Advance; returns false once the bounce has finished (landed after `done`).
+    fn step(&mut self, dt: f32) -> bool {
+        let hop = (self.t / BOUNCE_PERIOD).floor();
+        self.t += dt;
+        if self.t >= BOUNCE_TIMEOUT {
+            self.done = true;
+        }
+        // Finished once a hop completes (we crossed into the next one) after `done`.
+        !(self.done && (self.t / BOUNCE_PERIOD).floor() > hop)
     }
 }
 
 pub struct Dock {
     pins: Vec<Pin>,
-    /// Animated bar width (logical px), chasing `width()`.
-    bar_width: Spring,
+    /// Bar width at rest (logical px): follows the icons' presence, so it animates with them.
+    /// Updated by `place`.
+    rest_width: f32,
     /// Set after the first `update`: the dock's initial state appears without animation.
     started: bool,
     groups: Vec<AppGroup>,
@@ -227,7 +294,7 @@ impl Default for Dock {
     fn default() -> Self {
         Self {
             pins: Vec::new(),
-            bar_width: Spring::gentle(0.0, PX),
+            rest_width: SIDE_PAD * 2.0 + ICON,
             started: false,
             groups: Vec::new(),
             focused: None,
@@ -336,12 +403,17 @@ impl Dock {
         };
         let before = snapshot(&self.groups);
         // `mem::take` moves the groups out (leaving an empty Vec) so we can rebuild the list
-        // while still reusing the old entries (and their loaded icons).
-        let mut old = std::mem::take(&mut self.groups);
+        // while still reusing the old entries (and their loaded icons). Each keeps its old
+        // position, so a closing app can shrink away where it was.
+        let mut old: Vec<(usize, AppGroup)> = std::mem::take(&mut self.groups)
+            .into_iter()
+            .enumerate()
+            .collect();
         let mut reuse = |app_id: &str| -> Option<AppGroup> {
-            let i = old.iter().position(|g| g.app_id == app_id)?;
-            let mut g = old.swap_remove(i);
+            let i = old.iter().position(|(_, g)| g.app_id == app_id)?;
+            let (_, mut g) = old.remove(i);
             g.windows.clear();
+            g.leaving = false; // e.g. reopened while it was shrinking away: grows back
             Some(g)
         };
 
@@ -367,9 +439,24 @@ impl Dock {
             group.windows.push(win.hwnd);
             self.groups.push(group);
         }
-        // Whatever is left in `old` belongs to apps that closed; their GPU icons are freed
-        // when `old` goes out of scope here. (Rust frees things automatically when their
-        // owner ends — no manual cleanup.)
+        // Whatever is left in `old` belongs to apps that closed. They stay a moment to shrink
+        // away (`leaving`), back at their old position; once fully shrunk, the next update
+        // drops them — and their GPU icons are freed when `old` goes out of scope here. (Rust
+        // frees things automatically when their owner ends — no manual cleanup.)
+        for (at, mut g) in old {
+            let gone = g.leaving && !g.presence.is_moving() && g.presence.value() <= 0.0;
+            if gone || !self.started {
+                continue;
+            }
+            g.leaving = true;
+            g.bounce = None;
+            g.pin = None;
+            // Its windows are gone (only `reuse` clears them, and this one wasn't reused);
+            // stale handles would keep its "running" pill showing after the icon is gone.
+            g.windows.clear();
+            g.last_active = None;
+            self.groups.insert(at.min(self.groups.len()), g);
+        }
 
         let focused_before = self.focused;
         self.focused = tracker.foreground.and_then(|fg| {
@@ -377,6 +464,17 @@ impl Dock {
             self.groups[i].last_active = Some(fg);
             Some(i)
         });
+        // A bouncing app has answered once it has a new window, or (apps that reuse their
+        // open window, e.g. Shift+click on Discord) once it takes focus.
+        let focused = self.focused;
+        for (i, g) in self.groups.iter_mut().enumerate() {
+            if let Some(b) = &mut g.bounce
+                && (g.windows.len() > b.windows_at_start
+                    || (focused == Some(i) && !b.focused_at_start))
+            {
+                b.done = true;
+            }
+        }
         self.set_targets();
         self.place(); // hit-tests before the next frame must see the new icon list
 
@@ -399,15 +497,12 @@ impl Dock {
     fn set_targets(&mut self) {
         let animate = self.started;
         self.started = true;
-        let width = self.width();
         for (i, g) in self.groups.iter_mut().enumerate() {
-            let x = SIDE_PAD + i as f32 * (ICON + SPACING);
-            if animate && !g.fresh {
-                g.x.set_target(x);
-            } else {
-                g.x.snap(x); // new icons appear in their slot; their pill grows in (below)
+            // New icons start at presence 0 (`AppGroup::new`), so they grow in.
+            g.presence.set_target(if g.leaving { 0.0 } else { 1.0 });
+            if !animate {
+                g.presence.snap(g.presence.target());
             }
-            g.fresh = false;
             let running = !g.windows.is_empty();
             let focused = self.focused == Some(i);
             let pill = match (running, focused) {
@@ -422,21 +517,22 @@ impl Dock {
                 g.pill_focus.snap(g.pill_focus.target());
             }
         }
-        if animate {
-            self.bar_width.set_target(width);
-        } else {
-            self.bar_width.snap(width);
-        }
     }
 
     /// Advance every animation by `dt` seconds. Returns true while anything is still moving
     /// (the frame loop keeps drawing until this says false).
     pub fn tick(&mut self, dt: f32) -> bool {
         // `|=` (not `||`) so every animation steps, even after one reports "moving".
-        let mut moving = self.bar_width.step(dt);
-        moving |= self.magnify.step(dt);
+        let mut moving = self.magnify.step(dt);
         for g in &mut self.groups {
-            moving |= g.x.step(dt);
+            moving |= g.presence.step(dt);
+            if let Some(b) = &mut g.bounce {
+                if b.step(dt) {
+                    moving = true;
+                } else {
+                    g.bounce = None; // landed
+                }
+            }
             moving |= g.pill_width.step(dt);
             moving |= g.pill_focus.step(dt);
             moving |= g.hover.step(dt);
@@ -490,20 +586,30 @@ impl Dock {
 
     /// Compute the shown (magnified) layout from the rest layout and the pointer.
     fn place(&mut self) {
+        // Rest layout: each icon takes `presence` of a full slot (icon + spacing), so the bar
+        // width follows icons growing in and shrinking out. Empty dock: one icon's worth.
+        let slots: f32 = self.groups.iter().map(AppGroup::presence).sum();
+        self.rest_width =
+            (SIDE_PAD * 2.0 + slots * (ICON + SPACING) - SPACING).max(SIDE_PAD * 2.0 + ICON);
+
         // Growth of an icon right under the pointer, e.g. 0.75 at 1.75× with the effect fully on.
         let growth = (self.magnification - 1.0) * self.magnify.value();
         let pointer = self.pointer - self.bar_origin().0; // window → bar coordinates
         self.shown.clear(); // keeps the Vec's memory
+        let mut rest_left = SIDE_PAD; // where this icon sits unmagnified
         let mut extra = 0.0; // how much the icons so far have grown in total
         for g in &self.groups {
-            let center = g.x.value() + ICON / 2.0;
-            let size = ICON * (1.0 + growth * falloff(center - pointer));
+            let base = ICON * g.presence();
+            let center = rest_left + base / 2.0;
+            let size = base * (1.0 + growth * falloff(center - pointer));
             // Every icon to the left grew by its share: shift right by all of that.
             self.shown.push(Place {
-                left: g.x.value() + extra,
+                left: rest_left + extra,
                 size,
+                lift: g.lift(),
             });
-            extra += size - ICON;
+            extra += size - base;
+            rest_left += g.presence() * (ICON + SPACING);
         }
         // Then shift everything back by half the total, so the dock grows equally on both
         // sides and stays centred. With the pointer mid-dock, the icons left and right of it
@@ -514,27 +620,20 @@ impl Dock {
         self.spread = extra;
     }
 
-    /// Bar width in logical pixels for the current icons (where the animation is heading).
-    pub fn width(&self) -> f32 {
-        let n = self.groups.len().max(1) as f32; // empty dock: one icon's worth of bar
-        SIDE_PAD * 2.0 + n * ICON + (n - 1.0) * SPACING
-    }
-
     /// Top-left corner of the bar inside the surface (logical px): bottom-centre.
     fn bar_origin(&self) -> (f32, f32) {
         let (w, h) = self.surface;
-        (((w - self.bar_width.value()) / 2.0).round(), h - BAR_HEIGHT)
+        (((w - self.rest_width) / 2.0).round(), h - BAR_HEIGHT)
     }
 
     /// Which icon is at `x` (logical pixels from the window's left edge), as currently shown
     /// (magnified)? Each icon owns the space halfway to its neighbours, so there are no dead
-    /// gaps between icons.
+    /// gaps between icons. Icons on their way out can't be clicked.
     pub fn hit_test(&self, x: f32) -> Option<usize> {
         let x = x - self.bar_origin().0;
-        let n = self.shown.len().min(self.groups.len());
-        self.shown[..n]
-            .iter()
-            .position(|p| x >= p.left - SPACING / 2.0 && x < p.left + p.size + SPACING / 2.0)
+        self.shown.iter().zip(&self.groups).position(|(p, g)| {
+            !g.leaving && x >= p.left - SPACING / 2.0 && x < p.left + p.size + SPACING / 2.0
+        })
     }
 
     /// The part of the window that takes the mouse (logical px). Everything else is
@@ -546,34 +645,42 @@ impl Dock {
     /// hover (in, and out once the shrink finishes) instead of every frame — setting a
     /// region costs ~1.3 ms, too much at 60 frames a second. While hovering, the thin band
     /// above the bar belongs to the dock, so drifting above a shorter icon doesn't drop out.
+    ///
+    /// A launch bounce lifts icons too, so while one bounces the rect also reaches that high
+    /// (again changing only when the bounce starts and ends).
     pub fn hot_rect(&self) -> D2D_RECT_F {
         let (ox, oy) = self.bar_origin();
         let magnifying = self.magnify.value() > 0.0 || self.magnify.target() > 0.0;
-        let (spread, rise) = if magnifying {
-            self.max_growth()
+        let (spread, scale) = if magnifying {
+            (self.max_spread(), self.magnification)
         } else {
-            (0.0, 0.0)
+            (0.0, 1.0)
         };
+        let lift = if self.groups.iter().any(|g| g.bounce.is_some()) {
+            BOUNCE_HEIGHT
+        } else {
+            0.0
+        };
+        // Tallest icon top above the bar's top edge (icons grow up from their bottom).
+        let rise = (ICON * scale + lift - (ICON_TOP + ICON)).max(0.0);
         D2D_RECT_F {
             left: ox - spread / 2.0,
             top: oy - rise,
-            right: ox + self.bar_width.value() + spread / 2.0,
+            right: ox + self.rest_width + spread / 2.0,
             bottom: oy + BAR_HEIGHT,
         }
     }
 
-    /// The most the magnified dock can grow: (extra width, height above the bar).
+    /// The most extra width the magnified dock can need.
     ///
-    /// Width: each icon grows by `ICON × (magnification − 1) × falloff`, and the falloffs of
-    /// all icons add up to at most `MAGNIFY_REACH / slot` (= 2.5). That's exact, not a guess:
+    /// Each icon grows by `ICON × (magnification − 1) × falloff`, and the falloffs of all
+    /// icons add up to at most `MAGNIFY_REACH / slot` (= 2.5). That's exact, not a guess:
     /// the bell is a raised cosine 5 slots wide, and 5 evenly spaced samples of a full cosine
     /// period sum to 0 — so mid-dock the total is the same wherever the pointer is; near the
     /// ends some samples fall outside the dock and it's less. (A unit test checks this.)
-    fn max_growth(&self) -> (f32, f32) {
-        let growth = ICON * (self.magnification - 1.0);
-        let spread = growth * MAGNIFY_REACH / (ICON + SPACING);
-        let rise = (ICON * self.magnification - (ICON_TOP + ICON)).max(0.0);
-        (spread, rise)
+    /// Icons that are only partly present grow less, so they stay inside it too.
+    fn max_spread(&self) -> f32 {
+        ICON * (self.magnification - 1.0) * MAGNIFY_REACH / (ICON + SPACING)
     }
 
     /// The mouse moved over the dock (`x` = logical px from the window's left edge) or left
@@ -610,6 +717,31 @@ impl Dock {
         for (i, g) in self.groups.iter_mut().enumerate() {
             g.hover
                 .set_target(if hovered == Some(i) { 1.0 } else { 0.0 });
+        }
+        true
+    }
+
+    /// We're about to launch the app at `index` (the click returned `Action::Launch`): start
+    /// its bounce. Returns true if it started (needs frames).
+    pub fn launching(&mut self, index: usize) -> bool {
+        let focused = self.focused == Some(index);
+        let Some(g) = self.groups.get_mut(index) else {
+            return false;
+        };
+        match &mut g.bounce {
+            // Clicked again mid-bounce: keep hopping (don't restart mid-air), reset the clock.
+            Some(b) => {
+                b.t %= BOUNCE_PERIOD;
+                b.done = false;
+            }
+            None => {
+                g.bounce = Some(Bounce {
+                    t: 0.0,
+                    done: false,
+                    windows_at_start: g.windows.len(),
+                    focused_at_start: focused,
+                })
+            }
         }
         true
     }
@@ -661,7 +793,7 @@ impl Dock {
         };
         // The bar widens by the magnified icons' extra width, half on each side.
         let half_spread = self.spread / 2.0;
-        let bar_width = self.bar_width.value();
+        let bar_width = self.rest_width;
         // With magnification on, the growing icon is the hover feedback; the highlight
         // rectangle is only for magnification = off.
         let highlight = self.magnification <= 1.0;
@@ -730,7 +862,7 @@ impl Dock {
                     dc,
                     &brush,
                     group,
-                    &at(x, place.top(), x + place.size, ICON_TOP + ICON),
+                    &at(x, place.top(), x + place.size, place.bottom()),
                 );
 
                 // Indicator pill (width 0 = app not running). Width and colour animate between
@@ -853,7 +985,7 @@ mod tests {
 
     /// Window x of icon `i`'s centre, at rest.
     fn rest_center(dock: &Dock, i: usize) -> f32 {
-        dock.bar_origin().0 + dock.groups[i].x.value() + ICON / 2.0
+        dock.bar_origin().0 + SIDE_PAD + i as f32 * (ICON + SPACING) + ICON / 2.0
     }
 
     #[test]
@@ -903,14 +1035,14 @@ mod tests {
                 dock.set_magnification(magnification);
                 let hot = dock.hot_rect();
                 let (ox, oy) = dock.bar_origin();
-                let (from, to) = (ox - 100.0, ox + dock.width() + 100.0);
+                let (from, to) = (ox - 100.0, ox + dock.rest_width + 100.0);
                 let mut x = from;
                 while x < to {
                     dock.pointer = x;
                     dock.place();
                     let eps = 0.01;
                     assert!(ox - dock.spread / 2.0 >= hot.left - eps, "bar, n={n} x={x}");
-                    assert!(ox + dock.width() + dock.spread / 2.0 <= hot.right + eps);
+                    assert!(ox + dock.rest_width + dock.spread / 2.0 <= hot.right + eps);
                     for p in &dock.shown {
                         assert!(ox + p.left >= hot.left - eps, "icon, n={n} x={x}");
                         assert!(ox + p.left + p.size <= hot.right + eps);
@@ -927,9 +1059,9 @@ mod tests {
         let mut dock = magnified_dock(5, 500.0);
         dock.magnify.snap(0.0);
         dock.place();
-        for (g, p) in dock.groups.iter().zip(&dock.shown) {
+        for (i, p) in dock.shown.iter().enumerate() {
             assert_eq!(p.size, ICON);
-            assert_eq!(p.left, g.x.value());
+            assert_eq!(p.left, SIDE_PAD + i as f32 * (ICON + SPACING));
         }
         assert_eq!(dock.spread, 0.0);
     }
@@ -958,6 +1090,168 @@ mod tests {
         dock.kick_up_puffs(frame);
         dock.set_pointer(Some(100.0));
         assert!(!dock.kick_up_puffs(frame));
+    }
+
+    /// A fake window list: one window per app name (handle = position + 1).
+    fn tracker(apps: &[&str]) -> Tracker {
+        Tracker {
+            windows: apps
+                .iter()
+                .enumerate()
+                .map(|(i, app)| AppWindow {
+                    hwnd: HWND((i + 1) as *mut _),
+                    exe_path: format!(r"c:\{app}.exe"),
+                    app_id: format!(r"c:\{app}.exe"),
+                    title: app.to_string(),
+                })
+                .collect(),
+            foreground: None,
+        }
+    }
+
+    /// Run the animations until everything is at rest (at most 5 s of frames).
+    fn settle(dock: &mut Dock) {
+        for _ in 0..300 {
+            if !dock.tick(1.0 / 60.0) {
+                return;
+            }
+        }
+        panic!("animations never settled");
+    }
+
+    fn ids(dock: &Dock) -> Vec<&str> {
+        dock.groups.iter().map(|g| g.app_id.as_str()).collect()
+    }
+
+    #[test]
+    fn closed_apps_shrink_away_in_place_then_go() {
+        let mut dock = Dock::default();
+        dock.update(&tracker(&["a", "b", "c"]));
+        settle(&mut dock);
+        let c_before = dock.shown[2].left;
+
+        dock.update(&tracker(&["a", "c"])); // b closed
+        assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\b.exe", r"c:\c.exe"]);
+        assert!(dock.groups[1].leaving);
+        assert_eq!(
+            dock.hit_test(dock.bar_origin().0 + dock.shown[1].left + 1.0),
+            None
+        );
+        dock.tick(0.1);
+        assert!(dock.groups[1].presence() < 1.0, "shrinking");
+        assert!(dock.shown[2].left < c_before, "c slides into the gap");
+        settle(&mut dock);
+        assert_eq!(dock.groups[1].presence(), 0.0);
+        assert_eq!(
+            dock.groups[1].pill_width.value(),
+            0.0,
+            "no pill left behind"
+        );
+
+        dock.update(&tracker(&["a", "c"])); // next update drops it
+        assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\c.exe"]);
+    }
+
+    #[test]
+    fn new_apps_grow_in_and_reopened_ones_grow_back() {
+        let mut dock = Dock::default();
+        dock.update(&tracker(&["a", "b"]));
+        assert_eq!(
+            dock.groups[1].presence(),
+            1.0,
+            "first update: no intro animation"
+        );
+        settle(&mut dock);
+
+        dock.update(&tracker(&["a", "b", "c"]));
+        assert_eq!(dock.groups[2].presence(), 0.0, "starts invisible");
+        let width_before = dock.rest_width;
+        settle(&mut dock);
+        assert_eq!(dock.groups[2].presence(), 1.0);
+        assert!(dock.rest_width > width_before);
+
+        dock.update(&tracker(&["a", "c"])); // b closes...
+        dock.tick(0.05);
+        dock.update(&tracker(&["a", "b", "c"])); // ...and reopens mid-shrink
+        assert!(!dock.groups.iter().any(|g| g.leaving));
+        settle(&mut dock);
+        assert_eq!(dock.groups[1].presence(), 1.0);
+    }
+
+    #[test]
+    fn launch_bounce_hops_until_the_window_appears() {
+        let mut dock = Dock::default();
+        dock.update(&tracker(&["a"]));
+        assert!(dock.launching(0));
+        let mut highest: f32 = 0.0;
+        for _ in 0..60 {
+            dock.tick(1.0 / 60.0); // one second: still waiting for the app
+            highest = highest.max(dock.shown[0].lift);
+        }
+        assert!(dock.groups[0].bounce.is_some());
+        assert!(highest > BOUNCE_HEIGHT * 0.95 && highest <= BOUNCE_HEIGHT);
+        // The bounce reaches above the bar, so the hot rect must too.
+        assert!(dock.hot_rect().top < dock.bar_origin().1);
+
+        dock.update(&tracker(&["a", "a2"])); // unrelated app: still bouncing
+        assert!(!dock.groups[0].bounce.as_ref().unwrap().done);
+        let mut t = tracker(&["a", "a"]); // a second "a" window: launched
+        t.windows[1].hwnd = HWND(9 as *mut _);
+        dock.update(&t);
+        // Finishes the current hop (lands), then stops — within one hop.
+        let mut frames = 0;
+        while dock.groups[0].bounce.is_some() {
+            dock.tick(1.0 / 60.0);
+            frames += 1;
+            assert!(frames <= (BOUNCE_PERIOD * 60.0) as i32 + 1, "didn't land");
+        }
+        assert!(dock.groups[0].lift() == 0.0);
+    }
+
+    #[test]
+    fn growing_and_bouncing_icons_stay_inside_the_hot_rect() {
+        for presence in [0.15, 0.5, 0.85] {
+            let mut dock = magnified_dock(7, 0.0);
+            for i in [2, 3, 5] {
+                dock.groups[i].presence.snap(presence);
+            }
+            dock.launching(4);
+            let (ox, oy) = dock.bar_origin();
+            let mut x = ox - 100.0;
+            while x < ox + 500.0 {
+                dock.pointer = x;
+                dock.tick(1.0 / 60.0); // advances the bounce, re-places
+                let hot = dock.hot_rect();
+                let (ox, oy2) = dock.bar_origin();
+                assert_eq!(oy, oy2);
+                let eps = 0.01;
+                for p in &dock.shown {
+                    assert!(ox + p.left >= hot.left - eps, "p={presence} x={x}");
+                    assert!(
+                        ox + p.left + p.size <= hot.right + eps,
+                        "p={presence} x={x}"
+                    );
+                    assert!(oy + p.top() >= hot.top - eps, "p={presence} x={x}");
+                }
+                x += 0.5;
+            }
+        }
+    }
+
+    #[test]
+    fn bounce_gives_up_after_the_timeout() {
+        let mut b = Bounce {
+            t: 0.0,
+            done: false,
+            windows_at_start: 0,
+            focused_at_start: false,
+        };
+        let mut frames = 0;
+        while b.step(1.0 / 60.0) {
+            frames += 1;
+            assert!(frames < 60 * 10);
+        }
+        assert!(b.t >= BOUNCE_TIMEOUT && b.t < BOUNCE_TIMEOUT + BOUNCE_PERIOD + 0.02);
     }
 
     #[test]

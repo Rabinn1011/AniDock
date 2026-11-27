@@ -8,6 +8,9 @@
 //! respond, so a frozen app would freeze the dock. The async one just posts the request.
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, GW_HWNDNEXT, GetForegroundWindow, GetShellWindow,
@@ -44,7 +47,11 @@ pub fn activate(hwnd: HWND) {
             let _ = ShowWindowAsync(hwnd, SW_RESTORE);
         }
         if !SetForegroundWindow(hwnd).as_bool() {
-            eprintln!("SetForegroundWindow refused for {:?}", hwnd.0);
+            eprintln!(
+                "{} SetForegroundWindow refused for {:?}",
+                crate::log_time(),
+                hwnd.0
+            );
         }
     }
 }
@@ -81,23 +88,44 @@ fn next_app_window(hwnd: HWND) -> Option<HWND> {
 
 /// Start a program, shortcut, or `shell:AppsFolder\<AppUserModelID>` — whatever Explorer's
 /// "open" would do with it.
+///
+/// On a separate thread: ShellExecute takes ~1 s (resolving the shortcut, starting the
+/// process) and doesn't return until then. On the UI thread that froze the dock — the launch
+/// bounce only started once the app was already booting (found in 2.4). A thread also keeps
+/// ShellExecute's internal message loop from re-entering our window procedure (the 1.8 bug).
 pub fn launch(target: &str, args: &str) {
+    // We just got the click, so we may hand focus on: let the new app's window come to the
+    // front instead of opening behind the current one. (Must happen here, on the thread
+    // that received the click.)
     unsafe {
-        // We just got the click, so we may hand focus on: let the new app's window come to
-        // the front instead of opening behind the current one.
         let _ = AllowSetForegroundWindow(ASFW_ANY);
-        let args = (!args.is_empty()).then(|| HSTRING::from(args));
-        let result = ShellExecuteW(
-            None,
-            w!("open"),
-            &HSTRING::from(target),
-            args.as_ref().map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr())),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        );
-        // ShellExecute's odd convention: values above 32 mean success.
-        if result.0 as usize <= 32 {
-            eprintln!("launch failed ({}) for {target}", result.0 as usize);
-        }
+    }
+    // The thread needs its own copies: `move` hands these Strings over to it.
+    let (target, args) = (target.to_owned(), args.to_owned());
+    let spawned = std::thread::Builder::new()
+        .name("launch".into())
+        .spawn(move || unsafe {
+            // The shell uses COM, which every thread must set up for itself.
+            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            let args = (!args.is_empty()).then(|| HSTRING::from(args.as_str()));
+            let result = ShellExecuteW(
+                None,
+                w!("open"),
+                &HSTRING::from(target.as_str()),
+                args.as_ref().map_or(PCWSTR::null(), |a| PCWSTR(a.as_ptr())),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            );
+            // ShellExecute's odd convention: values above 32 mean success. (A failed launch
+            // just bounces until the bounce times out.)
+            if result.0 as usize <= 32 {
+                eprintln!("launch failed ({}) for {target}", result.0 as usize);
+            }
+            if com.is_ok() {
+                CoUninitialize();
+            }
+        });
+    if let Err(e) = spawned {
+        eprintln!("couldn't start a launch thread: {e}");
     }
 }

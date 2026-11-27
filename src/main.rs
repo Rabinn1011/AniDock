@@ -34,7 +34,9 @@ use std::time::{Duration, Instant};
 use dock::{Change, Dock};
 use render::Renderer;
 use tracker::Tracker;
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Foundation::{
+    HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
@@ -122,6 +124,10 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Mouse-message wparam flag: Shift was held (from the SystemServices module, not otherwise
 /// needed).
 const MK_SHIFT: usize = 0x0004;
+
+/// While a frame is wanted, wait at most this long for the swap chain's "ready" signal
+/// before drawing anyway (see the frame loop).
+const FRAME_WAIT_MS: u32 = 100;
 
 /// Posted to ourselves to re-layout once a paint that blocked the resize has finished.
 const RELAYOUT_LATER_MSG: u32 = WM_APP + 3;
@@ -299,11 +305,25 @@ fn main() -> Result<()> {
             let handles: Vec<HANDLE> = waitable.filter(|_| want_frame).into_iter().collect();
             let woke = MsgWaitForMultipleObjectsEx(
                 Some(&handles),
-                INFINITE,
+                if handles.is_empty() {
+                    INFINITE
+                } else {
+                    FRAME_WAIT_MS
+                },
                 QS_ALLINPUT,
                 MWMO_INPUTAVAILABLE,
             );
-            if !handles.is_empty() && woke == WAIT_OBJECT_0 {
+            // Safety net (found in 2.4): now and then the swap chain's "ready" signal never
+            // came after an idle spell, so a requested frame was never drawn — e.g. the dock
+            // stayed magnified after the mouse left. If it hasn't come within FRAME_WAIT_MS,
+            // draw anyway (at worst Present waits for one screen refresh).
+            let timed_out = woke == WAIT_TIMEOUT;
+            if timed_out && cfg!(debug_assertions) {
+                eprintln!(
+                    "frame: swap chain didn't signal ready in {FRAME_WAIT_MS} ms; drawing anyway"
+                );
+            }
+            if !handles.is_empty() && (woke == WAIT_OBJECT_0 || timed_out) {
                 render_frame();
                 continue;
             }
@@ -312,7 +332,18 @@ fn main() -> Result<()> {
                     exit_now();
                 }
                 let _ = TranslateMessage(&msg);
+                let started = Instant::now();
                 DispatchMessageW(&msg);
+                // Debug builds: a slow message means a frozen dock (no hover, no clicks)
+                // for that long — log which one, to find what blocked.
+                let took = started.elapsed();
+                if cfg!(debug_assertions) && took > Duration::from_millis(50) {
+                    eprintln!(
+                        "{} slow message 0x{:04X}: {took:?}",
+                        log_time(),
+                        msg.message
+                    );
+                }
             }
         }
     }
@@ -438,6 +469,68 @@ fn icon_at(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
     let x = mouse_x(hwnd, lparam);
     // `try_borrow`: if we got here re-entrantly while the dock is busy, just say "nothing".
     DOCK.with(|d| d.try_borrow().ok()?.hit_test(x))
+}
+
+/// Ask Windows for one WM_MOUSELEAVE when the mouse leaves our window (it's one-shot).
+fn track_mouse_leave(hwnd: HWND) {
+    let mut tme = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    TRACKING_MOUSE.set(unsafe { TrackMouseEvent(&mut tme) }.is_ok());
+}
+
+/// Is the mouse over our window's clickable part right now? (`WindowFromPoint` respects the
+/// window region, so the click-through headroom doesn't count.)
+fn mouse_over(hwnd: HWND) -> bool {
+    let mut pos = POINT::default();
+    unsafe { GetCursorPos(&mut pos).is_ok() && WindowFromPoint(pos) == hwnd }
+}
+
+/// Wall-clock time of day (UTC) as `hh:mm:ss.mmm`, for debug logs — so a log line can be
+/// matched to "I clicked at about ...".
+pub fn log_time() -> String {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let s = ms / 1000;
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        s / 3600 % 24,
+        s / 60 % 60,
+        s % 60,
+        ms % 1000
+    )
+}
+
+/// Re-scan the open windows and focus, and update the dock if anything changed (a redraw
+/// follows). Returns false if the tracker or dock was busy further up the stack (we were
+/// re-entered) — the caller may retry later.
+fn resync() -> bool {
+    let busy =
+        TRACKER.with(|t| t.try_borrow_mut().is_err()) || DOCK.with(|d| d.try_borrow_mut().is_err());
+    if busy {
+        return false;
+    }
+    let change = TRACKER.with(|t| {
+        let mut t = t.borrow_mut();
+        let Some(tracker) = t.as_mut() else {
+            return Change::None;
+        };
+        if !tracker.sync() {
+            return Change::None;
+        }
+        debug_overlay::update(tracker);
+        DOCK.with(|d| d.borrow_mut().update(tracker))
+    });
+    // The window doesn't change size with the icons (it spans the monitor), so a different
+    // set of apps is just a redraw (which also updates the region).
+    if change != Change::None {
+        request_frame();
+    }
+    true
 }
 
 /// Tell the dock where the mouse is (`None` = it left): drives magnification and hover.
@@ -597,27 +690,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             m if m != 0 && m == SHELL_HOOK.load(Ordering::SeqCst) => {
                 // Busy further up the stack (we were re-entered)? Handle this event again
                 // once that's done, rather than panicking on a double borrow.
-                let busy = TRACKER.with(|t| t.try_borrow_mut().is_err())
-                    || DOCK.with(|d| d.try_borrow_mut().is_err());
-                if busy {
+                if !resync() {
                     let _ = PostMessageW(Some(hwnd), msg, wparam, lparam);
-                    return LRESULT(0);
-                }
-                let change = TRACKER.with(|t| {
-                    let mut t = t.borrow_mut();
-                    let Some(tracker) = t.as_mut() else {
-                        return Change::None;
-                    };
-                    if !tracker.sync() {
-                        return Change::None;
-                    }
-                    debug_overlay::update(tracker);
-                    DOCK.with(|d| d.borrow_mut().update(tracker))
-                });
-                // The window no longer changes size with the icons (it spans the monitor), so
-                // a different set of apps is just a redraw (which also updates the region).
-                if change != Change::None {
-                    request_frame();
                 }
                 LRESULT(0)
             }
@@ -628,14 +702,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Mouse over the dock: magnify around it (or highlight the icon under it).
             WM_MOUSEMOVE => {
                 if !TRACKING_MOUSE.get() {
-                    // Ask for one WM_MOUSELEAVE when the mouse leaves our window.
-                    let mut tme = TRACKMOUSEEVENT {
-                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                        dwFlags: TME_LEAVE,
-                        hwndTrack: hwnd,
-                        dwHoverTime: 0,
-                    };
-                    TRACKING_MOUSE.set(TrackMouseEvent(&mut tme).is_ok());
+                    track_mouse_leave(hwnd);
                 }
                 set_pointer(Some(mouse_x(hwnd, lparam)));
                 LRESULT(0)
@@ -643,6 +710,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Also sent when the region shrinks away from under a still mouse.
             WM_MOUSELEAVE => {
                 TRACKING_MOUSE.set(false);
+                // Windows also sends this when our window region changes (magnify on/off)
+                // with the mouse still on the dock — seen in 2.4 as bursts of false "left"
+                // events. If the mouse is in fact still over us, keep tracking instead.
+                if mouse_over(hwnd) {
+                    track_mouse_leave(hwnd);
+                    return LRESULT(0);
+                }
                 PRESSED.set(None);
                 set_pointer(None);
                 LRESULT(0)
@@ -654,6 +728,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Act on release, like the Windows taskbar (lets you change your mind by
             // dragging off the icon before letting go).
             WM_LBUTTONUP => {
+                // Decide on fresh facts: re-scan windows and focus first. Focus is otherwise
+                // only re-read on shell events; if one was missed, a stale "this app is
+                // focused" turned a click into minimizing a window that was already behind
+                // another — so the click seemed to do nothing (found in 2.4 with Firefox).
+                resync();
                 let at = icon_at(hwnd, lparam);
                 if let Some(i) = at
                     && PRESSED.take() == Some(i)
@@ -662,7 +741,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     let shift = wparam.0 & MK_SHIFT != 0;
                     // Decide while borrowing the dock, act after the borrow ends.
                     let action = DOCK.with(|d| d.try_borrow().ok()?.click(i, shift));
+                    if cfg!(debug_assertions) {
+                        eprintln!("{} click icon {i}: {action:?}", log_time());
+                    }
                     if let Some(action) = action {
+                        // Launching: start the icon's bounce first (the launch itself can
+                        // re-enter wndproc, see 1.8).
+                        if matches!(action, winops::Action::Launch { .. })
+                            && DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.launching(i)))
+                        {
+                            request_frame();
+                        }
                         winops::perform(action);
                     }
                 }

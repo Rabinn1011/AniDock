@@ -39,7 +39,7 @@ in the phase's "Budget check" line.
 - ✅ 2.2 macOS-style magnification (distance falloff, neighbours spread smoothly)
 - ✅ 2.3 Hover cloud trail: small original manga-style puffs trailing the pointer on horizontal sweeps
   (tiny fixed-capacity puff pool; Phase 6.3 grows it into the full FX core). Fix Discord pin matching first.
-- ☐ 2.4 Launch bounce, window open/close icon animations (theme-neutral)
+- ✅ 2.4 Launch bounce, window open/close icon animations (theme-neutral)
 - ☐ 2.5 Drag to reorder pinned icons; drag off to unpin
 - ☐ 2.6 Right-click menu per icon: pin/unpin, close window(s), new window
 - Budget check: —
@@ -259,3 +259,20 @@ Repo stays **private** until this milestone is done.
   (D2D ellipse points; already in the lock file). Sweep CPU 2.2–2.7% (was 1.3–2.2% without trail;
   budget < 3%, little headroom left), RAM 16 MB while sweeping, idle 12.8 + 0.7 MB / 0.06% / GPU 0%.
   Next: 2.4.
+- 2026-11-27 — 2.4 done (`dock.rs`): per-icon `presence` spring (0..1) scales the icon *and* its slot; rest
+  positions + bar width are derived from it (replaces the x and bar-width springs). Unpinned apps grow in
+  from their bottom edge (slight overshoot) and shrink out in place while neighbours slide; a closing app
+  stays as `leaving` (not clickable) until fully shrunk; reopening mid-shrink grows it back. Launch bounce:
+  parabolic hops (12 px, 0.55 s) until a new window appears or the app takes focus; finishes the hop;
+  6 s timeout. Hot rect reaches up for bounces. User's idea to test with an unpinned app caught a bug:
+  the leaving icon's pill stayed (stale window list). **Found + fixed:** (1) ShellExecute blocked the UI
+  thread ~1 s, so the bounce only appeared once the app was booting → launch on a thread (also ends the
+  1.8 re-entrancy hazard). (2) The swap chain's frame-latency waitable sometimes never signalled after an
+  idle spell → a wanted frame was never drawn (dock stayed magnified, ~1 in 5 click-then-leave tries) →
+  draw anyway after 100 ms. (3) Spurious WM_MOUSELEAVE when the region changes with the mouse still on the
+  dock → ignored if the cursor is over us. (4) Clicks now re-scan windows/focus first (a stale "focused"
+  turned a click into minimizing a background window). Debug builds now log clicks, focus refusals and
+  any message taking > 50 ms. **Open:** user saw a Firefox click do nothing *and no hover magnification*
+  (dock not receiving the mouse?) — not reproduced; two docks were running at times. Budget: 11.7 + 1.2 MB,
+  idle 0.04% CPU / 0% GPU, sweep 1.7%.
+
