@@ -24,6 +24,7 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyS
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PWSTR, w};
 
+#[derive(Clone)]
 pub struct AppWindow {
     pub hwnd: HWND,
     /// Full path of the executable (empty if we may not ask).

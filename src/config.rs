@@ -58,7 +58,7 @@ impl Default for DockSettings {
 }
 
 /// One pinned app. Only `name` plus one of `shortcut` / `exe` is required.
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Pin {
     pub name: String,
     /// A .lnk in `%APPDATA%\Kiradock\pins` (or a full path). Used to launch the app and as its
@@ -108,7 +108,8 @@ const HEADER: &str = "\
 #
 # [[pinned]] entries are shown first in the dock, in this order. Each needs a `name` and a
 # `shortcut` (a .lnk in the pins folder next to this file) or an `exe`. `app_id` / `exe` are
-# how running windows are matched to a pin.
+# how running windows are matched to a pin. Dragging icons in the dock (reorder, drag a
+# running app in to pin it, drag a pin off to unpin) rewrites this file.
 
 ";
 
@@ -137,6 +138,37 @@ pub fn load_or_create() -> Config {
             eprintln!("couldn't read {}: {e}", path.display());
             Config::default()
         }
+    }
+}
+
+/// Write a new pin list (dragging pins around, 2.5). Re-reads the file and swaps only the
+/// pins, so the rest is kept as it is on disk. A file that doesn't parse is left alone — the
+/// same rule as at startup: never overwrite something the user may be halfway through fixing.
+/// (Comments the user added are lost: the file is rewritten from the parsed values.)
+pub fn save_pins(pinned: &[Pin]) {
+    let Some(path) = config_dir().map(|d| d.join("config.toml")) else {
+        return;
+    };
+    let mut config = match std::fs::read_to_string(&path) {
+        Ok(text) => match toml::from_str::<Config>(&text) {
+            Ok(config) => config,
+            Err(_) => {
+                eprintln!("{} has an error; pin changes not saved", path.display());
+                return;
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
+        Err(e) => {
+            eprintln!(
+                "couldn't read {}: {e}; pin changes not saved",
+                path.display()
+            );
+            return;
+        }
+    };
+    config.pinned = pinned.to_vec();
+    if let Err(e) = save(&config) {
+        eprintln!("couldn't write {}: {e}", path.display());
     }
 }
 

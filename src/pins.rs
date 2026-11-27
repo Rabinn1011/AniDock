@@ -65,6 +65,33 @@ pub fn import_windows_pins() -> Vec<Pin> {
     found.into_iter().map(|(_, pin)| pin).collect()
 }
 
+/// A shortcut left in our pins folder from an earlier pin, for an app that `matches` (2.5:
+/// unpinning keeps the .lnk, so dragging the app back in restores the original shortcut, its
+/// icon and launch arguments — important for apps like Discord, whose running exe sits in a
+/// version folder that changes with every update). Skips shortcuts already in `in_use`.
+#[cfg_attr(test, allow(dead_code))] // unit tests skip the real pins folder
+pub fn find_shortcut(in_use: &[Pin], matches: impl Fn(&Pin) -> bool) -> Option<Pin> {
+    let dir = pins_dir()?;
+    for entry in std::fs::read_dir(&dir).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_lnk = name.to_lowercase().ends_with(".lnk");
+        if !is_lnk
+            || in_use
+                .iter()
+                .any(|p| p.shortcut.eq_ignore_ascii_case(&name))
+        {
+            continue;
+        }
+        if let Some(mut pin) = read_shortcut(&entry.path())
+            && matches(&pin)
+        {
+            pin.shortcut = name;
+            return Some(pin);
+        }
+    }
+    None
+}
+
 /// Read what we need from a .lnk: target exe, arguments, AppUserModelID.
 fn read_shortcut(path: &Path) -> Option<Pin> {
     unsafe {

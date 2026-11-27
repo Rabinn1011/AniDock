@@ -20,6 +20,7 @@ use windows::core::HSTRING;
 
 use crate::tracker::is_path_id;
 
+#[derive(Clone)]
 pub struct Pixels {
     pub width: u32,
     pub height: u32,

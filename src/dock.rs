@@ -18,6 +18,13 @@
 //! and the *shown* layout (`Dock::shown`, magnified), recomputed from the rest layout and the
 //! pointer every frame. The pointer is measured against the rest layout (stable: it doesn't
 //! move as icons grow), hit-testing against the shown one (what the user sees).
+//!
+//! Dragging (2.5): press on an icon and move — the icon lifts into its own little window
+//! (ghost.rs) and follows the mouse, while a gap opens in the dock where it would land. Drop
+//! it in the pins to reorder (a running, unpinned app dropped there gets pinned); drag a pin
+//! a bar's height above the dock and it turns see-through — let go to unpin it, in a puff of
+//! dust. Main.rs saves the new pin list. Whenever icons change places in the list, they
+//! *slide* to their new spots (`AppGroup::shift`, see `rebuild`) instead of jumping.
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -28,7 +35,8 @@ use windows::core::Result;
 use crate::anim::{Spring, Tween, ease_out_cubic};
 use crate::config::Pin;
 use crate::fx::Puffs;
-use crate::icons;
+use crate::ghost;
+use crate::icons::{self, Pixels};
 use crate::render::rgba;
 use crate::tracker::{AppWindow, Tracker, is_path_id};
 use crate::winops::Action;
@@ -76,6 +84,12 @@ const TRAIL_BEHIND: f32 = 8.0;
 /// ...at this height in the bar: along the "floor" by the pills, where dust gets kicked up.
 const TRAIL_Y: f32 = 39.0;
 
+/// Dragging (2.5): a pin dragged this far above the bar's top edge (logical px — one bar
+/// height, well clear of the headroom) is "off the dock": let go to unpin it.
+const DETACH: f32 = 48.0;
+/// The dragged icon while it's off the dock: see-through, "about to go".
+const DETACHED_OPACITY: f32 = 0.45;
+
 // Colours (theme engine comes in 6.1).
 const PILL_RUNNING: (u32, f32) = (0xFFFFFF, 0.45);
 const PILL_FOCUSED: (u32, f32) = (0x8AB4FF, 1.0);
@@ -98,6 +112,9 @@ struct AppGroup {
     /// The app's window that was focused most recently: a click brings this one back.
     last_active: Option<HWND>,
     icon: Option<ID2D1Bitmap1>,
+    /// The icon's pixels, kept on the CPU too (~15 KB): the drag window makes its own copy
+    /// from them (GPU bitmaps can't be shared with it).
+    pixels: Option<Pixels>,
     /// We tried loading the icon (so a missing icon isn't retried on every frame).
     icon_tried: bool,
     /// An unpinned app whose last window closed: kept in the list while it shrinks away,
@@ -116,6 +133,12 @@ struct AppGroup {
     /// into the room `presence` opens. Separate from `presence` so the slot (and with it the
     /// neighbours) glides without wobbling while only the icon springs.
     pop: Spring,
+    /// Left edge at rest (bar coordinates, logical px), from the presences before it. Set by
+    /// `place`.
+    rest_left: f32,
+    /// Sideways offset from the rest spot (logical px), springing back to 0: how an icon
+    /// *slides* to a new place in the list instead of jumping (see `rebuild`).
+    shift: Spring,
     /// Indicator pill width; 0 = no pill (app not running).
     pill_width: Spring,
     /// Pill colour blend: 0 = "running" colour, 1 = "focused" colour.
@@ -143,9 +166,13 @@ impl AppGroup {
             windows: Vec::new(),
             last_active: None,
             icon: None,
+            pixels: None,
             icon_tried: false,
             leaving: false,
             bounce: None,
+            rest_left: 0.0,
+            // Critically damped like `presence`, a bit quicker: a reorder settles in ~0.35 s.
+            shift: Spring::new(0.0, 200.0, 1.0, PX),
             // Critically damped: the gap opens/closes smoothly in ~0.45 s, neighbours don't
             // wobble. 0.005 of a slot ≈ 0.2 px. (2.4's first version used one quicker spring
             // for both — the user didn't notice any animation.)
@@ -185,12 +212,18 @@ impl AppGroup {
         self.bounce.as_ref().map_or(0.0, Bounce::height)
     }
 
-    /// What to run for a launch click: the pin's shortcut, else its exe, else (running,
-    /// unpinned apps) the Store app ID or the exe of its windows.
+    /// What to run for a launch click: the pin's shortcut, else its app ID, else its exe,
+    /// else (running, unpinned apps) the app ID or the exe of its windows.
+    ///
+    /// App ID before exe: a pin made by dragging a running app in (2.5) has no shortcut, and
+    /// for Store apps the window's exe is just their host (ApplicationFrameHost.exe).
     fn launch_target(&self) -> Option<(String, String)> {
         if let Some(pin) = &self.pin {
             if let Some(shortcut) = pin.shortcut_path().filter(|p| p.exists()) {
                 return Some((shortcut.to_string_lossy().into_owned(), String::new()));
+            }
+            if !pin.app_id.is_empty() && !is_path_id(&pin.app_id) {
+                return Some((format!(r"shell:AppsFolder\{}", pin.app_id), String::new()));
             }
             if !pin.exe.is_empty() {
                 return Some((pin.exe.clone(), pin.args.clone()));
@@ -270,8 +303,68 @@ impl Bounce {
     }
 }
 
+/// Where a dragged icon would go if dropped now.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Slot {
+    /// Into the pins, at this position (counting the other pins).
+    Pin(usize),
+    /// An unpinned app's own place among the running apps: no change.
+    Home,
+    /// Off the dock (pins only): unpin.
+    Off,
+}
+
+/// A drag in progress: the mouse button is held on a lifted icon.
+struct Drag {
+    /// The dragged app (its group's `app_id`).
+    app_id: String,
+    was_pinned: bool,
+    /// The pointer (window coordinates, logical px — may be far outside the window).
+    x: f32,
+    y: f32,
+    /// Where the icon was grabbed: pointer minus the icon's centre. Keeps the icon under the
+    /// mouse the way it was picked up.
+    grab: (f32, f32),
+    slot: Slot,
+    /// Where it started (a cancelled drag goes back there).
+    origin: Slot,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Phase {
+    /// Following the mouse.
+    Drag,
+    /// Dropped in the dock: flying into its slot.
+    Land,
+    /// Dropped off the dock: vanishing in a puff of dust.
+    Poof,
+}
+
+/// The lifted icon as the drag window shows it (window coordinates, logical px).
+struct DragIcon {
+    app_id: String,
+    phase: Phase,
+    /// Centre and size. Set straight from the mouse while dragging, sprung while landing.
+    x: Spring,
+    y: Spring,
+    size: Spring,
+    opacity: Spring,
+    /// Poof: the icon shrinks from 1 to nothing inside the dust.
+    vanish: Spring,
+}
+
 pub struct Dock {
     pins: Vec<Pin>,
+    /// The last window list and focus from the tracker: `rebuild` re-derives the icons from
+    /// them whenever pins change or a drag moves an icon, not only on window events.
+    windows: Vec<AppWindow>,
+    foreground: Option<HWND>,
+    drag: Option<Drag>,
+    /// The lifted icon: while dragging, then until it has landed or poofed.
+    drag_icon: Option<DragIcon>,
+    /// The unpin poof's dust (window coordinates). Separate from the hover trail's pool,
+    /// which is clipped to the dock window — this one is drawn by the drag window.
+    poof: Puffs,
     /// Bar width at rest (logical px): follows the icons' presence, so it animates with them.
     /// Updated by `place`.
     rest_width: f32,
@@ -311,6 +404,11 @@ impl Default for Dock {
     fn default() -> Self {
         Self {
             pins: Vec::new(),
+            windows: Vec::new(),
+            foreground: None,
+            drag: None,
+            drag_icon: None,
+            poof: Puffs::default(),
             rest_width: SIDE_PAD * 2.0 + ICON,
             started: false,
             groups: Vec::new(),
@@ -330,6 +428,16 @@ impl Default for Dock {
             trail_from: None,
             trail_dist: 0.0,
         }
+    }
+}
+
+/// A pin's identity in the dock: its AppUserModelID, or for apps without one its exe
+/// (lowercased, like the app IDs of windows that have none).
+fn pin_id(pin: &Pin) -> String {
+    if pin.app_id.is_empty() {
+        pin.exe.to_lowercase()
+    } else {
+        pin.app_id.clone()
     }
 }
 
@@ -409,8 +517,16 @@ impl Dock {
         self.surface = (size.width, size.height);
     }
 
-    /// Rebuild the icon list (pins, then running apps) and note which app has focus.
+    /// Take the tracker's latest window list and focus, and rebuild the icons from them.
     pub fn update(&mut self, tracker: &Tracker) -> Change {
+        // `clone_from` reuses our Vec's memory instead of allocating a new one.
+        self.windows.clone_from(&tracker.windows);
+        self.foreground = tracker.foreground;
+        self.rebuild()
+    }
+
+    /// Rebuild the icon list (pins, then running apps) and note which app has focus.
+    fn rebuild(&mut self) -> Change {
         // (app, running?) per icon, to tell what kind of change happened.
         let snapshot = |groups: &[AppGroup]| -> Vec<(String, bool)> {
             groups
@@ -419,6 +535,12 @@ impl Dock {
                 .collect()
         };
         let before = snapshot(&self.groups);
+        // Where each icon sat, to slide the ones that change places (below).
+        let rest_before: Vec<(String, f32)> = self
+            .groups
+            .iter()
+            .map(|g| (g.app_id.clone(), g.rest_left))
+            .collect();
         // `mem::take` moves the groups out (leaving an empty Vec) so we can rebuild the list
         // while still reusing the old entries (and their loaded icons). Each keeps its old
         // position, so a closing app can shrink away where it was.
@@ -435,17 +557,13 @@ impl Dock {
         };
 
         for pin in &self.pins {
-            let app_id = if pin.app_id.is_empty() {
-                pin.exe.to_lowercase()
-            } else {
-                pin.app_id.clone()
-            };
+            let app_id = pin_id(pin);
             let mut group =
                 reuse(&app_id).unwrap_or_else(|| AppGroup::new(app_id, pin.exe.clone(), None));
             group.pin = Some(pin.clone());
             self.groups.push(group);
         }
-        for win in &tracker.windows {
+        for win in &self.windows {
             if let Some(group) = self.groups.iter_mut().find(|g| g.owns(win)) {
                 group.windows.push(win.hwnd);
                 continue;
@@ -474,9 +592,11 @@ impl Dock {
             g.last_active = None;
             self.groups.insert(at.min(self.groups.len()), g);
         }
+        self.place_dragged();
 
         let focused_before = self.focused;
-        self.focused = tracker.foreground.and_then(|fg| {
+        let foreground = self.foreground;
+        self.focused = foreground.and_then(|fg| {
             let i = self.groups.iter().position(|g| g.windows.contains(&fg))?;
             self.groups[i].last_active = Some(fg);
             Some(i)
@@ -495,6 +615,25 @@ impl Dock {
         self.set_targets();
         self.place(); // hit-tests before the next frame must see the new icon list
 
+        // Slide icons that changed places. Their rest spot jumped to the new place; nudging
+        // `shift` by the jump puts them back where they were drawn, and the spring glides
+        // them over. (Animators call this trick "FLIP".) Opening/closing apps doesn't move
+        // anyone's rest spot at this instant — new icons start at zero width and closing
+        // ones stay in place — so only real reorders slide.
+        let mut slid = false;
+        for g in &mut self.groups {
+            if let Some((_, was)) = rest_before.iter().find(|(id, _)| *id == g.app_id) {
+                let jump = was - g.rest_left;
+                if jump.abs() > 0.01 {
+                    g.shift.nudge(jump);
+                    slid = true;
+                }
+            }
+        }
+        if slid {
+            self.place();
+        }
+
         let after = snapshot(&self.groups);
         let same_icons = after
             .iter()
@@ -510,13 +649,51 @@ impl Dock {
         }
     }
 
+    /// During a drag, move the dragged icon (= the gap where it would land) to its slot.
+    /// Part of `rebuild`, so window events mid-drag keep it there.
+    fn place_dragged(&mut self) {
+        let Some(drag) = &self.drag else {
+            return;
+        };
+        let Slot::Pin(k) = drag.slot else {
+            return; // Home and Off: it stays where the rebuild put it
+        };
+        let Some(d) = self
+            .groups
+            .iter()
+            .position(|g| g.app_id == drag.app_id && !g.leaving)
+        else {
+            return;
+        };
+        let g = self.groups.remove(d);
+        // Before the k-th of the other pins, or right after the last one.
+        let pins: Vec<usize> = (0..self.groups.len())
+            .filter(|&i| self.groups[i].pin.is_some())
+            .collect();
+        let at = match pins.get(k) {
+            Some(&i) => i,
+            None => pins.last().map_or(0, |&i| i + 1),
+        };
+        self.groups.insert(at, g);
+    }
+
     /// Point every animation at where things should end up now. The first time, jump there.
     fn set_targets(&mut self) {
         let animate = self.started;
         self.started = true;
+        // A pin dragged off the dock gives up its slot (the gap closes) until it comes back.
+        let off = self
+            .drag
+            .as_ref()
+            .filter(|d| d.slot == Slot::Off)
+            .map(|d| d.app_id.as_str());
         for (i, g) in self.groups.iter_mut().enumerate() {
             // New icons start at presence 0 (`AppGroup::new`), so they grow in.
-            let target = if g.leaving { 0.0 } else { 1.0 };
+            let target = if g.leaving || off == Some(g.app_id.as_str()) {
+                0.0
+            } else {
+                1.0
+            };
             g.presence.set_target(target);
             g.pop.set_target(target);
             if !animate {
@@ -547,6 +724,7 @@ impl Dock {
         for g in &mut self.groups {
             moving |= g.presence.step(dt);
             moving |= g.pop.step(dt);
+            moving |= g.shift.step(dt);
             if let Some(b) = &mut g.bounce {
                 if b.step(dt) {
                     moving = true;
@@ -563,7 +741,71 @@ impl Dock {
         // itself (main.rs), so a still mouse over the dock costs nothing.
         moving |= self.puffs.step(dt);
         moving |= self.kick_up_puffs(dt);
+        moving |= self.poof.step(dt);
+        moving |= self.step_drag_icon(dt);
         moving
+    }
+
+    /// Animate the lifted icon: fade while dragging, fly into its slot after a drop in the
+    /// dock, shrink inside the dust after an unpin. Ends it once that's done. Returns true
+    /// while it still needs frames.
+    fn step_drag_icon(&mut self, dt: f32) -> bool {
+        let Some(icon) = &self.drag_icon else {
+            return false;
+        };
+        // Landing: aim at the slot as it is now (it moves while the dock magnifies).
+        let target = match icon.phase {
+            Phase::Land => {
+                let Some(target) = self.slot_center(&icon.app_id) else {
+                    self.drag_icon = None; // its app is gone: nothing to land on
+                    return true;
+                };
+                Some(target)
+            }
+            _ => None,
+        };
+        let poof_alive = self.poof.any();
+        let Some(icon) = &mut self.drag_icon else {
+            return false;
+        };
+        let mut moving = icon.opacity.step(dt);
+        match icon.phase {
+            Phase::Drag => {}
+            Phase::Land => {
+                if let Some((x, y, size)) = target {
+                    icon.x.set_target(x);
+                    icon.y.set_target(y);
+                    icon.size.set_target(size);
+                }
+                moving |= icon.x.step(dt);
+                moving |= icon.y.step(dt);
+                moving |= icon.size.step(dt);
+                if !moving {
+                    self.drag_icon = None; // landed: the dock draws the icon from now on
+                    return true;
+                }
+            }
+            Phase::Poof => {
+                moving |= icon.vanish.step(dt);
+                if !moving && !poof_alive {
+                    self.drag_icon = None;
+                    return true;
+                }
+                moving = true; // the dust is still settling
+            }
+        }
+        moving
+    }
+
+    /// Where the icon of `app_id` is drawn right now: centre (window coordinates) and size.
+    fn slot_center(&self, app_id: &str) -> Option<(f32, f32, f32)> {
+        let i = self
+            .groups
+            .iter()
+            .position(|g| g.app_id == app_id && !g.leaving)?;
+        let (ox, oy) = self.bar_origin();
+        let (l, t, r, b) = self.shown.get(i)?.drawn();
+        Some((ox + (l + r) / 2.0, oy + (t + b) / 2.0, r - l))
     }
 
     /// Hover trail: if the pointer swept fast enough since the last frame, drop puffs along
@@ -619,13 +861,15 @@ impl Dock {
         self.shown.clear(); // keeps the Vec's memory
         let mut rest_left = SIDE_PAD; // where this icon sits unmagnified
         let mut extra = 0.0; // how much the icons so far have grown in total
-        for g in &self.groups {
+        for g in &mut self.groups {
+            g.rest_left = rest_left;
             let base = ICON * g.presence();
-            let center = rest_left + base / 2.0;
+            // An icon sliding to a new place (`shift`) magnifies by where it's drawn.
+            let center = rest_left + g.shift.value() + base / 2.0;
             let size = base * (1.0 + growth * falloff(center - pointer));
             // Every icon to the left grew by its share: shift right by all of that.
             self.shown.push(Place {
-                left: rest_left + extra,
+                left: rest_left + g.shift.value() + extra,
                 size,
                 lift: g.lift(),
                 pop: g.pop.value().max(0.0),
@@ -670,7 +914,22 @@ impl Dock {
     ///
     /// A launch bounce lifts icons too, so while one bounces the rect also reaches that high
     /// (again changing only when the bounce starts and ends).
+    ///
+    /// While dragging (and until the icons have stopped sliding), the whole window: icons
+    /// sliding past each other can momentarily need more room than the bound above allows,
+    /// and the mouse is captured anyway.
     pub fn hot_rect(&self) -> D2D_RECT_F {
+        let busy = self.drag.is_some()
+            || self.drag_icon.is_some()
+            || self.groups.iter().any(|g| g.shift.is_moving());
+        if busy {
+            return D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: self.surface.0,
+                bottom: self.surface.1,
+            };
+        }
         let (ox, oy) = self.bar_origin();
         let magnifying = self.magnify.value() > 0.0 || self.magnify.target() > 0.0;
         let (spread, scale) = if magnifying {
@@ -808,6 +1067,248 @@ impl Dock {
         }
     }
 
+    /// Lift the icon at `index` off the dock: the mouse (`x`, `y`, window coordinates) moved
+    /// far enough with the button held. Returns false if it can't be dragged (an icon on its
+    /// way out).
+    pub fn begin_drag(&mut self, index: usize, x: f32, y: f32) -> bool {
+        let Some(g) = self.groups.get(index).filter(|g| !g.leaving) else {
+            return false;
+        };
+        let Some((cx, cy, size)) = self.slot_center(&g.app_id) else {
+            return false;
+        };
+        let was_pinned = g.pin.is_some();
+        let origin = if was_pinned {
+            let k = self.groups[..index]
+                .iter()
+                .filter(|g| g.pin.is_some())
+                .count();
+            Slot::Pin(k)
+        } else {
+            Slot::Home
+        };
+        let app_id = g.app_id.clone();
+        // A new drag right after an unpin: the old poof's window gets reused, so end it.
+        self.poof.clear();
+        self.drag_icon = Some(DragIcon {
+            app_id: app_id.clone(),
+            phase: Phase::Drag,
+            // Critically damped, ~0.3 s: the landing flight.
+            x: Spring::new(cx, 260.0, 1.0, PX),
+            y: Spring::new(cy, 260.0, 1.0, PX),
+            size: Spring::new(size, 260.0, 1.0, PX),
+            opacity: Spring::snappy(1.0, 0.01),
+            vanish: Spring::new(1.0, 500.0, 1.0, 0.01),
+        });
+        self.drag = Some(Drag {
+            app_id,
+            was_pinned,
+            x,
+            y,
+            grab: (x - cx, y - cy),
+            slot: origin,
+            origin,
+        });
+        self.set_hovered(None);
+        true
+    }
+
+    /// A copy of the dragged icon's pixels, for the drag window.
+    pub fn drag_pixels(&self) -> Option<Pixels> {
+        let drag = self.drag.as_ref()?;
+        let g = self.groups.iter().find(|g| g.app_id == drag.app_id)?;
+        g.pixels.clone()
+    }
+
+    /// The mouse moved during a drag (window coordinates, logical px).
+    pub fn drag_to(&mut self, x: f32, y: f32) {
+        let Some(drag) = &mut self.drag else {
+            return;
+        };
+        drag.x = x;
+        drag.y = y;
+        let (gx, gy) = drag.grab;
+        let slot = self.drag_slot();
+        let detached = self.detached(y);
+        let Some(drag) = &mut self.drag else {
+            return;
+        };
+        let moved = std::mem::replace(&mut drag.slot, slot) != slot;
+        if let Some(icon) = &mut self.drag_icon {
+            icon.x.snap(x - gx);
+            icon.y.snap(y - gy);
+            icon.opacity.set_target(if slot == Slot::Off {
+                DETACHED_OPACITY
+            } else {
+                1.0
+            });
+        }
+        // Over the dock, magnification (and the dust trail) follow the dragged icon as they
+        // follow the mouse; off the dock, the dock settles.
+        self.inside = !detached;
+        if !detached {
+            self.pointer = x;
+        }
+        self.magnify
+            .set_target(if !detached && self.magnification > 1.0 {
+                1.0
+            } else {
+                0.0
+            });
+        if moved {
+            self.rebuild();
+        }
+    }
+
+    /// Is the pointer at `y` (window coordinates) far enough above the bar to be off the dock?
+    fn detached(&self, y: f32) -> bool {
+        self.bar_origin().1 - y > DETACH
+    }
+
+    /// Where the dragged icon would go if dropped now.
+    ///
+    /// Measured against the rest layout *with the gap where it currently is*. That makes it
+    /// steady: once the pointer passes an icon's centre, that icon moves over by one slot to
+    /// the other side of the pointer, so the answer doesn't flip back and forth.
+    fn drag_slot(&self) -> Slot {
+        let Some(drag) = &self.drag else {
+            return Slot::Home;
+        };
+        if self.detached(drag.y) {
+            return if drag.was_pinned {
+                Slot::Off
+            } else {
+                Slot::Home // a running, unpinned app has nothing to unpin
+            };
+        }
+        let x = drag.x - self.bar_origin().0;
+        let others = self
+            .groups
+            .iter()
+            .filter(|g| g.pin.is_some() && !g.leaving && g.app_id != drag.app_id);
+        let (mut k, mut pins_end) = (0, None);
+        for g in others {
+            let width = ICON * g.presence();
+            if g.rest_left + width / 2.0 < x {
+                k += 1;
+            }
+            pins_end = Some(g.rest_left + width);
+        }
+        if drag.was_pinned {
+            return Slot::Pin(k); // past the pins (over running apps): last pin
+        }
+        // A running app is pinned only when dropped among the pins: left of the middle of the
+        // spacing after the last one. Its own spot right after them means "no change" — so
+        // a small accidental drag never pins anything.
+        let boundary = pins_end.map_or(SIDE_PAD + ICON / 2.0, |end| end + SPACING / 2.0);
+        if x < boundary {
+            Slot::Pin(k)
+        } else {
+            Slot::Home
+        }
+    }
+
+    /// The button came up: drop the dragged icon. Returns the new pin list if it changed
+    /// (the caller saves it).
+    pub fn end_drag(&mut self) -> Option<Vec<Pin>> {
+        let drag = self.drag.take()?;
+        let before = self.pins.clone();
+        let Some(i) = self
+            .groups
+            .iter()
+            .position(|g| g.app_id == drag.app_id && !g.leaving)
+        else {
+            // Its app closed mid-drag: nothing to drop.
+            self.drag_icon = None;
+            self.rebuild();
+            return None;
+        };
+        let mut phase = Phase::Land;
+        match drag.slot {
+            Slot::Off => {
+                self.pins.retain(|p| pin_id(p) != drag.app_id);
+                phase = Phase::Poof;
+            }
+            Slot::Home => {}
+            Slot::Pin(_) => {
+                if self.groups[i].pin.is_none() {
+                    let pin = self.pin_from_running(i);
+                    // The group takes the pin's identity, so the rebuild keeps it (and its
+                    // icon) rather than swapping in a new one.
+                    self.groups[i].app_id = pin_id(&pin);
+                    self.groups[i].pin = Some(pin);
+                }
+                // The dragged icon already sits at its slot: the pins are in list order.
+                self.pins = self
+                    .groups
+                    .iter()
+                    .filter(|g| !g.leaving)
+                    .filter_map(|g| g.pin.clone())
+                    .collect();
+            }
+        }
+        if let Some(icon) = &mut self.drag_icon {
+            icon.phase = phase;
+            icon.app_id.clone_from(&self.groups[i].app_id);
+            if phase == Phase::Poof {
+                icon.vanish.set_target(0.0);
+                self.poof.burst(icon.x.value(), icon.y.value());
+            }
+        }
+        self.rebuild();
+        (self.pins != before).then(|| self.pins.clone())
+    }
+
+    /// The drag was interrupted (the mouse capture was taken away): put the icon back where
+    /// it came from.
+    pub fn cancel_drag(&mut self) {
+        if let Some(drag) = &mut self.drag {
+            drag.slot = drag.origin;
+        }
+        self.rebuild();
+        self.end_drag();
+    }
+
+    /// A pin for the running app at `index`. Prefers a shortcut left over from when it was
+    /// pinned before (unpinning keeps it); else app ID + exe from its windows.
+    fn pin_from_running(&self, index: usize) -> Pin {
+        let g = &self.groups[index];
+        let aumid = (!is_path_id(&g.app_id)).then(|| g.app_id.clone());
+        // Not in unit tests: they must not read the real pins folder.
+        #[cfg(not(test))]
+        {
+            let exe = g.exe_path.to_lowercase();
+            let found = crate::pins::find_shortcut(&self.pins, |p| match &aumid {
+                Some(id) => p.app_id == *id,
+                None => !exe.is_empty() && pin_runs(p, &exe),
+            });
+            if let Some(pin) = found {
+                return pin;
+            }
+        }
+        let name = std::path::Path::new(&g.exe_path)
+            .file_stem()
+            .map_or_else(|| g.app_id.clone(), |s| s.to_string_lossy().into_owned());
+        Pin {
+            name,
+            app_id: aumid.unwrap_or_default(),
+            exe: g.exe_path.clone(),
+            ..Default::default()
+        }
+    }
+
+    /// What the drag window should show this frame, if anything.
+    pub fn ghost_view(&self) -> Option<ghost::View<'_>> {
+        let icon = self.drag_icon.as_ref()?;
+        Some(ghost::View {
+            x: icon.x.value(),
+            y: icon.y.value(),
+            size: icon.size.value() * icon.vanish.value().max(0.0),
+            opacity: icon.opacity.value(),
+            puffs: &self.poof,
+        })
+    }
+
     /// Draw the bar and its icons at the bottom centre of the surface (the space above is
     /// transparent headroom for magnified icons). Uses the layout from the last `tick`.
     pub fn paint(&mut self, dc: &ID2D1DeviceContext) -> Result<()> {
@@ -853,9 +1354,19 @@ impl Dock {
             // stay crisp and the dust reads as kicked up behind them.
             self.puffs.paint(dc, &brush);
 
+            // The lifted icon is drawn by the drag window; its slot stays empty (the gap).
+            let lifted = match (&self.drag, &self.drag_icon) {
+                (Some(drag), _) => Some(drag.app_id.as_str()),
+                (None, Some(icon)) if icon.phase == Phase::Land => Some(icon.app_id.as_str()),
+                _ => None,
+            };
+
             // `zip` walks both lists side by side. Rust allows borrowing two different fields
             // of `self` (one mutably) at the same time.
             for (group, place) in self.groups.iter_mut().zip(&self.shown) {
+                if lifted == Some(group.app_id.as_str()) {
+                    continue;
+                }
                 let x = place.left;
                 let hover = group.hover.value();
                 if hover > 0.0 && highlight {
@@ -883,7 +1394,9 @@ impl Dock {
                         exe_path: &group.exe_path,
                         window: group.windows.first().copied(),
                     };
-                    group.icon = icons::load(&source, fetch_px).and_then(|px| upload(dc, &px).ok());
+                    let pixels = icons::load(&source, fetch_px);
+                    group.icon = pixels.as_ref().and_then(|px| upload(dc, px).ok());
+                    group.pixels = pixels;
                 }
                 // Magnified icons push each other apart, so they never overlap.
                 draw_icon(dc, &brush, group, &{
@@ -1354,5 +1867,248 @@ mod tests {
         assert_eq!(dock.magnification, 2.5);
         dock.set_magnification(f32::NAN);
         assert_eq!(dock.magnification, 1.0);
+    }
+
+    // ---- Dragging (2.5) ----
+
+    fn pin(app: &str) -> Pin {
+        Pin {
+            name: app.into(),
+            exe: format!(r"c:\{app}.exe"),
+            ..Default::default()
+        }
+    }
+
+    /// A settled dock with these pins and running apps, in a 1000 × 80 surface.
+    fn dock_with(pins: &[&str], running: &[&str]) -> Dock {
+        let mut dock = Dock::default();
+        dock.set_surface(D2D_SIZE_F {
+            width: 1000.0,
+            height: HEADROOM + BAR_HEIGHT,
+        });
+        dock.set_magnification(1.75);
+        dock.set_pins(pins.iter().map(|a| pin(a)).collect());
+        dock.update(&tracker(running));
+        settle(&mut dock);
+        dock
+    }
+
+    /// Window coordinates of icon `i`'s centre as drawn now.
+    fn icon_center(dock: &Dock, i: usize) -> (f32, f32) {
+        let (x, y, _) = dock.slot_center(&dock.groups[i].app_id).unwrap();
+        (x, y)
+    }
+
+    fn pin_names(pins: &[Pin]) -> Vec<&str> {
+        pins.iter().map(|p| p.name.as_str()).collect()
+    }
+
+    /// Press on icon `from`, drag to (`x`, `y`) in a few steps (like a real mouse), let go.
+    fn drag_and_drop(dock: &mut Dock, from: usize, x: f32, y: f32) -> Option<Vec<Pin>> {
+        let (x0, y0) = icon_center(dock, from);
+        assert!(dock.begin_drag(from, x0, y0));
+        for step in 1..=10 {
+            let t = step as f32 / 10.0;
+            dock.drag_to(x0 + (x - x0) * t, y0 + (y - y0) * t);
+            dock.tick(1.0 / 60.0);
+        }
+        dock.end_drag()
+    }
+
+    #[test]
+    fn dragging_a_pin_reorders_and_saves() {
+        let mut dock = dock_with(&["a", "b", "c"], &[]);
+        let (cx, cy) = icon_center(&dock, 2);
+        let saved = drag_and_drop(&mut dock, 0, cx + 10.0, cy).expect("pins changed");
+        assert_eq!(pin_names(&saved), ["b", "c", "a"]);
+        assert_eq!(pin_names(&dock.pins), ["b", "c", "a"]);
+        assert_eq!(ids(&dock), [r"c:\b.exe", r"c:\c.exe", r"c:\a.exe"]);
+        settle(&mut dock);
+        assert!(dock.drag_icon.is_none(), "landed");
+        assert!(dock.groups.iter().all(|g| g.shift.value() == 0.0));
+    }
+
+    #[test]
+    fn neighbours_slide_instead_of_jumping() {
+        let mut dock = dock_with(&["a", "b", "c"], &[]);
+        let b_left = dock.shown[1].left;
+        let (x0, y0) = icon_center(&dock, 0);
+        dock.begin_drag(0, x0, y0);
+        // Past b's centre: b moves into a's old slot...
+        let (bx, _) = icon_center(&dock, 1);
+        dock.drag_to(bx + 5.0, y0);
+        assert_eq!(dock.groups[0].app_id, r"c:\b.exe");
+        // ...gliding from where it was drawn, not jumping.
+        assert!((dock.shown[0].left - b_left).abs() < 0.5);
+        for _ in 0..5 {
+            dock.tick(1.0 / 60.0);
+        }
+        let left = dock.shown[0].left;
+        assert!(
+            left < b_left - 1.0 && left > dock.groups[0].rest_left,
+            "{left}"
+        );
+    }
+
+    #[test]
+    fn the_drop_spot_is_steady_while_the_mouse_moves_slowly() {
+        let mut dock = dock_with(&["a", "b", "c", "d"], &[]);
+        let (x0, y0) = icon_center(&dock, 0);
+        dock.begin_drag(0, x0, y0);
+        let mut slots = vec![];
+        let mut x = x0;
+        while x < x0 + 4.0 * (ICON + SPACING) {
+            dock.drag_to(x, y0);
+            dock.tick(1.0 / 60.0);
+            if let Some(Slot::Pin(k)) = dock.drag.as_ref().map(|d| d.slot)
+                && slots.last() != Some(&k)
+            {
+                slots.push(k);
+            }
+            x += 1.0;
+        }
+        // Each position once, in order: no flip-flopping.
+        assert_eq!(slots, [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn dragging_a_pin_off_unpins_it_in_a_poof() {
+        let mut dock = dock_with(&["a", "b"], &[]);
+        let (x, y) = icon_center(&dock, 0);
+        let above = dock.bar_origin().1 - DETACH - 10.0;
+        let saved = drag_and_drop(&mut dock, 0, x, above).expect("pins changed");
+        assert_eq!(pin_names(&saved), ["b"]);
+        assert_eq!(dock.drag_icon.as_ref().unwrap().phase, Phase::Poof);
+        assert!(dock.poof.any());
+        // The icon vanishes, the dust settles, then the drag window can close.
+        settle(&mut dock);
+        assert!(dock.drag_icon.is_none());
+        dock.update(&tracker(&[])); // the shrunk-away icon is dropped
+        assert_eq!(ids(&dock), [r"c:\b.exe"]);
+        let _ = y;
+    }
+
+    #[test]
+    fn coming_back_onto_the_dock_doesnt_unpin() {
+        let mut dock = dock_with(&["a", "b"], &[]);
+        let (x, y) = icon_center(&dock, 0);
+        let (x0, y0) = (x, y);
+        dock.begin_drag(0, x0, y0);
+        dock.drag_to(x, dock.bar_origin().1 - DETACH - 10.0);
+        assert_eq!(dock.drag.as_ref().unwrap().slot, Slot::Off);
+        dock.tick(0.1);
+        assert!(
+            dock.drag_icon.as_ref().unwrap().opacity.value() < 0.9,
+            "see-through"
+        );
+        dock.drag_to(x, y);
+        assert_eq!(dock.drag.as_ref().unwrap().slot, Slot::Pin(0));
+        assert!(
+            dock.end_drag().is_none(),
+            "back where it was: nothing to save"
+        );
+    }
+
+    #[test]
+    fn unpinning_a_running_app_keeps_its_icon() {
+        let mut dock = dock_with(&["a", "b"], &["a"]);
+        let (x, _) = icon_center(&dock, 0);
+        let above = dock.bar_origin().1 - DETACH - 10.0;
+        let saved = drag_and_drop(&mut dock, 0, x, above);
+        assert_eq!(pin_names(&saved.unwrap()), ["b"]);
+        // Still open, so it's now a running app after the pins, growing back in.
+        assert_eq!(ids(&dock), [r"c:\b.exe", r"c:\a.exe"]);
+        assert!(dock.groups[1].pin.is_none() && !dock.groups[1].leaving);
+        settle(&mut dock);
+        assert_eq!(dock.groups[1].presence(), 1.0);
+    }
+
+    #[test]
+    fn dropping_a_running_app_among_the_pins_pins_it() {
+        let mut dock = dock_with(&["a", "b"], &["x"]);
+        let (bx, by) = icon_center(&dock, 1);
+        // Onto b's left half: pinned before b.
+        let saved = drag_and_drop(&mut dock, 2, bx - 4.0, by).expect("pinned");
+        assert_eq!(pin_names(&saved), ["a", "x", "b"]);
+        assert_eq!(saved[1].exe, r"c:\x.exe");
+        assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\x.exe", r"c:\b.exe"]);
+        assert!(dock.groups[1].pin.is_some());
+        assert_eq!(
+            dock.groups[1].windows.len(),
+            1,
+            "its window still belongs to it"
+        );
+    }
+
+    #[test]
+    fn a_small_drag_of_a_running_app_changes_nothing() {
+        let mut dock = dock_with(&["a"], &["x"]);
+        let (x, y) = icon_center(&dock, 1);
+        assert!(drag_and_drop(&mut dock, 1, x - 3.0, y - 3.0).is_none());
+        // And dragging it off the dock doesn't remove it either.
+        assert!(drag_and_drop(&mut dock, 1, x, y - 200.0).is_none());
+        assert_eq!(dock.drag_icon.as_ref().unwrap().phase, Phase::Land);
+        assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\x.exe"]);
+    }
+
+    #[test]
+    fn window_changes_mid_drag_keep_the_gap() {
+        let mut dock = dock_with(&["a", "b", "c"], &[]);
+        let (x0, y0) = icon_center(&dock, 0);
+        dock.begin_drag(0, x0, y0);
+        let (cx, _) = icon_center(&dock, 2);
+        dock.drag_to(cx + 10.0, y0);
+        assert_eq!(ids(&dock)[2], r"c:\a.exe");
+        dock.update(&tracker(&["b", "z"])); // apps open while dragging
+        assert_eq!(
+            ids(&dock),
+            [r"c:\b.exe", r"c:\c.exe", r"c:\a.exe", r"c:\z.exe"]
+        );
+        let saved = dock.end_drag().unwrap();
+        assert_eq!(pin_names(&saved), ["b", "c", "a"]);
+    }
+
+    #[test]
+    fn a_cancelled_drag_puts_the_icon_back() {
+        let mut dock = dock_with(&["a", "b", "c"], &[]);
+        let (x0, y0) = icon_center(&dock, 0);
+        dock.begin_drag(0, x0, y0);
+        let (cx, _) = icon_center(&dock, 2);
+        dock.drag_to(cx + 10.0, y0);
+        dock.cancel_drag();
+        assert!(dock.drag.is_none());
+        assert_eq!(pin_names(&dock.pins), ["a", "b", "c"]);
+        assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\b.exe", r"c:\c.exe"]);
+    }
+
+    #[test]
+    fn the_landing_icon_flies_to_its_slot() {
+        let mut dock = dock_with(&["a", "b"], &[]);
+        let (bx, by) = icon_center(&dock, 1);
+        drag_and_drop(&mut dock, 0, bx + 10.0, by - 30.0);
+        // Now hidden in the dock (the drag window shows it) until it arrives.
+        let view = dock.ghost_view().unwrap();
+        assert!(view.y < by - 20.0, "starts where it was dropped");
+        let mut frames = 0;
+        while dock.drag_icon.is_some() {
+            dock.tick(1.0 / 60.0);
+            frames += 1;
+            assert!(frames < 60, "never landed");
+        }
+        assert!(dock.ghost_view().is_none());
+        assert!(frames > 8, "a visible flight, {frames} frames");
+    }
+
+    #[test]
+    fn the_whole_window_takes_the_mouse_while_dragging() {
+        let mut dock = dock_with(&["a", "b"], &[]);
+        let (x0, y0) = icon_center(&dock, 0);
+        dock.begin_drag(0, x0, y0);
+        let hot = dock.hot_rect();
+        assert_eq!((hot.top, hot.bottom), (0.0, HEADROOM + BAR_HEIGHT));
+        assert_eq!((hot.left, hot.right), (0.0, 1000.0));
+        dock.end_drag();
+        settle(&mut dock);
+        assert!(dock.hot_rect().left > 0.0, "back to the bar");
     }
 }

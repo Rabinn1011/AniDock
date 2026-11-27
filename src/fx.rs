@@ -13,7 +13,7 @@
 //! Memory: a fixed array of puffs made once — nothing is allocated while effects play
 //! (PROJECT_SCOPE §4). When it's full, the oldest puff is reused.
 
-use windows::Win32::Graphics::Direct2D::{D2D1_ELLIPSE, ID2D1DeviceContext, ID2D1SolidColorBrush};
+use windows::Win32::Graphics::Direct2D::{D2D1_ELLIPSE, ID2D1RenderTarget, ID2D1SolidColorBrush};
 use windows_numerics::Vector2;
 
 use crate::render::rgba;
@@ -113,6 +113,36 @@ impl Puffs {
     /// Kick up a puff at (`x`, `y`). `dir` = which way the mouse is going (−1 left, +1 right);
     /// the puff drifts the other way. `size` ≈ 0.7..1.3.
     pub fn spawn(&mut self, x: f32, y: f32, dir: f32, size: f32) {
+        let vx = -dir * self.random(25.0, 55.0) * size;
+        let vy = -self.random(18.0, 34.0);
+        self.spawn_moving(x, y, vx, vy, size);
+    }
+
+    /// The unpin "poof" (2.5): a ring of bigger puffs bursting outwards from (`x`, `y`), the
+    /// icon vanishing in a cloud of dust. Same puffs as the trail, so they merge into one
+    /// outlined cloud.
+    pub fn burst(&mut self, x: f32, y: f32) {
+        const COUNT: usize = 9;
+        for i in 0..COUNT {
+            // Evenly round the circle, jittered so it doesn't look like a clock face.
+            let angle = i as f32 / COUNT as f32 * std::f32::consts::TAU + self.random(-0.25, 0.25);
+            let (sin, cos) = angle.sin_cos();
+            let start = self.random(6.0, 10.0);
+            let speed = self.random(70.0, 120.0);
+            let size = self.random(1.1, 1.5);
+            self.spawn_moving(
+                x + cos * start,
+                y + sin * start,
+                cos * speed,
+                // A little lift: dust rises.
+                sin * speed - 20.0,
+                size,
+            );
+        }
+    }
+
+    /// A puff at (`x`, `y`) drifting at (`vx`, `vy`) px/s (slowed down by drag).
+    fn spawn_moving(&mut self, x: f32, y: f32, vx: f32, vy: f32, size: f32) {
         // A free slot, or else the oldest puff (it's nearly gone anyway).
         let i = (0..CAPACITY)
             .find(|&i| !self.slots[i].alive())
@@ -137,8 +167,8 @@ impl Puffs {
         self.slots[i] = Puff {
             x: x + self.random(-1.5, 1.5),
             y: y + self.random(-1.5, 1.5),
-            vx: -dir * self.random(25.0, 55.0) * size,
-            vy: -self.random(18.0, 34.0),
+            vx,
+            vy,
             age: 0.0,
             size: size * self.random(0.85, 1.1),
             lobes,
@@ -167,8 +197,17 @@ impl Puffs {
         }
     }
 
+    /// Any puffs alive (still to be drawn)?
+    pub fn any(&self) -> bool {
+        self.slots.iter().any(Puff::alive)
+    }
+
     /// Draw the live puffs: every outline first, then every fill on top (see module docs).
-    pub fn paint(&self, dc: &ID2D1DeviceContext, brush: &ID2D1SolidColorBrush) {
+    ///
+    /// Takes any Direct2D render target: the dock's GPU context (an `ID2D1DeviceContext` *is*
+    /// a render target — Rust converts the reference automatically) or the drag window's
+    /// software one (ghost.rs).
+    pub fn paint(&self, dc: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush) {
         let live = || self.slots.iter().filter(|p| p.alive());
         // Each lobe as a circle: (centre x, centre y, radius).
         let circles = |p: &Puff| {
@@ -254,5 +293,19 @@ mod tests {
         assert!(p.scale() > 1.0, "overshoot while popping in");
         p.age = LIFE;
         assert!(p.scale().abs() < 1e-6);
+    }
+
+    #[test]
+    fn burst_spreads_out_all_around() {
+        let mut puffs = Puffs::default();
+        puffs.burst(100.0, 100.0);
+        puffs.step(0.15);
+        let live: Vec<&Puff> = puffs.slots.iter().filter(|p| p.alive()).collect();
+        assert_eq!(live.len(), 9);
+        // Some left, some right, some above, some below the centre.
+        assert!(live.iter().any(|p| p.x < 90.0) && live.iter().any(|p| p.x > 110.0));
+        assert!(live.iter().any(|p| p.y < 90.0) && live.iter().any(|p| p.y > 105.0));
+        while puffs.step(1.0 / 60.0) {}
+        assert!(!puffs.any());
     }
 }

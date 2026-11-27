@@ -40,7 +40,7 @@ in the phase's "Budget check" line.
 - ✅ 2.3 Hover cloud trail: small original manga-style puffs trailing the pointer on horizontal sweeps
   (tiny fixed-capacity puff pool; Phase 6.3 grows it into the full FX core). Fix Discord pin matching first.
 - ✅ 2.4 Launch bounce, window open/close icon animations (theme-neutral)
-- ☐ 2.5 Drag to reorder pinned icons; drag off to unpin
+- ✅ 2.5 Drag to reorder pinned icons; drag off to unpin
 - ☐ 2.6 Right-click menu per icon: pin/unpin, close window(s), new window
 - Budget check: —
 
@@ -283,4 +283,26 @@ Repo stays **private** until this milestone is done.
   hook-triggered re-scans in 20 s of normal use; idle 0.02% CPU. (2) **Unpinned apps "appear with no
   animation"**: the grow-in was done in ~0.25 s (filmstrip confirmed) → split into a critically damped
   slot (`presence`, ~0.45 s, neighbours glide) and a bouncy icon `pop` spring (~15% overshoot).
-
+- 2026-11-27 — 2.5 done (`src/ghost.rs` + drag in `dock.rs`/`main.rs`; `config::save_pins`,
+  `pins::find_shortcut`). Press an icon and move past Windows' drag threshold (SM_CXDRAG) → the mouse is
+  captured and the icon lifts into a **drag window**: a small layered window (UpdateLayeredWindow),
+  drawn by a *software* Direct2D DC render target — no second GPU device; exists only during a drag /
+  landing / poof. A gap opens where it would land; dropped in the dock it flies into its slot. **User
+  decisions:** dragging a running unpinned app into the pins pins it; unpinning a running app keeps it
+  as a running icon; unpin = dust poof (same puffs as the hover trail, `Puffs::burst`). Pins dragged one
+  bar height (48 px) above the bar go see-through = "release to unpin". Drop position is measured
+  against the rest layout *including the gap*, which makes it steady (unit-tested: no flip-flop). A
+  running app counts as "pinned" only left of the spacing after the last pin — its own spot right after
+  them means no change, so a tiny accidental drag never pins. **New general mechanism:** icons that
+  change places in the list *slide* there (per-icon `shift` spring, FLIP: nudge by the jump, spring to
+  0) — applies to every rebuild, not just drags. `update` now keeps the tracker's window list so
+  `rebuild` can re-derive icons on drag moves; window events mid-drag keep the gap. Unpinning keeps the
+  .lnk in the pins folder, so dragging the app back in restores its shortcut/app ID (tested live with
+  File Explorer). Pins made from running apps without a shortcut launch by AUMID first (Store apps'
+  window exe is just ApplicationFrameHost). The pin list save re-parses the file and never overwrites
+  one that doesn't parse. Press now captures the mouse, so a click only counts if released over the
+  dock. Capture lost mid-drag (Alt+Tab etc.) puts the icon back. **Perf found + fixed:** redrawing the
+  drag window every frame pushed drag CPU to 2.9% → skip the redraw when only its position changes
+  (SetWindowPos): drag 1.6–2.3% (one 3.1% outlier in 5 runs; hover sweep 1.6%). RAM 12.1 idle → 13.5–
+  13.9 MB while dragging → ~13 MB after (Direct2D software rasterizer stays loaded). Idle 12.2 + 1.1 MB,
+  0% CPU/GPU, exe 0.71 MB. 34 unit tests.

@@ -1,5 +1,5 @@
 // Kiradock — a magnifying dock replacing the Windows taskbar: pinned + running apps; click to
-// launch / focus / minimize / cycle. The bar reserves the bottom edge, moves the real taskbar
+// launch / focus / minimize / cycle, drag to reorder / pin / unpin. The bar reserves the bottom edge, moves the real taskbar
 // aside, and a panic hook + watchdog process put the taskbar back even if the dock crashes.
 //
 // Flags:  --auto-hide-taskbar  only auto-hide the real taskbar (default: hide it completely)
@@ -19,6 +19,7 @@ mod debug_overlay; // src/debug_overlay.rs
 mod dock; // src/dock.rs
 mod edge_guard; // src/edge_guard.rs
 mod fx; // src/fx.rs
+mod ghost; // src/ghost.rs
 mod icons; // src/icons.rs
 mod pins; // src/pins.rs
 mod render; // src/render.rs
@@ -48,7 +49,9 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+};
 use windows::Win32::UI::Shell::ABN_POSCHANGED;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Result, w};
@@ -73,6 +76,13 @@ thread_local! {
     static TRACKING_MOUSE: Cell<bool> = const { Cell::new(false) };
     /// Icon the left button went down on; the click only counts if it comes up on the same one.
     static PRESSED: Cell<Option<usize>> = const { Cell::new(None) };
+    /// Where it went down (physical px in our window): moving past the drag threshold from
+    /// there turns the press into a drag.
+    static PRESS_AT: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
+    /// An icon is being dragged (we hold the mouse capture).
+    static DRAGGING: Cell<bool> = const { Cell::new(false) };
+    /// The drag window (ghost.rs), while a drag or its landing / poof plays.
+    static GHOST: RefCell<Option<ghost::Ghost>> = const { RefCell::new(None) };
     /// The window region last set (physical px), to skip setting an identical one.
     static LAST_REGION: Cell<Option<RECT>> = const { Cell::new(None) };
     /// Something changed: draw a frame at the next opportunity.
@@ -124,8 +134,9 @@ fn animations_enabled() -> bool {
 /// (Careful in `match`: an unknown name there silently becomes a catch-all variable.)
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
-/// Mouse-message wparam flag: Shift was held (from the SystemServices module, not otherwise
-/// needed).
+/// Mouse-message wparam flags: left button / Shift held (from the SystemServices module, not
+/// otherwise needed).
+const MK_LBUTTON: usize = 0x0001;
 const MK_SHIFT: usize = 0x0004;
 
 /// Posted to ourselves: re-scan the windows (see `on_window_event`).
@@ -471,6 +482,108 @@ fn mouse_x(hwnd: HWND, lparam: LPARAM) -> f32 {
     x_physical * 96.0 / dpi
 }
 
+/// The mouse's y in logical px from our window's top edge (high 16 bits, signed: negative
+/// above the window, which happens while we hold the mouse capture during a drag).
+fn mouse_y(hwnd: HWND, lparam: LPARAM) -> f32 {
+    let y_physical = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+    let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
+    y_physical * 96.0 / dpi
+}
+
+/// The mouse position in physical px, as the message gave it.
+fn mouse_px(lparam: LPARAM) -> (i32, i32) {
+    let x = (lparam.0 & 0xFFFF) as i16 as i32;
+    let y = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+    (x, y)
+}
+
+/// Has the mouse moved far enough from where the button went down to count as a drag?
+/// Windows' own threshold (a few px; the same one Explorer uses), so a slightly shaky click
+/// stays a click.
+fn past_drag_threshold(lparam: LPARAM) -> bool {
+    let ((x, y), (x0, y0)) = (mouse_px(lparam), PRESS_AT.get());
+    let (dx, dy) = unsafe { (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)) };
+    (x - x0).abs() > dx || (y - y0).abs() > dy
+}
+
+/// Pressed on icon `index` and moved: lift it off the dock and open the drag window.
+fn start_drag(hwnd: HWND, index: usize, lparam: LPARAM) {
+    let (x, y) = (mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
+    // `Option<Option<Pixels>>`: outer = did the drag start, inner = does the icon have pixels.
+    let started = DOCK.with(|d| {
+        let mut dock = d.try_borrow_mut().ok()?;
+        dock.begin_drag(index, x, y).then(|| dock.drag_pixels())
+    });
+    let Some(pixels) = started else {
+        return;
+    };
+    PRESSED.set(None); // no click when the button comes up
+    DRAGGING.set(true);
+    if cfg!(debug_assertions) {
+        eprintln!("{} drag icon {index}", log_time());
+    }
+    // Made after the dock borrow ends: creating a window sends messages.
+    match ghost::Ghost::new(pixels.as_ref(), unsafe { GetDpiForWindow(hwnd) }) {
+        Ok(g) => GHOST.with(|cell| *cell.borrow_mut() = Some(g)),
+        Err(e) => eprintln!("drag window failed: {e}"), // the drag still works, unseen
+    }
+    drag_to(hwnd, lparam);
+}
+
+fn drag_to(hwnd: HWND, lparam: LPARAM) {
+    let (x, y) = (mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
+    DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.drag_to(x, y)).ok());
+    request_frame();
+}
+
+/// The button came up (or, `cancelled`, the capture was taken away): drop the icon, save
+/// the pins if they changed, give the mouse back.
+fn finish_drag(hwnd: HWND, cancelled: bool) {
+    DRAGGING.set(false); // first: ReleaseCapture below re-enters with WM_CAPTURECHANGED
+    let pins = DOCK.with(|d| {
+        let mut dock = d.try_borrow_mut().ok()?;
+        if cancelled {
+            dock.cancel_drag();
+            None
+        } else {
+            dock.end_drag()
+        }
+    });
+    if cfg!(debug_assertions) {
+        let what = if cancelled { "cancelled" } else { "dropped" };
+        let saved = pins.as_ref().map_or(0, Vec::len);
+        eprintln!("{} drag {what}; pins saved: {saved}", log_time());
+    }
+    if let Some(pins) = pins {
+        config::save_pins(&pins);
+    }
+    unsafe {
+        let _ = ReleaseCapture();
+    }
+    resync();
+    // Dropped somewhere off the dock: it isn't hovered any more.
+    if !mouse_over(hwnd) {
+        set_pointer(None);
+    }
+    request_frame();
+}
+
+/// Show (or end) the drag window for this frame. Called from `render_frame` with the dock.
+fn update_ghost(dock: &Dock) {
+    let Some(view) = dock.ghost_view() else {
+        return; // `render_frame` drops the window after the dock borrow ends
+    };
+    let (x, y, ..) = LAST_PLACEMENT.get(); // our window's top-left on screen
+    GHOST.with(|g| {
+        if let Ok(mut g) = g.try_borrow_mut()
+            && let Some(ghost) = g.as_mut()
+            && let Err(e) = ghost.show(&view, (x, y))
+        {
+            eprintln!("drag window draw failed: {e}");
+        }
+    });
+}
+
 /// Which icon is under the mouse?
 fn icon_at(hwnd: HWND, lparam: LPARAM) -> Option<usize> {
     let x = mouse_x(hwnd, lparam);
@@ -662,9 +775,17 @@ fn render_frame() {
             // The region clips drawing too, so set it *before* this frame goes on screen:
             // otherwise a growing icon would be cut off for one frame.
             update_region(&dock);
-            Some((renderer.draw_with(|dc, _| dock.paint(dc)), moving))
+            let drawn = renderer.draw_with(|dc, _| dock.paint(dc));
+            update_ghost(&dock);
+            Some((drawn, moving, dock.ghost_view().is_some()))
         })
     });
+    // The lifted icon has landed / poofed: close the drag window (outside the dock borrow —
+    // destroying a window sends messages).
+    if let Some((_, _, false)) = drawn {
+        GHOST.with(|g| g.try_borrow_mut().map(|mut g| g.take()).ok());
+    }
+    let drawn = drawn.map(|(result, moving, _)| (result, moving));
     match drawn {
         Some((Ok(()), moving)) => {
             let was = ANIMATING.replace(moving);
@@ -794,12 +915,29 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if !TRACKING_MOUSE.get() {
                     track_mouse_leave(hwnd);
                 }
+                if DRAGGING.get() {
+                    drag_to(hwnd, lparam);
+                    return LRESULT(0);
+                }
+                // Pressed on an icon and moved (button still down): start dragging it.
+                if let Some(i) = PRESSED.get()
+                    && wparam.0 & MK_LBUTTON != 0
+                    && past_drag_threshold(lparam)
+                {
+                    start_drag(hwnd, i, lparam);
+                    return LRESULT(0);
+                }
                 set_pointer(Some(mouse_x(hwnd, lparam)));
                 LRESULT(0)
             }
             // Also sent when the region shrinks away from under a still mouse.
             WM_MOUSELEAVE => {
                 TRACKING_MOUSE.set(false);
+                // Holding the button (pressed or dragging): we have the mouse captured, so it
+                // hasn't really "left"; the drop decides what happens.
+                if DRAGGING.get() || PRESSED.get().is_some() {
+                    return LRESULT(0);
+                }
                 // Windows also sends this when our window region changes (magnify on/off)
                 // with the mouse still on the dock — seen in 2.4 as bursts of false "left"
                 // events. If the mouse is in fact still over us, keep tracking instead.
@@ -812,20 +950,46 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
-                PRESSED.set(icon_at(hwnd, lparam));
+                let at = icon_at(hwnd, lparam);
+                PRESSED.set(at);
+                if at.is_some() {
+                    PRESS_AT.set(mouse_px(lparam));
+                    // Capture the mouse: we keep getting its moves (and the button-up) even
+                    // outside our window, which dragging off the dock needs.
+                    SetCapture(hwnd);
+                }
+                LRESULT(0)
+            }
+            // Someone took the mouse capture away mid-drag (e.g. a window popping up, or
+            // Alt+Tab): put the icon back.
+            WM_CAPTURECHANGED => {
+                if DRAGGING.get() {
+                    finish_drag(hwnd, true);
+                }
+                PRESSED.set(None);
                 LRESULT(0)
             }
             // Act on release, like the Windows taskbar (lets you change your mind by
             // dragging off the icon before letting go).
             WM_LBUTTONUP => {
+                if DRAGGING.get() {
+                    finish_drag(hwnd, false);
+                    return LRESULT(0);
+                }
+                let pressed = PRESSED.take();
+                if pressed.is_some() {
+                    let _ = ReleaseCapture();
+                }
                 // Decide on fresh facts: re-scan windows and focus first. Focus is otherwise
                 // only re-read on shell events; if one was missed, a stale "this app is
                 // focused" turned a click into minimizing a window that was already behind
                 // another — so the click seemed to do nothing (found in 2.4 with Firefox).
                 resync();
-                let at = icon_at(hwnd, lparam);
+                // With the capture, the button-up arrives wherever the mouse is: it only
+                // counts as a click on the dock itself, on the icon it went down on.
+                let at = icon_at(hwnd, lparam).filter(|_| mouse_over(hwnd));
                 if let Some(i) = at
-                    && PRESSED.take() == Some(i)
+                    && pressed == Some(i)
                 {
                     // Shift+click = new instance, as on the Windows taskbar.
                     let shift = wparam.0 & MK_SHIFT != 0;
@@ -860,6 +1024,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // Temporary way to quit until we have a menu.
             WM_RBUTTONUP => {
+                if DRAGGING.get() {
+                    return LRESULT(0);
+                }
                 let _ = DestroyWindow(hwnd);
                 LRESULT(0)
             }

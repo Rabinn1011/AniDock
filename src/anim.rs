@@ -65,6 +65,14 @@ impl Spring {
         self.velocity = 0.0;
     }
 
+    /// Move the value by `delta` without touching the target or speed: the spring then
+    /// carries it back. Used to slide icons whose place in the list changed (see
+    /// `Dock::rebuild`): the icon jumps to its new slot, a nudge puts it back where it was
+    /// drawn, and the spring glides it over.
+    pub fn nudge(&mut self, delta: f32) {
+        self.value += delta;
+    }
+
     pub fn is_moving(&self) -> bool {
         self.value != self.target || self.velocity != 0.0
     }
