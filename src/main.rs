@@ -14,6 +14,7 @@
 
 mod anim; // src/anim.rs
 mod appbar; // src/appbar.rs
+mod autostart; // src/autostart.rs
 mod config; // src/config.rs
 mod corner; // src/corner.rs
 mod debug_overlay; // src/debug_overlay.rs
@@ -43,7 +44,8 @@ use dock::{Change, Dock};
 use render::Renderer;
 use tracker::Tracker;
 use windows::Win32::Foundation::{
-    HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
+    ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_OBJECT_0,
+    WAIT_TIMEOUT, WPARAM,
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Gdi::{
@@ -55,7 +57,9 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::{GetCurrentProcess, INFINITE, TerminateProcess};
+use windows::Win32::System::Threading::{
+    CreateMutexW, GetCurrentProcess, INFINITE, TerminateProcess,
+};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
@@ -208,6 +212,16 @@ fn main() -> Result<()> {
         if let Some(pid) = args.get(i + 1).and_then(|p| p.parse().ok()) {
             watchdog::run(pid);
         }
+        return Ok(());
+    }
+    // One dock at a time (3.6): a second copy would stack a second bar on the edge. A named
+    // mutex is Windows' usual "am I already running?" check — creating one that exists still
+    // succeeds but reports ERROR_ALREADY_EXISTS. Windows frees it when we exit (crash
+    // included), so a stale one can't block the next start. `Local\` = this sign-in session.
+    // The handle is never closed: it has to live as long as the process.
+    let _single = unsafe { CreateMutexW(None, false, w!(r"Local\Kiradock.Dock")) };
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        println!("Kiradock is already running.");
         return Ok(());
     }
     // Default: hide the taskbar completely. Auto-hide alone lets Windows pop the taskbar up
@@ -650,12 +664,15 @@ const CMD_PIN: u32 = 2;
 const CMD_UNPIN: u32 = 3;
 const CMD_CLOSE: u32 = 4;
 const CMD_EXIT: u32 = 100;
+const CMD_BOOT: u32 = 101;
 
 /// The Kiradock menu (like TranslucentTB's tray menu: the dock's own settings; just Exit
 /// for now — "Open at boot", looks per state etc. join it in Phase 3). Opened from our tray
 /// icon, the bar's empty ends, and as a submenu of every icon's menu.
 fn kiradock_menu() -> windows::core::Result<menu::Menu> {
     let m = menu::Menu::new()?;
+    m.check_item(CMD_BOOT, "Open at boot", autostart::enabled());
+    m.separator();
     m.item(CMD_EXIT, "Exit");
     Ok(m)
 }
@@ -723,6 +740,9 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
     drop(menu);
     if cfg!(debug_assertions) {
         eprintln!("{} menu: picked {picked:?}", log_time());
+    }
+    if picked == Some(CMD_BOOT) {
+        autostart::set(!autostart::enabled());
     }
     if picked == Some(CMD_EXIT) {
         unsafe {
@@ -793,6 +813,9 @@ fn show_tray_menu(hwnd: HWND, at: POINT) {
     drop(menu);
     if cfg!(debug_assertions) {
         eprintln!("{} tray menu: picked {picked:?}", log_time());
+    }
+    if picked == Some(CMD_BOOT) {
+        autostart::set(!autostart::enabled());
     }
     if picked == Some(CMD_EXIT) {
         unsafe {

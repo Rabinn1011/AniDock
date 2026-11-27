@@ -30,6 +30,18 @@ impl Menu {
         }
     }
 
+    /// An item with a checkmark when `checked` (an on/off setting).
+    pub fn check_item(&self, id: u32, text: &str, checked: bool) {
+        let flags = if checked {
+            MF_STRING | MF_CHECKED
+        } else {
+            MF_STRING
+        };
+        unsafe {
+            let _ = AppendMenuW(self.0, flags, id as usize, &HSTRING::from(text));
+        }
+    }
+
     pub fn separator(&self) {
         unsafe {
             let _ = AppendMenuW(self.0, MF_SEPARATOR, 0, None);

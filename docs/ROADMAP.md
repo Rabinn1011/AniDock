@@ -59,7 +59,7 @@ in the phase's "Budget check" line.
   ourselves). Then: Kiradock's own tray icon opening the Kiradock menu (TranslucentTB-style), and
   optionally tray icons shown inline in the dock.
 - ✅ 3.5 Fullscreen detection: dock steps aside for games/video (`ABN_FULLSCREENAPP`)
-- ☐ 3.6 Start with Windows toggle ("Open at boot" in the Kiradock menu); single-instance guard
+- ✅ 3.6 Start with Windows toggle ("Open at boot" in the Kiradock menu); single-instance guard
 - ☐ 3.7 Dock look per state (like TranslucentTB's feature set — our own implementation, no GPL code):
   desktop / visible window / maximized window / Start / Search / Task View opened / battery saver,
   each × clear / tinted (colour) / opaque, chosen in the Kiradock menu. Spike first: blur & acrylic
@@ -436,3 +436,12 @@ Repo stays **private** until this milestone is done.
   Tested: borderless window open/close, same-handle resize to fullscreen and back (F11-like), maximized
   window (dock stays); user: real F11 / video / Alt+Tab "works". Budget 14.5 + 1.2 MB, idle CPU 0.06%,
   GPU 0%, exe 0.76 MB. 49 unit tests.
+- 2026-11-27 — 3.6 done. **User decisions:** "Open at boot" = a checkmark in the Kiradock menu, **off by
+  default**, per-user Run key (`src/autostart.rs`; no admin, listed in Task Manager → Startup apps); a second
+  launch **quits quietly**. Registers the running exe (quoted path) — tick it from the release build for
+  daily use. Reads Task Manager's own switch (`Explorer\StartupApproved\Run`, odd first byte = disabled) so
+  the checkmark never lies; ticking in our menu clears an earlier "Disabled". Single instance: named mutex
+  `Local\Kiradock.Dock` checked before the watchdog / taskbar take-over (ERROR_ALREADY_EXISTS → exit 0);
+  `--watchdog` / `--restore-taskbar` skip it. Tested: second copy exits in 45 ms (no second watchdog); user
+  ticked + unticked → Run value written / removed. Budget 14.2 + 1.2 MB, idle CPU 0.04%, GPU 0%, exe
+  0.77 MB. 50 unit tests.

@@ -33,6 +33,8 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_Accessibility",
     # Crash watchdog: wait for the dock process to exit (Phase 1.4)
     "Win32_System_Threading",
+    # Single instance: a named mutex (3.6) — CreateMutexW's signature lives behind this
+    "Win32_Security",
     # Window tracking: cloaked check (Phase 1.5); debug overlay text
     "Win32_Graphics_Dwm",
     "Win32_Graphics_DirectWrite",
