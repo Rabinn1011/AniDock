@@ -53,7 +53,7 @@ in the phase's "Budget check" line.
   Layout (user decision): Win11-like *islands* — Start + Search + apps in the centred dock; clock,
   quick buttons and tray in a bottom-right status island; show-desktop sliver in the very corner.
 - ✅ 3.2 Clock + date (click opens Windows calendar flyout)
-- ☐ 3.3 Quick buttons: volume, network, battery → open Windows' own flyouts
+- ✅ 3.3 Quick buttons: volume, network, battery → open Windows' own flyouts
 - ☐ 3.4 Tray: spike first — does Windows' notification-area overflow flyout open while the taskbar is
   hidden? Yes → overflow button that opens it. No → our own tray host (receive apps' tray icons
   ourselves). Then: Kiradock's own tray icon opening the Kiradock menu (TranslucentTB-style), and
@@ -380,3 +380,18 @@ Repo stays **private** until this milestone is done.
   WM_SETTINGCHANGE (format) and resume from sleep. Hover brightens it (the dock doesn't magnify then);
   click = Win+N (notification center + calendar, what the taskbar clock opens); right-click = Kiradock
   menu. User: "looks clean". Budget 13.2 + 1.1 MB, idle CPU 0.06%, GPU 0%, exe 0.73 MB. 42 unit tests.
+- 2026-11-27 — 3.3 done (`src/quick.rs` + quick group in `status.rs`). **User decisions:** our own icon shapes
+  (Wi-Fi fan with 4 lit steps / Ethernet screen / ×; speaker with 0–3 waves or ×; battery with charge fill,
+  red ≤ 10% unplugged, bolt when plugged), battery **percentage shown** as text. One group like Win11 →
+  Quick Settings (Win+A); clock stays Win+N; separate hover highlights. Event-driven, no polling: power
+  setting notifications (battery %, AC) via WM_POWERBROADCAST; Core Audio COM callbacks written in Rust
+  with `#[implement]` (volume/mute + default-device change; needs `windows-core` as a direct dependency);
+  `NotifyIpInterfaceChange` + `NotifyRouteChange2`; WLAN notifications. Callbacks run on Windows' threads
+  → post one coalesced QUICK_MSG → re-read all (< 1 ms). Internet link = `GetBestInterface(8.8.8.8)` (a
+  routing lookup, nothing sent) → `GetIfEntry2` type; Wi-Fi quality via `WlanQueryInterface`.
+  **Found + fixed:** idle CPU 0.35% (budget fail) — the reported Wi-Fi quality swings 55 ↔ 84 every few
+  seconds and my 25-point steps flipped 3 ↔ 4 bars → a redraw each time; Windows showed full bars → store
+  *bars* with generous edges (20/35/50) and a 5-point margin. **Tried + dropped:** opening the panels via
+  `ms-actioncenter:` links to avoid Quick Settings' keyboard-focus ring on the Wi-Fi tile: the ring stays
+  (Windows draws it whenever the panel isn't opened from its own taskbar button) and links don't toggle —
+  keys do. Budget: 14.1 + 1.2 MB, idle CPU 0.04%, GPU 0%, exe 0.75 MB. 44 unit tests.

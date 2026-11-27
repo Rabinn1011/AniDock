@@ -24,6 +24,7 @@ mod ghost; // src/ghost.rs
 mod icons; // src/icons.rs
 mod menu; // src/menu.rs
 mod pins; // src/pins.rs
+mod quick; // src/quick.rs
 mod render; // src/render.rs
 mod status; // src/status.rs
 mod taskbar; // src/taskbar.rs
@@ -56,8 +57,8 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_LWIN,
-    VK_N, VK_X,
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_A,
+    VK_LWIN, VK_N, VK_X,
 };
 use windows::Win32::UI::Shell::ABN_POSCHANGED;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -76,8 +77,10 @@ thread_local! {
     static DOCK: RefCell<Dock> = RefCell::new(Dock::default());
     /// The status island in the bottom-right corner: clock and date (3.2).
     static STATUS: RefCell<status::Status> = RefCell::new(status::Status::default());
-    /// The left button went down on the status island.
-    static PRESSED_STATUS: Cell<bool> = const { Cell::new(false) };
+    /// The left button went down on this part of the status island.
+    static PRESSED_STATUS: Cell<Option<status::Part>> = const { Cell::new(None) };
+    /// Network / volume / battery watchers for the island's quick icons (3.3).
+    static QUICK: RefCell<Option<quick::Watchers>> = const { RefCell::new(None) };
     /// Guards against re-entering layout: talking to the shell can deliver messages to us
     /// while we're still in the middle of positioning.
     static IN_LAYOUT: Cell<bool> = const { Cell::new(false) };
@@ -330,6 +333,8 @@ fn main() -> Result<()> {
         }
         TRACKER.with(|t| *t.borrow_mut() = Some(tracker));
         tick_clock(hwnd);
+        QUICK.with(|q| *q.borrow_mut() = Some(quick::Watchers::start(hwnd)));
+        refresh_quick();
         #[cfg(debug_assertions)]
         if args.iter().any(|a| a == "--test-panic") {
             SetTimer(Some(hwnd), TEST_PANIC_TIMER, 2000, None);
@@ -765,9 +770,9 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
     request_frame();
 }
 
-/// Is (`x`, `y`) (window coordinates, logical px) on the status island?
-fn on_status(x: f32, y: f32) -> bool {
-    STATUS.with(|s| s.try_borrow().is_ok_and(|s| s.hit(x, y)))
+/// Which part of the status island is at (`x`, `y`) (window coordinates, logical px)?
+fn status_part(x: f32, y: f32) -> Option<status::Part> {
+    STATUS.with(|s| s.try_borrow().ok()?.hit(x, y))
 }
 
 /// Is the mouse on the Start button?
@@ -1071,6 +1076,20 @@ fn update_region(dock: &Dock, status: &status::Status) {
     }
 }
 
+/// Re-read network / volume / battery and redraw the island if they changed.
+fn refresh_quick() {
+    let state = QUICK.with(|q| Some(q.try_borrow_mut().ok()?.as_mut()?.read()));
+    let changed = state.is_some_and(|state| {
+        STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.set_quick(state)))
+    });
+    if cfg!(debug_assertions) {
+        eprintln!("{} quick: {state:?} changed {changed}", log_time());
+    }
+    if changed {
+        request_frame();
+    }
+}
+
 /// Clock: re-read the time (redraw if the text changed) and wake again just after the next
 /// minute turns. Also called when the time, the locale or the power state changed.
 fn tick_clock(hwnd: HWND) {
@@ -1167,8 +1186,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 LRESULT(0)
             }
             WM_POWERBROADCAST => {
-                if wparam.0 as u32 == PBT_APMRESUMEAUTOMATIC {
-                    tick_clock(hwnd);
+                match wparam.0 as u32 {
+                    PBT_APMRESUMEAUTOMATIC => {
+                        tick_clock(hwnd);
+                        refresh_quick();
+                    }
+                    // Battery percentage / plugged in or out (registered in quick.rs).
+                    PBT_POWERSETTINGCHANGE | PBT_APMPOWERSTATUSCHANGE => refresh_quick(),
+                    _ => {}
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
@@ -1191,11 +1216,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 // Over the status island: highlight it, and the dock isn't hovered.
                 let (x, y) = (mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
-                let on_status = on_status(x, y);
-                if STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.set_hover(on_status))) {
+                let part = status_part(x, y);
+                if STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.set_hover(part))) {
                     request_frame();
                 }
-                set_pointer((!on_status).then_some(x));
+                set_pointer(part.is_none().then_some(x));
                 LRESULT(0)
             }
             // Also sent when the region shrinks away from under a still mouse.
@@ -1215,14 +1240,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 PRESSED.set(None);
                 set_pointer(None);
-                if STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.set_hover(false))) {
+                if STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.set_hover(None))) {
                     request_frame();
                 }
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
-                if on_status(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam)) {
-                    PRESSED_STATUS.set(true);
+                if let Some(part) = status_part(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam)) {
+                    PRESSED_STATUS.set(Some(part));
                     return LRESULT(0);
                 }
                 if let Some(keys) = shell_button_at(hwnd, lparam) {
@@ -1256,11 +1281,21 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     finish_drag(hwnd, false);
                     return LRESULT(0);
                 }
-                // The clock: Windows' notification center + calendar (Win+N), which is what
-                // clicking the taskbar's own clock opens.
-                if PRESSED_STATUS.replace(false) {
-                    if on_status(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam)) && mouse_over(hwnd) {
-                        winops::press_keys(&[VK_LWIN, VK_N]);
+                // The status island, as on the taskbar: the clock opens the notification
+                // center + calendar, the Wi-Fi/volume/battery group Quick Settings.
+                //
+                // Win+N / Win+A, which also close them again on a second click. (Tried in 3.3:
+                // their `ms-actioncenter:` links — no toggle, and Quick Settings still showed
+                // its keyboard-focus ring on the Wi-Fi tile: Windows draws that whenever it's
+                // opened other than from its own taskbar button.)
+                if let Some(pressed) = PRESSED_STATUS.take() {
+                    let at = status_part(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
+                    if at == Some(pressed) && mouse_over(hwnd) {
+                        let key = match pressed {
+                            status::Part::Clock => VK_N,
+                            status::Part::Quick => VK_A,
+                        };
+                        winops::press_keys(&[VK_LWIN, key]);
                     }
                     return LRESULT(0);
                 }
@@ -1309,6 +1344,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         winops::perform(action);
                     }
                 }
+                LRESULT(0)
+            }
+            // Network / volume changed (posted from Windows' threads, see quick.rs).
+            quick::QUICK_MSG => {
+                refresh_quick();
                 LRESULT(0)
             }
             RESCAN_MSG => {

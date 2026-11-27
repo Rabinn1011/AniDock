@@ -9,6 +9,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
 # Vector2 (Direct2D points); already part of the `windows` crate family, same locked version.
 windows-numerics = "0.3.1"
+# Needed by `#[implement]` (COM callbacks written in Rust, quick.rs); same locked version.
+windows-core = "0.62.2"
 # Only the Windows API areas we actually use are compiled in (keeps builds fast, binary small).
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
@@ -49,6 +51,14 @@ windows = { version = "0.62.2", features = [
     # Clock: local time + the user's time/date format (Phase 3.2)
     "Win32_Globalization",
     "Win32_System_SystemInformation",
+    # Quick buttons: battery, volume, network + Wi-Fi signal (Phase 3.3)
+    "Win32_System_Power",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_WinSock",
 ] }
 
 # Release builds: smallest + fastest binary. Lightweight is the project's top priority.
