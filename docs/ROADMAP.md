@@ -73,10 +73,10 @@ in the phase's "Budget check" line.
 - ✅ 3.8 Window previews on hover: live thumbnails of an app's windows (DWM thumbnails), click to
   switch (user wants Windows taskbar parity — "don't take away useful features").
 - ✅ 3.9 Jump lists in the right-click menu: recent/pinned files and app tasks.
-- ☐ 3.10 Attention: icon flashes when an app wants attention (theme-neutral now; anime emote in 6.7).
+- ✅ 3.10 Attention: icon flashes when an app wants attention (theme-neutral now; anime emote in 6.7).
   Progress bars on icons only if feasible — apps report progress to the real taskbar; skip if it
-  turns into a headache (user OK'd).
-- Budget check: —
+  turns into a headache (user OK'd). → progress skipped (see Log).
+- Budget check: **16.8–17.7 MB** private WS + **1.2 MB** watchdog, idle CPU 0–0.02%, GPU 0%, exe 0.91 MB ✅ (2026-11-27)
 
 ## Milestone — go public as FOSS (after Phase 3, when v0.1 is a daily driver)
 Repo stays **private** until this milestone is done.
@@ -530,3 +530,15 @@ Repo stays **private** until this milestone is done.
   0.90 MB. 66 unit tests.
 - 2026-11-27 — Follow-up (user): the gap around the bar in its reserved strip went from 4 to 1 logical px
   above and below (tried 0/0 and 0 above/2 below live first): maximized windows now stop just above the bar.
+- 2026-11-27 — 3.10 done. **Spike:** the shell hook sends `HSHELL_FLASH` (0x8006) on every blink "on" and
+  `HSHELL_REDRAW` (6) on every "off"; a counted flash ends on "on" (stays lit); `FLASHW_STOP` sends one
+  `HSHELL_REDRAW` — the same code as a title change. Flash-until-focused (`FLASHW_TIMERNOFG`, Electron's
+  `flashFrame`: Discord, Teams) sends "on" ~once a second forever. **Design (user: amber glow):** an amber
+  backplate behind the icon pulses 3× (1.5 s), then stays softly lit with no frames; the pill turns amber and
+  long. Only the first "on" pulses (like Windows: blink a few times, then stay lit). Ends when that window
+  gets the focus or closes, or when it stops flashing: a redraw with an *unchanged* title, not followed by
+  "on" within 700 ms (`FLASH_OFF_TIMER`) — a retitle like "(1) Discord" keeps it lit. Clicking the icon
+  brings the window that wants attention. Focused windows don't light. **Progress bars skipped:** apps'
+  `ITaskbarList3` progress goes to whatever `Shell_TrayWnd` they find = Explorer's hidden taskbar; reading
+  it means injecting into Explorer or replacing the shell. Budget (Phase 3 check) 16.8–17.7 + 1.2 MB, idle
+  CPU 0–0.02%, GPU 0%, exe 0.91 MB. 69 unit tests.

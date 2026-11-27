@@ -215,6 +215,15 @@ const TASKBAR_FOCUS_GRACE_MS: u32 = 600;
 const SCENE_TIMER: usize = 4;
 /// Timer ID: draws frames while a menu is open (see `settle_for_menu`).
 const MENU_FRAME_TIMER: usize = 5;
+/// Timer ID (3.10): a flashing window went "off" — if it hasn't flashed "on" again by the time
+/// this fires, it stopped flashing (see `Dock::flash_maybe_off`). Windows blinks every
+/// ~530 ms (the caret blink time), so 700 ms is past one blink without feeling laggy.
+const FLASH_OFF_TIMER: usize = 6;
+const FLASH_OFF_MS: u32 = 700;
+
+/// Shell hook codes (wParam of the "SHELLHOOK" message) for flashing (3.10): `HSHELL_FLASH`
+/// = `HSHELL_REDRAW | HSHELL_HIGHBIT` (the `windows` crate only has the parts).
+const HSHELL_FLASH: usize = (HSHELL_REDRAW | HSHELL_HIGHBIT) as usize;
 const SCENE_SETTLE_MS: u32 = 60;
 
 fn main() -> Result<()> {
@@ -1363,6 +1372,32 @@ fn resync() -> bool {
     true
 }
 
+/// A window flashed for attention (3.10): light its icon.
+fn note_flash(window: HWND) {
+    let lit = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.flash(window)));
+    if lit {
+        if cfg!(debug_assertions) {
+            eprintln!("{} attention: flash from {window:?}", log_time());
+        }
+        request_frame();
+    }
+}
+
+/// The shell asked to redraw a window's button: if that window is flashing, this may be the
+/// flash stopping — check again once a blink has had time to come back on (`FLASH_OFF_TIMER`).
+fn note_redraw(host: HWND, window: HWND) {
+    let title = tracker::title(window);
+    let maybe_off = DOCK.with(|d| {
+        d.try_borrow_mut()
+            .is_ok_and(|mut d| d.flash_maybe_off(window, &title))
+    });
+    if maybe_off {
+        unsafe {
+            SetTimer(Some(host), FLASH_OFF_TIMER, FLASH_OFF_MS, None);
+        }
+    }
+}
+
 /// Tell the dock where the mouse is (`None` = it left): drives magnification and hover.
 fn set_pointer(x: Option<f32>) {
     let changed = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.set_pointer(x)));
@@ -1635,10 +1670,36 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // A window was created/destroyed/activated/retitled: re-scan, redraw if changed.
             m if m != 0 && m == SHELL_HOOK.load(Ordering::SeqCst) => {
+                // lParam is the window the event is about.
+                let window = HWND(lparam.0 as *mut _);
+                // "Redraw" may mean a flash stopped — decided against the title from *before*
+                // the re-scan below picks up a new one (3.10).
+                if wparam.0 == HSHELL_REDRAW as usize {
+                    note_redraw(hwnd, window);
+                }
                 // Busy further up the stack (we were re-entered)? Handle this event again
                 // once that's done, rather than panicking on a double borrow.
                 if !resync() {
                     let _ = PostMessageW(Some(hwnd), msg, wparam, lparam);
+                } else if wparam.0 == HSHELL_FLASH {
+                    note_flash(window);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == FLASH_OFF_TIMER => {
+                let _ = KillTimer(Some(hwnd), FLASH_OFF_TIMER);
+                match DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.settle_flash_off())) {
+                    Ok(true) => {
+                        if cfg!(debug_assertions) {
+                            eprintln!("{} attention: flash stopped", log_time());
+                        }
+                        request_frame();
+                    }
+                    Ok(false) => {}
+                    // Busy (re-entered): look again in a moment.
+                    Err(_) => {
+                        SetTimer(Some(hwnd), FLASH_OFF_TIMER, FLASH_OFF_MS, None);
+                    }
                 }
                 LRESULT(0)
             }

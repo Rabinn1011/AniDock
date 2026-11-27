@@ -224,7 +224,7 @@ pub fn is_cloaked(hwnd: HWND) -> bool {
 
 /// Window title. `InternalGetWindowText` never sends a message to the window, so a frozen
 /// app can't freeze us (`GetWindowTextLength` can).
-fn title(hwnd: HWND) -> String {
+pub fn title(hwnd: HWND) -> String {
     let mut buf = [0u16; 512];
     let len = unsafe { InternalGetWindowText(hwnd, &mut buf) } as usize;
     String::from_utf16_lossy(&buf[..len])

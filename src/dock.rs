@@ -96,6 +96,20 @@ const PILL_RUNNING: (u32, f32) = (0xFFFFFF, 0.45);
 pub const PILL_FOCUSED: (u32, f32) = (0x8AB4FF, 1.0);
 const HOVER: (u32, f32) = (0xFFFFFF, 0.10);
 
+/// Attention (3.10): an app flashed its window (`FlashWindowEx` — a new chat message, a
+/// finished download). Its icon gets an amber glow behind it that pulses `ALERT_PULSES` times,
+/// then stays softly lit — no more frames — until that window gets the focus. The pill turns
+/// amber too. Theme-neutral for now; the anime theme adds an emote mark in 6.7.
+const ALERT_GLOW: u32 = 0xFFA31A;
+const ALERT_PILL: (u32, f32) = (0xFFB02E, 1.0);
+/// Glow opacity: resting level once the pulses are over, and the peak of each pulse.
+const ALERT_STEADY: f32 = 0.28;
+const ALERT_PEAK: f32 = 0.70;
+const ALERT_PULSES: f32 = 3.0;
+/// Seconds per pulse (about the pace of Windows' own caption flashing, ~0.53 s per blink).
+const ALERT_PULSE_PERIOD: f32 = 0.5;
+const ALERT_FADE: f32 = 0.15;
+
 /// Hover highlight fade time (seconds).
 const HOVER_FADE: f32 = 0.12;
 /// Spring precision for positions/sizes in logical px: a quarter pixel is invisible at any
@@ -146,6 +160,11 @@ struct AppGroup {
     pill_focus: Spring,
     /// Hover highlight opacity, 0..1.
     hover: Tween,
+    /// Attention (3.10): 1 while one of its windows wants attention. Fades the glow and the
+    /// amber pill in and out.
+    alert: Tween,
+    /// Seconds into the attention pulses; `None` = not pulsing (steady glow, or none).
+    pulse: Option<f32>,
 }
 
 /// What `Dock::update` found changed.
@@ -183,7 +202,23 @@ impl AppGroup {
             pill_width: Spring::snappy(0.0, PX),
             pill_focus: Spring::snappy(0.0, 0.01),
             hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
+            alert: Tween::new(0.0, ALERT_FADE, ease_out_cubic),
+            pulse: None,
         }
+    }
+
+    /// Glow opacity right now (0 = no glow): pulsing, then steady, scaled by the fade.
+    fn glow(&self) -> f32 {
+        let level = match self.pulse {
+            // sin² rises 0 → 1 → 0 once per period: each pulse starts and ends at the
+            // steady level, so the hand-over to the steady glow is seamless.
+            Some(t) => {
+                let s = (std::f32::consts::PI * t / ALERT_PULSE_PERIOD).sin();
+                ALERT_STEADY + (ALERT_PEAK - ALERT_STEADY) * s * s
+            }
+            None => ALERT_STEADY,
+        };
+        level * self.alert.value()
     }
 
     /// Does this window belong to this icon?
@@ -414,6 +449,12 @@ pub struct Dock {
     groups: Vec<AppGroup>,
     /// Index of the group that has the focused window, if any.
     focused: Option<usize>,
+    /// Windows that flashed for attention (3.10), oldest first, until they get the focus or
+    /// stop flashing.
+    attention: Vec<HWND>,
+    /// Of those, the ones whose flash may have stopped (see `flash_maybe_off`), waiting for
+    /// `settle_flash_off`.
+    flash_off: Vec<HWND>,
     /// Index of the icon under the mouse, if any.
     hovered: Option<usize>,
     /// Surface size (logical px): the bar sits bottom-centre in it.
@@ -465,6 +506,8 @@ impl Default for Dock {
             started: false,
             groups: Vec::new(),
             focused: None,
+            attention: Vec::new(),
+            flash_off: Vec::new(),
             hovered: None,
             surface: (0.0, 0.0),
             magnification: 1.0,
@@ -586,6 +629,72 @@ impl Dock {
         }
     }
 
+    /// A window flashed for attention (shell hook `HSHELL_FLASH`, 3.10). Call after the
+    /// window list is up to date. Returns true if the dock needs frames.
+    ///
+    /// Windows sends this on every blink ("on"), and `HSHELL_REDRAW` in between ("off"; spike
+    /// in 3.10): a counted flash ends on "on" and the icon stays lit. Each "on" cancels a
+    /// pending "off". Only the *first* "on" pulses: apps that flash until they're looked at
+    /// (Electron's `flashFrame`: Discord, Teams...) blink about once a second forever, and
+    /// re-pulsing on each would keep the dock drawing all that time. Windows' own taskbar
+    /// does the same — it blinks a few times, then just stays lit.
+    pub fn flash(&mut self, hwnd: HWND) -> bool {
+        self.flash_off.retain(|&h| h != hwnd);
+        // The window in front needs no nudge (apps usually don't flash it anyway).
+        if self.foreground == Some(hwnd) {
+            return false;
+        }
+        let Some(g) = self
+            .groups
+            .iter_mut()
+            .find(|g| !g.leaving && g.windows.contains(&hwnd))
+        else {
+            return false; // not one of ours (a tool window, a window we don't show)
+        };
+        if self.attention.contains(&hwnd) {
+            return false; // still blinking: already lit (and maybe still pulsing)
+        }
+        if g.pulse.is_none() {
+            g.pulse = Some(0.0);
+        }
+        self.attention.push(hwnd);
+        self.set_targets();
+        true
+    }
+
+    /// The shell said "redraw" (`HSHELL_REDRAW`) for `hwnd`, whose title is now `title`. Call
+    /// *before* the window list is refreshed. Returns true if this may be a flash stopping —
+    /// the caller then calls `settle_flash_off` a little later (a blinking window flashes
+    /// "on" again within ~0.53 s, which cancels it).
+    ///
+    /// The same message also means "the title changed" (a chat app showing "(2) Discord"):
+    /// that must not end the attention, so only a redraw with an unchanged title counts.
+    pub fn flash_maybe_off(&mut self, hwnd: HWND, title: &str) -> bool {
+        if !self.attention.contains(&hwnd) || self.flash_off.contains(&hwnd) {
+            return false;
+        }
+        let same_title = self
+            .windows
+            .iter()
+            .any(|w| w.hwnd == hwnd && w.title == title);
+        if same_title {
+            self.flash_off.push(hwnd);
+        }
+        same_title
+    }
+
+    /// Windows that went "off" and didn't flash again stopped flashing (`FLASHW_STOP`, e.g.
+    /// the chat was read on the phone): drop their attention. Returns true if anything changed.
+    pub fn settle_flash_off(&mut self) -> bool {
+        if self.flash_off.is_empty() {
+            return false;
+        }
+        let off = std::mem::take(&mut self.flash_off);
+        self.attention.retain(|h| !off.contains(h));
+        self.set_targets();
+        true
+    }
+
     /// Rebuild the icon list (pins, then running apps) and note which app has focus.
     fn rebuild(&mut self) -> Change {
         // (app, running?) per icon, to tell what kind of change happened.
@@ -662,6 +771,12 @@ impl Dock {
             self.groups[i].last_active = Some(fg);
             Some(i)
         });
+        // Attention ends once the window has the focus (like Windows: clicking it, Alt+Tab,
+        // anything) or is gone.
+        let (windows, fg) = (&self.windows, self.foreground);
+        let wants = |h: &HWND| Some(*h) != fg && windows.iter().any(|w| w.hwnd == *h);
+        self.attention.retain(wants);
+        self.flash_off.retain(wants);
         // A bouncing app has answered once it has a new window, or (apps that reuse their
         // open window, e.g. Shift+click on Discord) once it takes focus.
         let focused = self.focused;
@@ -763,13 +878,19 @@ impl Dock {
             }
             let running = !g.windows.is_empty();
             let focused = self.focused == Some(i);
-            let pill = match (running, focused) {
+            let alert = g.windows.iter().any(|w| self.attention.contains(w));
+            // Wants attention: the long pill (in amber, see `paint`), like a focused app's.
+            let pill = match (running, focused || alert) {
                 (false, _) => 0.0,
                 (true, false) => PILL_RUNNING_WIDTH,
                 (true, true) => PILL_FOCUSED_WIDTH,
             };
             g.pill_width.set_target(pill);
             g.pill_focus.set_target(if focused { 1.0 } else { 0.0 });
+            g.alert.set_target(if alert { 1.0 } else { 0.0 });
+            if !alert {
+                g.pulse = None;
+            }
             if !animate {
                 g.pill_width.snap(pill);
                 g.pill_focus.snap(g.pill_focus.target());
@@ -799,6 +920,15 @@ impl Dock {
             moving |= g.pill_width.step(dt);
             moving |= g.pill_focus.step(dt);
             moving |= g.hover.step(dt);
+            moving |= g.alert.step(dt);
+            if let Some(t) = &mut g.pulse {
+                *t += dt;
+                if *t < ALERT_PULSES * ALERT_PULSE_PERIOD {
+                    moving = true;
+                } else {
+                    g.pulse = None; // steady from here on: no more frames
+                }
+            }
         }
         self.place();
         // Note: the pointer moving isn't an "animation" — each mouse move asks for one frame
@@ -1132,6 +1262,7 @@ impl Dock {
 
     /// The icon at `index` was clicked. Behaves like the Windows taskbar:
     ///  - not running, or `new_instance` (Shift+click) → launch it
+    ///  - a window wants attention → bring that one (3.10)
     ///  - app not focused          → bring back its most recently used window
     ///  - focused, one window      → minimize it
     ///  - focused, several windows → focus the next one (cycle)
@@ -1146,6 +1277,15 @@ impl Dock {
                 return Some(Action::Launch { target, args });
             }
         };
+        // One of its windows wants attention: that's the one you're after (newest first).
+        if let Some(&wants) = self
+            .attention
+            .iter()
+            .rev()
+            .find(|h| group.windows.contains(h))
+        {
+            return Some(Action::Activate(wants));
+        }
         if self.focused != Some(index) {
             return Some(Action::Activate(group.last_active.unwrap_or(first)));
         }
@@ -1621,6 +1761,25 @@ impl Dock {
                     dc.FillRoundedRectangle(&hover, &brush);
                 }
 
+                // Attention glow (3.10): a backplate behind the icon, like Windows' flashing
+                // button. It stays inside the bar (the slot widens as the icon magnifies; a
+                // big icon pokes out of the top), so it never needs a bigger window region.
+                let glow = group.glow();
+                if glow > 0.0 {
+                    brush.SetColor(&rgba(ALERT_GLOW, glow));
+                    let plate = D2D1_ROUNDED_RECT {
+                        rect: at(
+                            x - HOVER_PAD,
+                            ICON_TOP - HOVER_PAD + 2.0,
+                            x + place.size + HOVER_PAD,
+                            BAR_HEIGHT - 3.0,
+                        ),
+                        radiusX: 8.0,
+                        radiusY: 8.0,
+                    };
+                    dc.FillRoundedRectangle(&plate, &brush);
+                }
+
                 if !group.icon_tried {
                     group.icon_tried = true;
                     let shortcut = group.pin.as_ref().and_then(Pin::shortcut_path);
@@ -1645,7 +1804,12 @@ impl Dock {
                 // "running" and "focused". It stays on the bar, centred under the icon.
                 let width = group.pill_width.value();
                 if width > 0.5 {
-                    brush.SetColor(&mix(PILL_RUNNING, PILL_FOCUSED, group.pill_focus.value()));
+                    let color = mix(PILL_RUNNING, PILL_FOCUSED, group.pill_focus.value());
+                    brush.SetColor(&blend(
+                        color,
+                        rgba(ALERT_PILL.0, ALERT_PILL.1),
+                        group.alert.value(),
+                    ));
                     let center_x = x + place.size / 2.0;
                     let pill = D2D1_ROUNDED_RECT {
                         rect: at(
@@ -1766,7 +1930,11 @@ fn search_font() -> Result<IDWriteTextFormat> {
 
 /// Blend two (colour, alpha) pairs: `t` = 0 gives `a`, 1 gives `b`.
 fn mix(a: (u32, f32), b: (u32, f32), t: f32) -> D2D1_COLOR_F {
-    let (ca, cb) = (rgba(a.0, a.1), rgba(b.0, b.1));
+    blend(rgba(a.0, a.1), rgba(b.0, b.1), t)
+}
+
+/// Blend two colours: `t` = 0 gives `ca`, 1 gives `cb`.
+fn blend(ca: D2D1_COLOR_F, cb: D2D1_COLOR_F, t: f32) -> D2D1_COLOR_F {
     let lerp = |x: f32, y: f32| x + (y - x) * t;
     D2D1_COLOR_F {
         r: lerp(ca.r, cb.r),
@@ -2608,5 +2776,74 @@ mod tests {
         assert_eq!(dock.update(&t), Change::Repaint);
         settle(&mut dock);
         assert_eq!(dock.start_pill.value(), 0.0);
+    }
+
+    #[test]
+    fn flashing_window_glows_until_it_gets_the_focus() {
+        let mut dock = Dock::default();
+        let mut t = tracker(&["a", "b"]);
+        dock.update(&t);
+        settle(&mut dock);
+        let b = HWND(2 as *mut _);
+
+        assert!(dock.flash(b));
+        dock.tick(ALERT_PULSE_PERIOD / 2.0); // top of the first pulse
+        assert!(dock.groups[1].glow() > ALERT_STEADY);
+        assert_eq!(dock.groups[0].glow(), 0.0, "only the flashing app");
+        settle(&mut dock); // pulses end: the frames stop...
+        assert!(
+            (dock.groups[1].glow() - ALERT_STEADY).abs() < 1e-4,
+            "...but it stays lit"
+        );
+        assert_eq!(dock.groups[1].pill_width.value(), PILL_FOCUSED_WIDTH);
+        // It keeps blinking (an app flashing until it's looked at): no new pulse, no frames.
+        assert!(!dock.flash(b));
+        assert!(!dock.tick(1.0 / 60.0));
+
+        t.foreground = Some(b);
+        dock.update(&t);
+        settle(&mut dock);
+        assert_eq!(dock.groups[1].glow(), 0.0, "focus ends it");
+        assert!(dock.attention.is_empty());
+
+        // The focused window flashing doesn't light anything.
+        assert!(!dock.flash(b));
+    }
+
+    #[test]
+    fn flash_stops_on_a_redraw_but_not_on_a_retitle() {
+        let mut dock = Dock::default();
+        let mut t = tracker(&["a"]);
+        dock.update(&t);
+        let a = t.windows[0].hwnd;
+        dock.flash(a);
+
+        // Blinking: "off", then "on" again before it settles → still lit.
+        assert!(dock.flash_maybe_off(a, "a"));
+        dock.flash(a);
+        assert!(!dock.settle_flash_off());
+        assert_eq!(dock.attention, [a]);
+
+        // A new title isn't a flash stopping.
+        assert!(!dock.flash_maybe_off(a, "(1) a"));
+        t.windows[0].title = "(1) a".into();
+        dock.update(&t);
+        assert_eq!(dock.attention, [a]);
+
+        // "Off" with nothing after it: FLASHW_STOP.
+        assert!(dock.flash_maybe_off(a, "(1) a"));
+        assert!(dock.settle_flash_off());
+        assert!(dock.attention.is_empty());
+        settle(&mut dock);
+        assert_eq!(dock.groups[0].glow(), 0.0);
+    }
+
+    #[test]
+    fn clicking_brings_the_window_that_wants_attention() {
+        let mut dock = Dock::default();
+        dock.update(&tracker(&["a", "a"])); // one app, two windows (handles 1 and 2)
+        assert!(matches!(dock.click(0, false), Some(Action::Activate(h)) if h.0 as usize == 1));
+        dock.flash(HWND(2 as *mut _));
+        assert!(matches!(dock.click(0, false), Some(Action::Activate(h)) if h.0 as usize == 2));
     }
 }
