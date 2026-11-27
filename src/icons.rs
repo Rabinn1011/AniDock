@@ -14,6 +14,7 @@ use std::ffi::c_void;
 
 use windows::Win32::Foundation::{HWND, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::HSTRING;
@@ -76,7 +77,8 @@ fn from_file(path: &str, size: i32) -> Option<Pixels> {
     }
 }
 
-fn shell_image(item: &IShellItemImageFactory, size: i32) -> Option<Pixels> {
+/// A shell item's icon (jump lists use this too).
+pub fn shell_image(item: &IShellItemImageFactory, size: i32) -> Option<Pixels> {
     unsafe {
         // ICONONLY: the app's icon, never a thumbnail of the file's contents.
         let bitmap = item
@@ -84,6 +86,45 @@ fn shell_image(item: &IShellItemImageFactory, size: i32) -> Option<Pixels> {
             .ok()?;
         let pixels = bitmap_pixels(bitmap);
         let _ = DeleteObject(bitmap.into());
+        pixels
+    }
+}
+
+/// Icon number `index` inside `path` (an .exe, .dll or .ico), `size` px — how shortcuts name
+/// their icon. `%VARIABLES%` in the path are expanded.
+pub fn from_icon_file(path: &str, index: i32, size: i32) -> Option<Pixels> {
+    unsafe {
+        let path = if path.contains('%') {
+            let src = HSTRING::from(path);
+            let mut buf = [0u16; 1024];
+            let n = ExpandEnvironmentStringsW(&src, Some(&mut buf)) as usize;
+            String::from_utf16_lossy(&buf[..n.saturating_sub(1).min(buf.len())])
+        } else {
+            path.to_owned()
+        };
+        let mut icon = HICON::default();
+        // Low word of the size = the large icon's size; we only ask for that one.
+        SHDefExtractIconW(
+            &HSTRING::from(path),
+            index,
+            0,
+            Some(&mut icon),
+            None,
+            size as u32,
+        )
+        .ok()
+        .ok()?;
+        if icon.is_invalid() {
+            return None;
+        }
+        let mut info = ICONINFO::default();
+        let pixels = GetIconInfo(icon, &mut info).ok().and_then(|_| {
+            let pixels = bitmap_pixels(info.hbmColor);
+            let _ = DeleteObject(info.hbmColor.into());
+            let _ = DeleteObject(info.hbmMask.into());
+            pixels
+        });
+        let _ = DestroyIcon(icon); // this one is ours (extracted), unlike a window's
         pixels
     }
 }

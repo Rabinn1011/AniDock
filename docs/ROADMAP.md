@@ -72,7 +72,7 @@ in the phase's "Budget check" line.
     saver, and a look per state.
 - ✅ 3.8 Window previews on hover: live thumbnails of an app's windows (DWM thumbnails), click to
   switch (user wants Windows taskbar parity — "don't take away useful features").
-- ☐ 3.9 Jump lists in the right-click menu: recent/pinned files and app tasks.
+- ✅ 3.9 Jump lists in the right-click menu: recent/pinned files and app tasks.
 - ☐ 3.10 Attention: icon flashes when an app wants attention (theme-neutral now; anime emote in 6.7).
   Progress bars on icons only if feasible — apps report progress to the real taskbar; skip if it
   turns into a headache (user OK'd).
@@ -508,3 +508,23 @@ Repo stays **private** until this milestone is done.
   by look (full on Clear/Acrylic/Mica, ~0 on Tinted, none on Opaque; `Style::halo`). User: "perfect". Also
   found (user): the name "KiraDock" is taken → ROADMAP P.2 rename. Budget 17.5 + 1.2 MB (+3 MB, likely
   Direct2D's effect pipeline for the halo), idle CPU 0.04%, GPU 0%, exe 0.86 MB. 63 unit tests.
+- 2026-11-27 — 3.9 done (`src/jumplist.rs`). **Spike:** the documented `IApplicationDocumentLists` gives an
+  app's Recent / Frequent (Explorer, VS Code; empty for Firefox / Discord). Apps' own lists live in
+  `%APPDATA%\Microsoft\Windows\Recent\CustomDestinations\<hash>.customDestinations-ms`; the hash = CRC-64
+  (reflected, poly 0x92C64265D32139A4, init all ones) of the upper-cased AppUserModelID as UTF-16 — found by
+  matching Explorer's well-known `f01b4d95cf55d32a`, verified on all pins. Format: version 2, categories
+  (custom name + objects / known Recent-Frequent marker / tasks), each ending 0xBABFFBAB; objects = class ID +
+  `IPersistStream` data, which Windows' own ShellLink / ShellItem objects load from a memory stream (they
+  report how far they read). Only those two class IDs are accepted; anything unexpected = no jump list
+  (tests: cut at every byte, bad version, foreign class). **User decisions:** skip *pinned* jump-list items
+  (another undocumented format, pinning would mean writing it); small icons per entry (icon location via
+  `SHDefExtractIconW`, else the item's shell icon; menu item bitmaps freed with the menu). Menu: sections
+  (greyed headings, ≤ 10 entries), Tasks last, then Open / Pin / Close. Entries open via ShellExecute with
+  the link's path or shell location + arguments + folder. Apps keyed by exe path (no AUMID) get none.
+  Read on right-click: 35–100 ms in debug builds. **Fixes (user):** while a menu is open the dock froze
+  mid-animation (magnified, dust hanging) — Windows runs the menu's own message loop, so our frame loop
+  stops; now the hover is released and a 15 ms timer draws until at rest (`settle_for_menu`). Clicking the
+  same icon to close its menu also minimized the app (the click reaches the dock after closing the menu)
+  → that one press is ignored, as on the taskbar. Hover doesn't work while a menu is open (menus capture
+  the mouse; same on the Windows taskbar) — accepted. Budget 17.3 + 1.2 MB, idle CPU 0.07%, GPU 0%, exe
+  0.90 MB. 66 unit tests.

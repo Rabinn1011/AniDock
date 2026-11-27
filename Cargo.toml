@@ -42,6 +42,8 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Com_StructuredStorage", # PROPVARIANT (property values)
     "Win32_System_Variant",
     "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_Shell_Common", # IObjectArray, item ID lists (jump lists, 3.9)
+    "Win32_System_Environment", # %VARIABLES% in jump-list icon paths
     "Win32_Storage_EnhancedStorage",
     "Win32_Storage_Packaging_Appx",
     # Mouse leave tracking for hover (Phase 1.7)

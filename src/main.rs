@@ -24,6 +24,7 @@ mod fullscreen; // src/fullscreen.rs
 mod fx; // src/fx.rs
 mod ghost; // src/ghost.rs
 mod icons; // src/icons.rs
+mod jumplist; // src/jumplist.rs
 mod look; // src/look.rs
 mod menu; // src/menu.rs
 mod pins; // src/pins.rs
@@ -68,8 +69,8 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_A,
-    VK_LWIN, VK_N, VK_X,
+    GetAsyncKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VIRTUAL_KEY, VK_A, VK_LBUTTON, VK_LWIN, VK_N, VK_X,
 };
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -117,6 +118,9 @@ thread_local! {
     static FULLSCREEN: Cell<bool> = const { Cell::new(false) };
     /// The app whose icon is under the mouse (for the hover preview, 3.8).
     static HOVER_APP: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// The click that closed an icon's menu (on that same icon): when it was, so the press
+    /// that follows is ignored (see `show_menu`).
+    static SWALLOW_PRESS: Cell<Option<Instant>> = const { Cell::new(None) };
     /// The window-moved hook, while a "Maximized window" look is set (see `watch_locations`).
     static LOCATION_HOOK: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     /// A right-click menu is open (the dock has the focus on purpose).
@@ -208,6 +212,8 @@ const TASKBAR_FOCUS_GRACE_MS: u32 = 600;
 /// Timer ID: windows moved (maybe maximized / restored) — look at the screen once they've
 /// settled. Every move restarts it, so a burst of moves costs one check.
 const SCENE_TIMER: usize = 4;
+/// Timer ID: draws frames while a menu is open (see `settle_for_menu`).
+const MENU_FRAME_TIMER: usize = 5;
 const SCENE_SETTLE_MS: u32 = 60;
 
 fn main() -> Result<()> {
@@ -688,6 +694,8 @@ const CMD_UNPIN: u32 = 3;
 const CMD_CLOSE: u32 = 4;
 const CMD_EXIT: u32 = 100;
 const CMD_BOOT: u32 = 101;
+/// Jump-list entry number i (3.9) is CMD_JUMP + i.
+const CMD_JUMP: u32 = 1000;
 /// Appearance → Desktop → look number i is CMD_LOOK + i.
 const CMD_LOOK: u32 = 200;
 /// Appearance → state s (in `State::MENU` order) → CMD_STATE_LOOK + 10·s, + 0 = Don't change,
@@ -698,9 +706,9 @@ const CMD_STATE_LOOK: u32 = 300;
 /// for now — "Open at boot", looks per state etc. join it in Phase 3). Opened from our tray
 /// icon, the bar's empty ends, and as a submenu of every icon's menu.
 fn kiradock_menu() -> windows::core::Result<menu::Menu> {
-    let m = menu::Menu::new()?;
+    let mut m = menu::Menu::new()?;
     // Appearance: the desktop's look is the base; every state can have its own (3.7b).
-    let appearance = menu::Menu::new()?;
+    let mut appearance = menu::Menu::new()?;
     let desktop = menu::Menu::new()?;
     for (i, look) in look::Look::ALL.into_iter().enumerate() {
         desktop.check_item(CMD_LOOK + i as u32, look.label(), look == look::chosen());
@@ -756,9 +764,27 @@ fn kiradock_command(picked: Option<u32>) {
     }
 }
 
-/// The menu for one icon: launch, pin/unpin, close, then the Kiradock submenu.
-fn icon_menu(facts: &dock::MenuFacts) -> windows::core::Result<menu::Menu> {
-    let m = menu::Menu::new()?;
+/// The menu for one icon: its jump list (3.9), launch, pin/unpin, close, then the Kiradock
+/// submenu.
+fn icon_menu(
+    facts: &dock::MenuFacts,
+    jump: Option<&jumplist::JumpList>,
+) -> windows::core::Result<menu::Menu> {
+    let mut m = menu::Menu::new()?;
+    if let Some(jump) = jump.filter(|j| !j.sections.is_empty()) {
+        let mut id = CMD_JUMP;
+        for (n, section) in jump.sections.iter().enumerate() {
+            if n > 0 {
+                m.separator();
+            }
+            m.heading(&section.name);
+            for entry in &section.entries {
+                m.icon_item(id, &entry.title, entry.icon.as_ref());
+                id += 1;
+            }
+        }
+        m.separator();
+    }
     let running = !facts.windows.is_empty();
     if facts.can_launch {
         m.item(CMD_LAUNCH, if running { "New window" } else { "Open" });
@@ -788,8 +814,23 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
     resync();
     let facts =
         icon_at(hwnd, lparam).and_then(|i| DOCK.with(|d| d.try_borrow().ok()?.menu_facts(i)));
+    // Its jump list (3.9), read now (a few ms; nothing kept afterwards). Apps without an
+    // AppUserModelID (keyed by exe path) have none we can find.
+    let jump = facts
+        .as_ref()
+        .filter(|f| !tracker::is_path_id(&f.app_id))
+        .map(|f| {
+            let started = Instant::now();
+            let dpi = unsafe { GetDpiForWindow(hwnd) };
+            let jump = jumplist::load(&f.app_id, menu::icon_size(dpi));
+            if cfg!(debug_assertions) {
+                let n = jump.entries().count();
+                eprintln!("jump list: {n} entries in {:?}", started.elapsed());
+            }
+            jump
+        });
     let built = match &facts {
-        Some(facts) => icon_menu(facts),
+        Some(facts) => icon_menu(facts, jump.as_ref()),
         None => kiradock_menu(),
     };
     let Ok(menu) = built else {
@@ -815,10 +856,30 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
     // it back afterwards.
     let previous = unsafe { GetForegroundWindow() };
     MENU_OPEN.set(true);
+    settle_for_menu(hwnd);
     let picked = menu.show(hwnd, at);
+    menu_closed(hwnd);
     drop(menu);
     if cfg!(debug_assertions) {
         eprintln!("{} menu: picked {picked:?}", log_time());
+    }
+    // Closed by clicking the same icon again? A click outside a menu closes it *and* still
+    // reaches the window under the mouse — here that click would minimize the app (user,
+    // 3.9). On the Windows taskbar it only closes the jump list, so: ignore that one press.
+    if picked.is_none()
+        && let Some(f) = &facts
+        && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0
+    {
+        let mut pos = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut pos) };
+        let x = (pos.x - ox) as f32 / scale;
+        let same = DOCK.with(|d| {
+            let d = d.try_borrow().ok()?;
+            Some(d.hit_test(x)? == d.index_of(&f.app_id)?)
+        });
+        if same == Some(true) && mouse_over(hwnd) {
+            SWALLOW_PRESS.set(Some(Instant::now()));
+        }
     }
     kiradock_command(picked);
     if picked == Some(CMD_EXIT) {
@@ -835,6 +896,13 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
     };
     give_focus_back(hwnd, previous, closing);
     MENU_OPEN.set(false);
+    // A jump-list entry: open it (no dock icon needed for that).
+    if let Some(entry) = picked
+        .and_then(|cmd| cmd.checked_sub(CMD_JUMP))
+        .and_then(|i| jump.as_ref()?.entries().nth(i as usize))
+    {
+        winops::launch_in(&entry.target, &entry.args, &entry.dir);
+    }
     // The menu ran its own message loop: the icon list may have changed. Find it again.
     let index = facts
         .as_ref()
@@ -878,6 +946,32 @@ fn show_menu(hwnd: HWND, lparam: LPARAM) {
     request_frame();
 }
 
+/// A menu is about to open. While it's open, Windows runs the menu's own message loop, not
+/// ours, so our frame loop stops and any animation would freeze mid-way — the dock stayed
+/// magnified with dust hanging under it (user, 3.9). So: let go of the hover (icons shrink
+/// back, as when the mouse leaves; the Windows taskbar also settles while its jump list is
+/// open), and draw frames from a timer — timers still arrive inside the menu's loop — until
+/// everything is at rest. Then the timer stops itself.
+fn settle_for_menu(hwnd: HWND) {
+    set_pointer(None);
+    let changed = STATUS.with(|s| {
+        s.try_borrow_mut()
+            .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
+    });
+    if changed {
+        request_frame();
+    }
+    // About once per screen refresh; Present waits for the refresh anyway.
+    unsafe { SetTimer(Some(hwnd), MENU_FRAME_TIMER, 15, None) };
+}
+
+/// The menu closed: our own loop draws again.
+fn menu_closed(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), MENU_FRAME_TIMER);
+    }
+}
+
 /// Our tray icon was clicked: the Kiradock menu, opening upwards from the icon.
 fn show_tray_menu(hwnd: HWND, at: POINT) {
     let Ok(menu) = kiradock_menu() else {
@@ -886,7 +980,9 @@ fn show_tray_menu(hwnd: HWND, at: POINT) {
     // Windows lets the owner of a clicked tray icon take the focus, which the menu needs.
     let previous = unsafe { GetForegroundWindow() };
     MENU_OPEN.set(true);
+    settle_for_menu(hwnd);
     let picked = menu.show(hwnd, at);
+    menu_closed(hwnd);
     drop(menu);
     if cfg!(debug_assertions) {
         eprintln!("{} tray menu: picked {picked:?}", log_time());
@@ -1577,6 +1673,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 LRESULT(0)
             }
+            // A menu is open (see `settle_for_menu`): draw while something moves.
+            WM_TIMER if wparam.0 == MENU_FRAME_TIMER => {
+                if NEEDS_FRAME.get() || ANIMATING.get() {
+                    render_frame();
+                } else {
+                    let _ = KillTimer(Some(hwnd), MENU_FRAME_TIMER);
+                }
+                LRESULT(0)
+            }
             WM_TIMER if wparam.0 == SCENE_TIMER => {
                 let _ = KillTimer(Some(hwnd), SCENE_TIMER);
                 update_scene();
@@ -1669,6 +1774,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             WM_LBUTTONDOWN => {
                 preview::hide(); // a click on the dock closes the preview, as on the taskbar
+                // The click that just closed this icon's menu (see `show_menu`): not a click.
+                if SWALLOW_PRESS
+                    .take()
+                    .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+                {
+                    return LRESULT(0);
+                }
                 if let Some(part) = status_part(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam)) {
                     PRESSED_STATUS.set(Some(part));
                     TRAY_WAS_OPEN.set(tray::flyout_open());
