@@ -58,7 +58,7 @@ in the phase's "Budget check" line.
   hidden? Yes → overflow button that opens it. No → our own tray host (receive apps' tray icons
   ourselves). Then: Kiradock's own tray icon opening the Kiradock menu (TranslucentTB-style), and
   optionally tray icons shown inline in the dock.
-- ☐ 3.5 Fullscreen detection: dock steps aside for games/video (`ABN_FULLSCREENAPP`)
+- ✅ 3.5 Fullscreen detection: dock steps aside for games/video (`ABN_FULLSCREENAPP`)
 - ☐ 3.6 Start with Windows toggle ("Open at boot" in the Kiradock menu); single-instance guard
 - ☐ 3.7 Dock look per state (like TranslucentTB's feature set — our own implementation, no GPL code):
   desktop / visible window / maximized window / Start / Search / Task View opened / battery saver,
@@ -425,3 +425,14 @@ Repo stays **private** until this milestone is done.
   window is visible, uncloaked and on a monitor (re-checks every 600 ms). User: "everything looks good";
   sparkle looks like an AI-assistant glyph → redesign before going public (P.1b). Budget 13.8 + 1.2 MB,
   idle CPU 0%, GPU 0%, exe 0.76 MB. 48 unit tests.
+- 2026-11-27 — 3.5 done (`src/fullscreen.rs`): the dock **and the show-desktop corner hide** while a fullscreen
+  app is in front on the dock's monitor, and come back on top when it leaves. Rule (ours, not Windows'):
+  the foreground window covers the whole monitor (a maximized window stops at the work area, so it
+  doesn't), isn't ours and isn't Explorer's (desktop, Task View, Alt+Tab). `ABN_FULLSCREENAPP` is only a
+  nudge to re-check — with the taskbar hidden, a dock that wrongly stays hidden would strand the user, so
+  every focus change re-evaluates (Alt+Tab / Windows key always bring it back). Checked at the end of
+  every re-scan (foreground events, shell hook — whose fullscreen-activated message fired before
+  ABN_FULLSCREENAPP in every test, even on a pure resize). Corner layouts stay hidden while aside.
+  Tested: borderless window open/close, same-handle resize to fullscreen and back (F11-like), maximized
+  window (dock stays); user: real F11 / video / Alt+Tab "works". Budget 14.5 + 1.2 MB, idle CPU 0.06%,
+  GPU 0%, exe 0.76 MB. 49 unit tests.

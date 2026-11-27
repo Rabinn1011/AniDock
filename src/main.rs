@@ -19,6 +19,7 @@ mod corner; // src/corner.rs
 mod debug_overlay; // src/debug_overlay.rs
 mod dock; // src/dock.rs
 mod edge_guard; // src/edge_guard.rs
+mod fullscreen; // src/fullscreen.rs
 mod fx; // src/fx.rs
 mod ghost; // src/ghost.rs
 mod icons; // src/icons.rs
@@ -63,7 +64,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_A,
     VK_LWIN, VK_N, VK_X,
 };
-use windows::Win32::UI::Shell::ABN_POSCHANGED;
+use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Result, w};
 
@@ -105,6 +106,8 @@ thread_local! {
     static PRESS_AT: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     /// An icon is being dragged (we hold the mouse capture).
     static DRAGGING: Cell<bool> = const { Cell::new(false) };
+    /// A fullscreen app is in front: the dock is hidden (3.5).
+    static FULLSCREEN: Cell<bool> = const { Cell::new(false) };
     /// A right-click menu is open (the dock has the focus on purpose).
     static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
     /// The drag window (ghost.rs), while a drag or its landing / poof plays.
@@ -979,6 +982,38 @@ fn is_taskbar(hwnd: HWND) -> bool {
     class == "Shell_TrayWnd" || class == "Shell_SecondaryTrayWnd"
 }
 
+/// Step aside while a fullscreen app is in front on our monitor (hide the dock and the
+/// show-desktop corner, like the Windows taskbar), and come back when it isn't. Hidden windows
+/// draw nothing, so a game pays nothing for us.
+fn check_fullscreen(hwnd: HWND) {
+    let now = fullscreen::in_front(hwnd);
+    if FULLSCREEN.replace(now) == now {
+        return;
+    }
+    if cfg!(debug_assertions) {
+        let what = if now {
+            "in front: hiding"
+        } else {
+            "gone: showing"
+        };
+        eprintln!("{} fullscreen app {what}", log_time());
+    }
+    corner::step_aside(now);
+    unsafe {
+        if now {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            // A hidden window gets no WM_MOUSELEAVE: drop the hover by hand.
+            set_pointer(None);
+            STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_hover(None)).ok());
+        } else {
+            // Back on top: the fullscreen app may have been topmost too.
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            request_frame();
+        }
+    }
+}
+
 /// Is one of the taskbar's own popups showing, e.g. the Win+X menu? On Windows 11 these are
 /// XAML popup windows of Explorer's (`Xaml_WindowedPopupClass`, see 3.1); a closed one is
 /// hidden or cloaked, and a just-opening one sits off-screen for a moment.
@@ -1041,6 +1076,8 @@ fn resync() -> bool {
         debug_overlay::update(tracker);
         DOCK.with(|d| d.borrow_mut().update(tracker))
     });
+    // Focus changes come through here: has a fullscreen app come to the front, or left it?
+    check_fullscreen(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _));
     // The window doesn't change size with the icons (it spans the monitor), so a different
     // set of apps is just a redraw (which also updates the region).
     if change != Change::None {
@@ -1216,8 +1253,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // The shell says something changed on our edge (e.g. the taskbar moved/resized).
             appbar::CALLBACK_MSG => {
-                if wparam.0 as u32 == ABN_POSCHANGED {
-                    relayout(hwnd, GetDpiForWindow(hwnd));
+                match wparam.0 as u32 {
+                    ABN_POSCHANGED => {
+                        relayout(hwnd, GetDpiForWindow(hwnd));
+                    }
+                    // A fullscreen app opened or closed (lparam = which). Only a nudge: we
+                    // check for ourselves (see fullscreen.rs).
+                    ABN_FULLSCREENAPP => {
+                        if cfg!(debug_assertions) {
+                            eprintln!("{} ABN_FULLSCREENAPP {}", log_time(), lparam.0);
+                        }
+                        check_fullscreen(hwnd);
+                    }
+                    _ => {}
                 }
                 LRESULT(0)
             }

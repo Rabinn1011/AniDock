@@ -35,6 +35,8 @@ thread_local! {
     static CORNER: Cell<Option<HWND>> = const { Cell::new(None) };
     static BAR: Cell<Option<HWND>> = const { Cell::new(None) };
     static HOVER: Cell<bool> = const { Cell::new(false) };
+    /// Hidden while a fullscreen app is in front (3.5); layouts then leave it hidden.
+    static ASIDE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Create the (still hidden) corner window. `bar` = the dock window (closing the corner is
@@ -79,6 +81,11 @@ pub fn create(bar: HWND) -> Result<()> {
 /// Cover `rect` (physical px) and stay on top. Called on every layout.
 pub fn place(rect: RECT) {
     if let Some(hwnd) = CORNER.get() {
+        let show = if ASIDE.get() {
+            SET_WINDOW_POS_FLAGS(0)
+        } else {
+            SWP_SHOWWINDOW
+        };
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
@@ -87,8 +94,26 @@ pub fn place(rect: RECT) {
                 rect.top,
                 rect.right - rect.left,
                 rect.bottom - rect.top,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOACTIVATE | show,
             );
+        }
+    }
+}
+
+/// Hide the corner while a fullscreen app is in front (`true`), show it again after.
+pub fn step_aside(aside: bool) {
+    ASIDE.set(aside);
+    if let Some(hwnd) = CORNER.get() {
+        HOVER.set(false);
+        unsafe {
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), IDLE_ALPHA, LWA_ALPHA);
+            if aside {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            } else {
+                // Back on top: the fullscreen app may have been topmost too.
+                let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+                let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            }
         }
     }
 }
