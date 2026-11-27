@@ -275,4 +275,12 @@ Repo stays **private** until this milestone is done.
   any message taking > 50 ms. **Open:** user saw a Firefox click do nothing *and no hover magnification*
   (dock not receiving the mouse?) — not reproduced; two docks were running at times. Budget: 11.7 + 1.2 MB,
   idle 0.04% CPU / 0% GPU, sweep 1.7%.
+- 2026-11-27 — 2.4 follow-ups from the user's testing: (1) **Firefox's pill missing after a cold start**
+  until some unrelated event: windows can become dock-worthy without a shell event — measured Calculator:
+  visible but DWM-*cloaked* for ~250 ms, uncloaks silently. Now out-of-context WinEvent hooks (show,
+  name change, cloak/uncloak; top-level only, own process skipped) request a coalesced re-scan *only*
+  when a window's eligibility disagrees with what's tracked → Calculator's icon 6 ms after uncloak; 0
+  hook-triggered re-scans in 20 s of normal use; idle 0.02% CPU. (2) **Unpinned apps "appear with no
+  animation"**: the grow-in was done in ~0.25 s (filmstrip confirmed) → split into a critically damped
+  slot (`presence`, ~0.45 s, neighbours glide) and a bouncy icon `pop` spring (~15% overshoot).
 

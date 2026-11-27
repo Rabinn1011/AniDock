@@ -112,6 +112,10 @@ struct AppGroup {
     /// in when an app opens, shrinks out when it closes, and the neighbours slide to make (or
     /// close) the room. Icon positions and the bar's width all follow from these.
     presence: Spring,
+    /// The icon's own size, 0..1 (overshoots past 1 on the way in): makes a new icon *pop*
+    /// into the room `presence` opens. Separate from `presence` so the slot (and with it the
+    /// neighbours) glides without wobbling while only the icon springs.
+    pop: Spring,
     /// Indicator pill width; 0 = no pill (app not running).
     pill_width: Spring,
     /// Pill colour blend: 0 = "running" colour, 1 = "focused" colour.
@@ -142,9 +146,12 @@ impl AppGroup {
             icon_tried: false,
             leaving: false,
             bounce: None,
-            // "Gentle" overshoots a little: a new icon pops in slightly too big, then settles.
-            // 0.005 of a slot ≈ 0.2 px.
-            presence: Spring::gentle(0.0, 0.005),
+            // Critically damped: the gap opens/closes smoothly in ~0.45 s, neighbours don't
+            // wobble. 0.005 of a slot ≈ 0.2 px. (2.4's first version used one quicker spring
+            // for both — the user didn't notice any animation.)
+            presence: Spring::new(0.0, 120.0, 1.0, 0.005),
+            // Bouncy: overshoots ~15% before settling, a visible "pop".
+            pop: Spring::new(0.0, 170.0, 0.5, 0.005),
             pill_width: Spring::snappy(0.0, PX),
             pill_focus: Spring::snappy(0.0, 0.01),
             hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
@@ -205,6 +212,8 @@ struct Place {
     size: f32,
     /// Launch bounce: how far the icon is lifted off its resting spot.
     lift: f32,
+    /// Pop-in scale of the icon itself (the slot is `size` wide regardless).
+    pop: f32,
 }
 
 impl Place {
@@ -214,8 +223,16 @@ impl Place {
         ICON_TOP + ICON - self.lift
     }
 
+    /// The icon as drawn: `size × pop`, centred on its slot, standing on `bottom`.
+    fn drawn(&self) -> (f32, f32, f32, f32) {
+        let w = self.size * self.pop;
+        let left = self.left + (self.size - w) / 2.0;
+        (left, self.bottom() - w, left + w, self.bottom())
+    }
+
+    #[cfg(test)] // only the tests need it on its own
     fn top(&self) -> f32 {
-        self.bottom() - self.size
+        self.drawn().1
     }
 }
 
@@ -499,9 +516,12 @@ impl Dock {
         self.started = true;
         for (i, g) in self.groups.iter_mut().enumerate() {
             // New icons start at presence 0 (`AppGroup::new`), so they grow in.
-            g.presence.set_target(if g.leaving { 0.0 } else { 1.0 });
+            let target = if g.leaving { 0.0 } else { 1.0 };
+            g.presence.set_target(target);
+            g.pop.set_target(target);
             if !animate {
-                g.presence.snap(g.presence.target());
+                g.presence.snap(target);
+                g.pop.snap(target);
             }
             let running = !g.windows.is_empty();
             let focused = self.focused == Some(i);
@@ -526,6 +546,7 @@ impl Dock {
         let mut moving = self.magnify.step(dt);
         for g in &mut self.groups {
             moving |= g.presence.step(dt);
+            moving |= g.pop.step(dt);
             if let Some(b) = &mut g.bounce {
                 if b.step(dt) {
                     moving = true;
@@ -607,6 +628,7 @@ impl Dock {
                 left: rest_left + extra,
                 size,
                 lift: g.lift(),
+                pop: g.pop.value().max(0.0),
             });
             extra += size - base;
             rest_left += g.presence() * (ICON + SPACING);
@@ -661,8 +683,14 @@ impl Dock {
         } else {
             0.0
         };
+        // An icon popping in overshoots its size for a moment.
+        let pop = self
+            .groups
+            .iter()
+            .map(|g| g.pop.value())
+            .fold(1.0, f32::max);
         // Tallest icon top above the bar's top edge (icons grow up from their bottom).
-        let rise = (ICON * scale + lift - (ICON_TOP + ICON)).max(0.0);
+        let rise = (ICON * scale * pop + lift - (ICON_TOP + ICON)).max(0.0);
         D2D_RECT_F {
             left: ox - spread / 2.0,
             top: oy - rise,
@@ -858,12 +886,10 @@ impl Dock {
                     group.icon = icons::load(&source, fetch_px).and_then(|px| upload(dc, &px).ok());
                 }
                 // Magnified icons push each other apart, so they never overlap.
-                draw_icon(
-                    dc,
-                    &brush,
-                    group,
-                    &at(x, place.top(), x + place.size, place.bottom()),
-                );
+                draw_icon(dc, &brush, group, &{
+                    let (l, t, r, b) = place.drawn();
+                    at(l, t, r, b)
+                });
 
                 // Indicator pill (width 0 = app not running). Width and colour animate between
                 // "running" and "focused". It stays on the bar, centred under the icon.
@@ -1176,6 +1202,28 @@ mod tests {
         assert!(!dock.groups.iter().any(|g| g.leaving));
         settle(&mut dock);
         assert_eq!(dock.groups[1].presence(), 1.0);
+    }
+
+    #[test]
+    fn new_icons_pop_in_visibly() {
+        let mut dock = Dock::default();
+        dock.update(&tracker(&["a"]));
+        dock.update(&tracker(&["a", "b"]));
+        let (mut peak, mut frames_to_full): (f32, Option<i32>) = (0.0, None);
+        for frame in 1..=60 {
+            dock.tick(1.0 / 60.0);
+            let pop = dock.shown[1].pop;
+            peak = peak.max(pop);
+            if frames_to_full.is_none() && pop >= 1.0 {
+                frames_to_full = Some(frame);
+            }
+        }
+        // Long enough to see (the first version was done in ~0.25 s, unnoticed)...
+        assert!(frames_to_full.unwrap() >= 10, "{frames_to_full:?}");
+        // ...with a visible overshoot, and settled after a second.
+        assert!(peak > 1.1 && peak < 1.25, "peak {peak}");
+        settle(&mut dock);
+        assert_eq!(dock.shown[1].pop, 1.0);
     }
 
     #[test]

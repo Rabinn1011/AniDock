@@ -44,6 +44,7 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{GetCurrentProcess, INFINITE, TerminateProcess};
+use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
@@ -80,6 +81,8 @@ thread_local! {
     static ANIMATING: Cell<bool> = const { Cell::new(false) };
     /// When the previous frame was drawn (to know how far to advance animations).
     static LAST_FRAME: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// A RESCAN_MSG is already on its way (many window events coalesce into one re-scan).
+    static RESCAN_PENDING: Cell<bool> = const { Cell::new(false) };
     /// Debug builds: frames drawn in the current burst, and when the burst began.
     static BURST: Cell<(u32, Option<Instant>)> = const { Cell::new((0, None)) };
 }
@@ -124,6 +127,9 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Mouse-message wparam flag: Shift was held (from the SystemServices module, not otherwise
 /// needed).
 const MK_SHIFT: usize = 0x0004;
+
+/// Posted to ourselves: re-scan the windows (see `on_window_event`).
+const RESCAN_MSG: u32 = WM_APP + 5;
 
 /// While a frame is wanted, wait at most this long for the swap chain's "ready" signal
 /// before drawing anyway (see the frame loop).
@@ -257,6 +263,7 @@ fn main() -> Result<()> {
         let config = config::load_or_create();
         SHELL_HOOK.store(tracker::shell_hook_msg(), Ordering::SeqCst);
         let tracker = Tracker::new(hwnd);
+        watch_window_changes();
         DOCK.with(|d| {
             let mut dock = d.borrow_mut();
             dock.set_pins(config.pinned);
@@ -505,6 +512,86 @@ pub fn log_time() -> String {
     )
 }
 
+/// Some windows become dock-worthy *without* a shell-hook event: Store apps start cloaked
+/// (hidden by the compositor) for ~250 ms and uncloak silently; Firefox's cold start shows a
+/// placeholder window before the real one (found in 2.4: Firefox's pill appeared only when
+/// some unrelated event happened). So also watch, system-wide, for windows being shown,
+/// retitled, cloaked or uncloaked — out-of-context WinEvent hooks, delivered to this thread
+/// through the message loop. Not fatal if it fails: shell events still cover most cases.
+fn watch_window_changes() {
+    let events = [
+        (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
+        (EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE),
+        (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
+    ];
+    for (first, last) in events {
+        let hook = unsafe {
+            SetWinEventHook(
+                first,
+                last,
+                None,
+                Some(on_window_event),
+                0, // every process...
+                0, // ...and thread
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            )
+        };
+        if hook.is_invalid() {
+            eprintln!("window event hook 0x{first:04X} failed; some apps may show up late");
+        }
+        // The hooks stay for the life of the process (Windows removes them when we exit).
+    }
+}
+
+/// A window somewhere was shown / retitled / (un)cloaked. These fire a lot (tooltips, menus,
+/// title updates), so only react when it matters: the window now passes the dock's rules but
+/// isn't tracked yet, or is tracked but no longer passes them. Then ask for one re-scan.
+unsafe extern "system" fn on_window_event(
+    _hook: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    id_object: i32,
+    id_child: i32,
+    _thread: u32,
+    _time: u32,
+) {
+    // Whole top-level windows only, not parts inside them (buttons, text, ...).
+    if id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32 {
+        return;
+    }
+    if unsafe { GetAncestor(hwnd, GA_ROOT) } != hwnd {
+        return;
+    }
+    let tracked = TRACKER.with(|t| {
+        let t = t.try_borrow().ok()?;
+        Some(t.as_ref()?.windows.iter().any(|w| w.hwnd == hwnd))
+    });
+    // Busy (None): can't tell, so re-scan to be safe.
+    if tracked != Some(tracker::is_app_window(hwnd)) {
+        if cfg!(debug_assertions) {
+            eprintln!(
+                "{} window event 0x{event:04X} on {:?}: re-scan",
+                log_time(),
+                hwnd.0
+            );
+        }
+        request_rescan();
+    }
+}
+
+/// Ask for a re-scan soon; any number of requests before it runs cost one re-scan.
+fn request_rescan() {
+    if RESCAN_PENDING.replace(true) {
+        return;
+    }
+    let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    unsafe {
+        if PostMessageW(Some(hwnd), RESCAN_MSG, WPARAM(0), LPARAM(0)).is_err() {
+            RESCAN_PENDING.set(false);
+        }
+    }
+}
+
 /// Re-scan the open windows and focus, and update the dock if anything changed (a redraw
 /// follows). Returns false if the tracker or dock was busy further up the stack (we were
 /// re-entered) — the caller may retry later.
@@ -528,6 +615,9 @@ fn resync() -> bool {
     // The window doesn't change size with the icons (it spans the monitor), so a different
     // set of apps is just a redraw (which also updates the region).
     if change != Change::None {
+        if cfg!(debug_assertions) {
+            eprintln!("{} windows changed: {change:?}", log_time());
+        }
         request_frame();
     }
     true
@@ -754,6 +844,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         }
                         winops::perform(action);
                     }
+                }
+                LRESULT(0)
+            }
+            RESCAN_MSG => {
+                RESCAN_PENDING.set(false);
+                if !resync() {
+                    request_rescan(); // busy (re-entered): try again
                 }
                 LRESULT(0)
             }

@@ -46,11 +46,6 @@ impl Spring {
         Self::new(value, 400.0, 1.0, precision)
     }
 
-    /// Softer, with a hint of overshoot: things sliding into place.
-    pub fn gentle(value: f32, precision: f32) -> Self {
-        Self::new(value, 220.0, 0.85, precision)
-    }
-
     pub fn value(&self) -> f32 {
         self.value
     }
@@ -186,7 +181,7 @@ mod tests {
     #[test]
     fn spring_survives_a_long_frame() {
         // One huge dt (e.g. the PC woke from sleep) must not blow up the integrator.
-        let mut s = Spring::gentle(0.0, 0.01);
+        let mut s = Spring::new(0.0, 220.0, 0.85, 0.01); // springy: hardest to keep stable
         s.set_target(50.0);
         s.step(2.0);
         assert!(s.value().is_finite() && (s.value() - 50.0).abs() < 1.0);
