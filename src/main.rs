@@ -76,9 +76,10 @@ use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, Result, w};
 
-/// Gap above and below the bar inside the reserved strip (logical pixels). Bar height and
-/// headroom live in dock.rs.
-const GAP: i32 = 4;
+/// Gap above and below the bar inside the reserved strip (logical pixels): maximized windows
+/// stop just above the bar, and the bar sits just off the screen edge (user tried 4/4, 0/0,
+/// 0/2 and picked 1/1). Bar height and headroom live in dock.rs.
+const GAP: i32 = 1;
 
 // The window procedure is a plain function Windows calls, so it can't receive our state as an
 // argument. Thread-locals are the simple way to share it: only the UI thread touches them.

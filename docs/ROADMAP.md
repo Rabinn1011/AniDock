@@ -528,3 +528,5 @@ Repo stays **private** until this milestone is done.
   → that one press is ignored, as on the taskbar. Hover doesn't work while a menu is open (menus capture
   the mouse; same on the Windows taskbar) — accepted. Budget 17.3 + 1.2 MB, idle CPU 0.07%, GPU 0%, exe
   0.90 MB. 66 unit tests.
+- 2026-11-27 — Follow-up (user): the gap around the bar in its reserved strip went from 4 to 1 logical px
+  above and below (tried 0/0 and 0 above/2 below live first): maximized windows now stop just above the bar.
