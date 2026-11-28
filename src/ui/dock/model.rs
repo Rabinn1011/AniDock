@@ -31,6 +31,14 @@ impl Dock {
     /// Re-derive each section's items from the tiles' order (after a drag or a pin).
     pub(super) fn sections_from_tiles(&mut self) {
         for (s, section) in self.sections.iter_mut().enumerate() {
+            // Items this version can't read have no tile: keep them (at the section's end)
+            // so saving doesn't delete them.
+            let unreadable: Vec<Item> = section
+                .items
+                .iter()
+                .filter(|item| matches!(item, Item::Other(_)))
+                .cloned()
+                .collect();
             section.items = self
                 .tiles
                 .iter()
@@ -41,6 +49,7 @@ impl Dock {
                     (None, None) => None, // a running app: not saved
                 })
                 .collect();
+            section.items.extend(unreadable);
         }
     }
 
@@ -148,6 +157,7 @@ impl Dock {
                         // Reused, a widget keeps its state (e.g. the CPU's last reading).
                         reuse(&id).unwrap_or_else(|| Tile::widget(id, w))
                     }
+                    Item::Other(_) => continue, // unreadable: kept in the config, not shown
                 };
                 tile.section = s;
                 self.tiles.push(tile);

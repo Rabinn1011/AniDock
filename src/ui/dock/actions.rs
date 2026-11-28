@@ -189,7 +189,7 @@ impl Dock {
         for section in &mut self.sections {
             section.items.retain(|item| match item {
                 Item::App(pin) => pin_id(pin) != app_id,
-                Item::Widget(_) => true,
+                Item::Widget(_) | Item::Other(_) => true,
             });
         }
     }

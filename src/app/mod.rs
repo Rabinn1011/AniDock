@@ -340,7 +340,7 @@ pub fn run(args: &[String]) -> Result<()> {
         }
 
         // Pins and open apps first: the bar's width depends on how many there are.
-        let config = config::load_or_create();
+        let (config, config_problem) = config::load_or_create();
         SHELL_HOOK.store(tracker::shell_hook_msg(), Ordering::SeqCst);
         let tracker = Tracker::new(hwnd);
         watch_window_changes();
@@ -370,6 +370,10 @@ pub fn run(args: &[String]) -> Result<()> {
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         trayicon::add(hwnd);
+        // Don't let a config problem pass silently (it once looked like "all my pins are gone").
+        if let Some(problem) = config_problem {
+            trayicon::notify(hwnd, &problem.title, &problem.text);
+        }
 
         // The overlay is a dev tool, so failing to create it shouldn't stop the dock.
         if args.iter().any(|a| a == "--debug-windows") {

@@ -62,19 +62,69 @@ impl Section {
         // `filter_map` = keep only the items the closure returns `Some` for, unwrapped.
         self.items.iter().filter_map(|item| match item {
             Item::App(pin) => Some(pin),
-            Item::Widget(_) => None,
+            Item::Widget(_) | Item::Other(_) => None,
         })
     }
 }
 
-/// One thing in a section. `tag = "kind"` means the file says which kind it is in a `kind`
-/// key next to the item's own keys: `kind = "app"` + the pin's `name`, `shortcut`, ...;
-/// `kind = "widget"` + `widget = "cpu"`.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(tag = "kind", rename_all = "lowercase")]
+/// One thing in a section. The file says which kind it is in a `kind` key next to the item's
+/// own keys: `kind = "app"` + the pin's `name`, `shortcut`, ...; `kind = "widget"` +
+/// `widget = "cpu"`.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     App(Pin),
     Widget(WidgetItem),
+    /// An item this version can't read: a kind from a newer version (an older kiradock.exe
+    /// reading a newer config — the 2026-11-28 "all my pins are gone" bug) or a typo. Kept
+    /// exactly as written so saving doesn't lose it; not shown in the dock. Without this one
+    /// such item made the *whole file* fail to load.
+    Other(toml::Table),
+}
+
+/// The kinds this version knows, as serde reads and writes them. `tag = "kind"` = the
+/// variant's name goes in a `kind` key beside the item's own keys.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Known {
+    App(Pin),
+    Widget(WidgetItem),
+}
+
+/// The same for writing, borrowing instead of copying (`&'a` = a reference that lives as
+/// long as `'a`, here the `Item` being written).
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum KnownRef<'a> {
+    App(&'a Pin),
+    Widget(&'a WidgetItem),
+}
+
+// `Serialize` / `Deserialize` written by hand (instead of derived) so an unreadable item can
+// fall back to `Other`. `'de` is the lifetime of the text being read; we don't borrow from it.
+impl<'de> Deserialize<'de> for Item {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        // Read the item as a plain key/value table first (that always works for a
+        // `[[section.item]]`), then try to make sense of it.
+        let table = toml::Table::deserialize(d)?;
+        match toml::Value::Table(table.clone()).try_into::<Known>() {
+            Ok(Known::App(pin)) => Ok(Item::App(pin)),
+            Ok(Known::Widget(widget)) => Ok(Item::Widget(widget)),
+            Err(e) => {
+                eprintln!("config: skipping an item this version can't read ({e})");
+                Ok(Item::Other(table))
+            }
+        }
+    }
+}
+
+impl Serialize for Item {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Item::App(pin) => KnownRef::App(pin).serialize(s),
+            Item::Widget(widget) => KnownRef::Widget(widget).serialize(s),
+            Item::Other(table) => table.serialize(s),
+        }
+    }
 }
 
 /// A widget in a section (4.2): which one, by name (see `widgets::create` for the list).
@@ -215,11 +265,18 @@ const HEADER: &str = "\
 
 ";
 
+/// Something about the config the user should hear about (shown as a tray notification — a
+/// release build has no console, so `eprintln!` alone goes nowhere).
+pub struct Problem {
+    pub title: String,
+    pub text: String,
+}
+
 /// Load the config, creating it (with the user's Windows pins) on first run. Always has at
-/// least one section.
-pub fn load_or_create() -> Config {
+/// least one section. Also returns a problem worth telling the user about, if any.
+pub fn load_or_create() -> (Config, Option<Problem>) {
     let Some(path) = config_dir().map(|d| d.join("config.toml")) else {
-        return with_sections(Config::default());
+        return (with_sections(Config::default()), None);
     };
     match std::fs::read_to_string(&path) {
         Ok(text) => match toml::from_str::<Config>(&text) {
@@ -232,11 +289,13 @@ pub fn load_or_create() -> Config {
                         eprintln!("couldn't write {}: {e}", path.display());
                     }
                 }
-                config
+                let problem = unreadable_items(&config);
+                (config, problem)
             }
             Err(e) => {
                 eprintln!("{} has an error, running without it:\n{e}", path.display());
-                with_sections(Config::default())
+                let problem = parse_problem(&text, &e);
+                (with_sections(Config::default()), Some(problem))
             }
         },
         // Missing file = first run. (Any other read error: don't touch the file.)
@@ -248,13 +307,51 @@ pub fn load_or_create() -> Config {
             if let Err(e) = save(&config) {
                 eprintln!("couldn't write {}: {e}", path.display());
             }
-            config
+            (config, None)
         }
         Err(e) => {
             eprintln!("couldn't read {}: {e}", path.display());
-            with_sections(Config::default())
+            let problem = Problem {
+                title: "Kiradock couldn't read its config".into(),
+                text: format!("{e}. Running without your pins; changes won't be saved."),
+            };
+            (with_sections(Config::default()), Some(problem))
         }
     }
+}
+
+/// The file doesn't parse: say where and why, and what that means for the user.
+fn parse_problem(text: &str, e: &toml::de::Error) -> Problem {
+    // `span` = the byte range the error is about; its line = newlines before it + 1.
+    let line = e.span().map(|s| text[..s.start].matches('\n').count() + 1);
+    let at = line.map(|n| format!(" (line {n})")).unwrap_or_default();
+    Problem {
+        title: "Kiradock couldn't read config.toml".into(),
+        text: format!(
+            "{}{at}. Running without your pins; changes won't be saved until it's fixed.",
+            e.message().trim_end()
+        ),
+    }
+}
+
+/// Items this version couldn't read (`Item::Other`): kept in the file but not shown. Usually
+/// means an older kiradock.exe is reading a newer config.
+fn unreadable_items(config: &Config) -> Option<Problem> {
+    let n = config
+        .sections
+        .iter()
+        .flat_map(|s| &s.items)
+        .filter(|item| matches!(item, Item::Other(_)))
+        .count();
+    (n > 0).then(|| Problem {
+        title: "Some dock items weren't shown".into(),
+        text: format!(
+            "{n} item{} in config.toml {} unknown to this kiradock.exe (an older build?). \
+             Kept in the file, not shown.",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "is" } else { "are" },
+        ),
+    })
 }
 
 fn with_sections(mut config: Config) -> Config {
@@ -369,5 +466,48 @@ mod tests {
         assert!(!text.contains("pinned"));
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back.sections, config.sections);
+    }
+
+    /// The 2026-11-28 bug: a build that didn't know `kind = "widget"` rejected the whole file
+    /// and started with no pins. Now an unknown kind is skipped, kept, and written back.
+    #[test]
+    fn an_unknown_item_kind_doesnt_lose_the_rest() {
+        let text = r#"
+            [[section]]
+            name = "Apps"
+
+            [[section.item]]
+            kind = "app"
+            name = "a"
+            exe = 'c:\a.exe'
+
+            [[section.item]]
+            kind = "sticker"
+            image = "cat.png"
+
+            [[section.item]]
+            kind = "app"
+            exe = 'c:\no-name.exe'
+        "#;
+        let config: Config = toml::from_str(text).unwrap();
+        let items = &config.sections[0].items;
+        assert_eq!(config.sections[0].pins().count(), 1, "the good pin still loads");
+        assert_eq!(items.len(), 3);
+        assert!(matches!(&items[1], Item::Other(t) if t["kind"].as_str() == Some("sticker")));
+        assert!(matches!(&items[2], Item::Other(_)), "an app without a name");
+        assert!(unreadable_items(&config).is_some_and(|p| p.text.starts_with("2 items")));
+
+        let saved = toml::to_string_pretty(&config).unwrap();
+        assert!(saved.contains("kind = \"sticker\"") && saved.contains("image = \"cat.png\""));
+        let back: Config = toml::from_str(&saved).unwrap();
+        assert_eq!(back.sections, config.sections);
+    }
+
+    #[test]
+    fn a_broken_file_says_which_line() {
+        let text = "[dock]\nmagnification = 1.5\nlook = \n";
+        let e = toml::from_str::<Config>(text).unwrap_err();
+        let problem = parse_problem(text, &e);
+        assert!(problem.text.contains("(line 3)"), "{}", problem.text);
     }
 }

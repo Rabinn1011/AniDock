@@ -19,8 +19,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
-    NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, DestroyIcon, HICON, ICONINFO, SM_CXSMICON, WM_APP, WM_CONTEXTMENU,
@@ -100,6 +100,28 @@ pub fn refresh(hwnd: HWND) {
         let _ = Shell_NotifyIconW(NIM_MODIFY, &d);
     }
     replace_icon(icon, size, dark);
+}
+
+/// Pop up a warning notification from our tray icon (Windows 11 shows it as a toast). Used
+/// when the config can't be read: a release build has no console to print that to. Call
+/// after `add` — the notification hangs off the icon.
+pub fn notify(hwnd: HWND, title: &str, text: &str) {
+    let mut d = record(hwnd);
+    d.uFlags = NIF_INFO;
+    d.dwInfoFlags = NIIF_WARNING;
+    copy_text(&mut d.szInfoTitle, title);
+    copy_text(&mut d.szInfo, text);
+    unsafe {
+        if !Shell_NotifyIconW(NIM_MODIFY, &d).as_bool() {
+            eprintln!("tray icon: notification refused");
+        }
+    }
+}
+
+/// Copy `text` into a fixed-size UTF-16 field, cut to fit (the last slot stays 0 = the end).
+fn copy_text(field: &mut [u16], text: &str) {
+    let wide: Vec<u16> = text.encode_utf16().take(field.len() - 1).collect();
+    field[..wide.len()].copy_from_slice(&wide);
 }
 
 /// Take the icon out of the tray (on exit; also from the panic hook, so it touches nothing but
