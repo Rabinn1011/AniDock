@@ -16,9 +16,11 @@
 //!
 //! Files:
 //!   cpu.rs      CPU usage
+//!   graph.rs    mini graphs: a short history of readings, drawn as thin bars (5.1)
 //!   unknown.rs  stands in for a widget name this version doesn't know (a typo in the config)
 
 mod cpu;
+mod graph;
 mod unknown;
 
 use std::time::{Duration, Instant};

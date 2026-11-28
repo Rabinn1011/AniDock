@@ -106,16 +106,20 @@ Repo stays **private** until this milestone is done.
   GPU 0.04%, exe 1.12 MB ✅
 
 ## Phase 5 — Built-in widgets
-- ☐ 5.1 CPU usage (number + mini sparkline)
+- ✅ 5.1 CPU usage (number + mini sparkline)
 - ☐ 5.2 RAM usage
 - ☐ 5.3 Network up/down speed
 - ☐ 5.4 Battery (percent, charging state, time left)
 - ☐ 5.5 Disk free space
 - ☐ 5.6 Now playing + media controls
-- ☐ 5.7 Volume (scroll to change, click to mute)
+- ☐ 5.7 Volume (scroll to change, click to mute); per-app volume popup (user, 5.1)
 - ☐ 5.8 Todo / quick notes (popup panel)
 - ☐ 5.9 Pomodoro timer
 - ☐ 5.10 Weather (Open-Meteo, location from config)
+- ☐ 5.11 Keep-awake toggle (`SetThreadExecutionState`) (user, 5.1)
+- ☐ 5.12 Mic mute indicator + toggle (default capture device, Core Audio) (user, 5.1)
+- ☐ 5.13 Laptop screen brightness (scroll to change) (user, 5.1)
+- ☐ 5.14 Bluetooth device battery (e.g. earbuds) — try it; devices differ in what they report (user, 5.1)
 - Budget check: —
 
 ## Phase 6 — Themes & anime effects
@@ -647,3 +651,11 @@ Repo stays **private** until this milestone is done.
   (`Dock::replace_sections`, animated) and all `[dock]` settings (`app/reload.rs::apply_settings`, shared with
   startup); waits while dragging / a menu is open. config.rs → `config/` (mod, reload, tests). Header text
   updated (comments are still lost on the dock's own saves). User: "works". 128 tests.
+- 2026-11-28 — 5.1: CPU widget gets a graph of the last 20 readings as thin bars beside "CPU / 12%" (user's
+  picks: beside the number, thin bars; green bars, user). `widgets/graph.rs`: `History` = fixed 20-slot ring
+  buffer (no allocation), `Canvas::bars` = one FillRectangle per bar over a faint track, colour per widget.
+  Widget 36 → 80 px. Now a frame every second while it's visible (was: only when the % changed — most seconds
+  anyway). Cost vs 4.5: RAM 14.9–15.2 MB (was 14.8–15.0), idle CPU 0.03 / 0.07 / 0.15% (was 0.065%): no
+  measurable difference. User's widget wishlist (5.11–5.14) added after a review of an AI-suggested list;
+  skipped: clipboard history (Win+V), window switcher (the dock), virtual desktops (undocumented COM that
+  breaks across builds), calculator (Search does maths). 129 tests.
