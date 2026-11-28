@@ -116,7 +116,7 @@ Repo stays **private** until this milestone is done.
 - ✅ 5.7 Volume (scroll to change, click to mute) — on the island's speaker *and* as a dock widget with a level
   line (user); per-app volume popup moved after v1.0 (A.1)
 - ➜ 5.8 Todo / quick notes — moved after v1.0 (A.2, user)
-- ☐ 5.9 Pomodoro timer
+- ➜ 5.9 Pomodoro timer — moved after v1.0 (A.3, user)
 - ☐ 5.10 Weather (Open-Meteo, location from config)
 - ☐ 5.11 Keep-awake toggle (`SetThreadExecutionState`) (user, 5.1)
 - ☐ 5.12 Mic mute indicator + toggle (default capture device, Core Audio) (user, 5.1)
@@ -166,6 +166,7 @@ Repo stays **private** until this milestone is done.
 - ☐ A.1 Per-app volume popup (user, 5.7): a panel above the speaker — master slider, then one row per app
   playing sound (icon + slider + mute); exists only while open
 - ☐ A.2 Todo / quick notes popup panel (user, 2026-11-28; was 5.8)
+- ☐ A.3 Pomodoro timer (user, 2026-11-28; was 5.9)
 
 ---
 
