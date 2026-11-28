@@ -86,7 +86,7 @@ kiradock.exe  (always running, the dock)          src/
  │               fullscreen detection, watchdog, autostart, desktop state (scene), tray, own tray icon
  ├─ apps/        open windows (shell hook + EnumWindows), grouping by AppUserModelID, icons,
  │               pins' shortcuts, jump lists, activate/minimize/close/launch (winops)
- ├─ render/      D3D/D2D device, Windows.UI.Composition visuals + blur, readability halo; look.rs =
+ ├─ render/      D3D/D2D device, Windows.UI.Composition visuals + blur; look.rs =
  │               the dock's looks per state
  ├─ anim/        springs, tweens, easing; dust.rs = hover-trail / poof particles
  │               (Phase 6: fixed-capacity particle pool + the anime effect library, see §8)

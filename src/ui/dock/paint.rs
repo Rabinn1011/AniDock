@@ -39,7 +39,6 @@ impl Dock {
             // Fill and edge from the dock's look (3.7; Acrylic/Mica: the blur is underneath,
             // put there by the renderer at `bar_rect`).
             let look = crate::render::look::style();
-            let halo_strength = look.halo();
             brush.SetColor(&look.fill);
             dc.FillRoundedRectangle(&bar, &brush);
             brush.SetColor(&look.outline);
@@ -57,10 +56,6 @@ impl Dock {
             // Hover-trail puffs: on the bar but behind the icons (and pills), so the icons
             // stay crisp and the dust reads as kicked up behind them.
             self.puffs.paint(dc, &brush);
-
-            // Everything on the bar from here on gets a readability halo in see-through
-            // looks (render/mod.rs `Halo`): the Search label, the pills, the sparkle.
-            let halo = crate::render::Halo::begin(dc, halo_strength)?;
 
             // The Start button (3.1): our own "kira" sparkle in the accent colour.
             let s = self.start;
@@ -226,9 +221,6 @@ impl Dock {
                     };
                     dc.FillRoundedRectangle(&pill, &brush);
                 }
-            }
-            if let Some(halo) = halo {
-                halo.finish()?;
             }
         }
         Ok(())

@@ -127,27 +127,35 @@ pub(super) fn render_frame() {
         DOCK.with(|d| {
             let mut dock = d.try_borrow_mut().ok()?;
             dock.set_surface(renderer.size());
-            let mut moving = dock.tick(dt);
+            let mut moving = profile::timed("tick", || dock.tick(dt));
             moving |= look::tick(dt); // fading from one look to another
             STATUS.with(|s| {
                 let mut status = s.try_borrow_mut().ok()?;
                 status.set_surface(renderer.size());
-                moving |= status.tick(dt);
+                moving |= profile::timed("tick", || status.tick(dt));
                 // The region clips drawing too, so set it *before* this frame goes on screen:
                 // otherwise a growing icon would be cut off for one frame.
-                update_region(&dock, &status);
+                profile::timed("region", || update_region(&dock, &status));
                 // The blur under the bar and the island (Acrylic / Mica), in step with them.
                 let shapes = [Some(dock.bar_rect()), Some(status.rect())];
                 let style = look::style();
                 let (blur, opacity) = (style.blur, style.blur_opacity);
-                if let Err(e) = renderer.set_backdrops(blur, opacity, shapes, dock::BAR_RADIUS) {
+                let placed = profile::timed("backdrops", || {
+                    renderer.set_backdrops(blur, opacity, shapes, dock::BAR_RADIUS)
+                });
+                if let Err(e) = placed {
                     eprintln!("backdrop failed: {e}");
                 }
                 Some(())
             })?;
-            let drawn = renderer.draw_with(|dc, _| {
-                dock.paint(dc)?;
-                STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))
+            // "draw" = paint + EndDraw (Direct2D sends the work to the GPU) + Present.
+            let drawn = profile::timed("draw", || {
+                renderer.draw_with(|dc, _| {
+                    profile::timed("paint", || {
+                        dock.paint(dc)?;
+                        STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))
+                    })
+                })
             });
             update_ghost(&dock);
             Some((drawn, moving, dock.ghost_view().is_some()))
@@ -161,6 +169,7 @@ pub(super) fn render_frame() {
     let drawn = drawn.map(|(result, moving, _)| (result, moving));
     match drawn {
         Some((Ok(()), moving)) => {
+            profile::end_frame();
             let was = ANIMATING.replace(moving);
             if cfg!(debug_assertions) {
                 count_frame(was, moving, now);

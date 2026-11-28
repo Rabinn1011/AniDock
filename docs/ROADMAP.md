@@ -116,6 +116,9 @@ Repo stays **private** until this milestone is done.
 ## Phase 6 — Themes & anime effects
 - ☐ 6.1 Theme engine: token files (colors, radius, sizes, fonts, effect preset), hot reload
 - ☐ 6.2 Default theme polish (light + dark)
+- ☐ 6.2b Readability over light backgrounds (user, 2026-11-28): the 3.8 halo was removed (it doubled the
+  cost of every animation frame). Find a cheap way — e.g. content colour that follows what's behind the
+  bar, sampled rarely, not per frame.
 - ☐ 6.3 FX core: fixed-capacity particle pool, effect timelines, reduce-motion support
 - ☐ 6.4 Effects: squash & stretch, impact flash, speed lines
 - ☐ 6.5 Effects: shard burst, sparkles/glints, smoke & dust puffs
@@ -598,3 +601,13 @@ Repo stays **private** until this milestone is done.
   Icon loading moved to a pass before drawing (folders show icons of tiles drawn after them). Phase 7.3
   extended (user): own sections, widgets anywhere incl. left of Start. 100 tests. Budget 15.1–15.6 + 1.2
   MB, idle CPU 0–0.04%, GPU 0%, exe 0.99 MB.
+- 2026-11-28 — Fixes before 4.4. **Pins gone after a reboot (user):** "Open with Windows" starts
+  target\release\kiradock.exe, last built before 4.2; it didn't know `kind = "widget"`, so the whole config
+  failed to parse → empty dock, and every change was refused (never overwrite an unreadable file). Now an
+  item this build can't read is `Item::Other` (kept verbatim, written back, not shown), and any config
+  problem pops a tray notification (release builds have no console). Lesson: rebuild release after every
+  increment. **Hover cost 6–9% in Task Manager (user):** new `KIRADOCK_PROFILE` frame profiler (stage
+  times vs real process CPU every 120 frames; `=spin` draws non-stop without a mouse). The 3.8 readability
+  halo (command list + shadow effect, twice per frame) was half the frame: CPU per frame 7.3–8.3 → 4.2–4.7
+  ms, our paint 3.7 → 0.65 ms. User: ditch it → removed; readability is 6.2b. "kiradock.exe (2)" in Task
+  Manager = dock + watchdog. 101 tests (+2 config, −1 halo). Budget 16.1 + 1.1 MB, idle CPU ~0.1% right after start.

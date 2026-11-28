@@ -10,6 +10,7 @@ mod events;
 mod frame;
 mod menus;
 mod mouse;
+pub(crate) mod profile;
 mod wndproc;
 
 // The app's files call each other's functions; these make them all visible in every
@@ -406,7 +407,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // until the next message: zero frames, ~0% CPU.
         let mut msg = MSG::default();
         loop {
-            let want_frame = NEEDS_FRAME.get() || ANIMATING.get();
+            let want_frame = NEEDS_FRAME.get() || ANIMATING.get() || profile::spin();
             let waitable =
                 RENDERER.with(|r| r.try_borrow().ok()?.as_ref().map(Renderer::frame_waitable));
             let handles: Vec<HANDLE> = waitable.filter(|_| want_frame).into_iter().collect();
@@ -444,6 +445,13 @@ pub fn run(args: &[String]) -> Result<()> {
                 // Debug builds: a slow message means a frozen dock (no hover, no clicks)
                 // for that long — log which one, to find what blocked.
                 let took = started.elapsed();
+                if profile::on() {
+                    let kind = match msg.message {
+                        WM_MOUSEMOVE => "mousemove",
+                        _ => "other messages",
+                    };
+                    profile::add(kind, took);
+                }
                 // (A right-click waits in the menu until you choose: not slow, just open.)
                 if cfg!(debug_assertions)
                     && took > Duration::from_millis(50)
