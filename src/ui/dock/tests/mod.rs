@@ -11,6 +11,7 @@ mod folders;
 mod layout;
 mod menu;
 mod sections;
+mod slots;
 mod start;
 mod widgets;
 

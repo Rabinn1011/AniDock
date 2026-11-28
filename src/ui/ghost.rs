@@ -28,6 +28,8 @@ use windows::core::{Result, w};
 use crate::anim::dust::Puffs;
 use crate::apps::icons::Pixels;
 use crate::render::rgba;
+use crate::ui::dock::{HOVER_PAD, ICON};
+use crate::widgets::{Canvas, Fonts, Widget};
 
 /// Side of the (square) window in logical px: fits the biggest magnified icon (60 px) and the
 /// unpin poof's dust cloud around it.
@@ -44,6 +46,9 @@ pub struct View<'a> {
     pub opacity: f32,
     /// Dust puffs to draw on top (the unpin poof), in the same coordinates.
     pub puffs: &'a Puffs,
+    /// A dragged widget (4.4) and the fonts it draws with: drawn instead of an icon, `size`
+    /// wide.
+    pub widget: Option<(&'a dyn Widget, &'a Fonts)>,
 }
 
 pub struct Ghost {
@@ -208,7 +213,11 @@ impl Ghost {
             t.Clear(Some(&rgba(0x000000, 0.0)));
             // Shift the dock's coordinates into this window's.
             t.SetTransform(&windows_numerics::Matrix3x2::translation(-dx, -dy));
-            if view.size > 0.5 {
+            if let Some((widget, fonts)) = view.widget {
+                if view.size > 0.5 {
+                    self.draw_widget(widget, fonts, view);
+                }
+            } else if view.size > 0.5 {
                 let r = view.size / 2.0;
                 let rect = D2D_RECT_F {
                     left: view.x - r,
@@ -268,6 +277,79 @@ impl Ghost {
             }
         }
         Ok(())
+    }
+
+    /// A dragged widget: on a small plate in the bar's own fill (its text is white — on a bare
+    /// light wallpaper it would vanish), faded by the view's opacity, scaled to `view.size`.
+    /// Called between BeginDraw and EndDraw.
+    fn draw_widget(&self, widget: &dyn Widget, fonts: &Fonts, view: &View) {
+        use windows_numerics::Matrix3x2;
+        let t = &self.target;
+        let width = widget.width();
+        let scale = view.size / width;
+        let rect = D2D_RECT_F {
+            left: view.x - width / 2.0,
+            top: view.y - (ICON + 8.0) / 2.0,
+            right: view.x + width / 2.0,
+            bottom: view.y + (ICON + 8.0) / 2.0,
+        };
+        unsafe {
+            // Fade everything together: a layer is drawn with one overall opacity. (`None` =
+            // let Direct2D manage the layer's memory itself, Windows 8+.)
+            let layer = D2D1_LAYER_PARAMETERS {
+                contentBounds: D2D_RECT_F {
+                    left: -1e9,
+                    top: -1e9,
+                    right: 1e9,
+                    bottom: 1e9,
+                },
+                opacity: view.opacity,
+                maskTransform: Matrix3x2::identity(),
+                ..Default::default()
+            };
+            t.PushLayer(&layer, None);
+            // Scale about the centre on top of the window shift already in place.
+            let mut shift = Matrix3x2::default();
+            t.GetTransform(&mut shift);
+            let about_centre = Matrix3x2 {
+                M11: scale,
+                M12: 0.0,
+                M21: 0.0,
+                M22: scale,
+                M31: view.x * (1.0 - scale),
+                M32: view.y * (1.0 - scale),
+            };
+            t.SetTransform(&(about_centre * shift));
+            let look = crate::render::look::style();
+            let plate = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: rect.left - HOVER_PAD,
+                    top: rect.top - 2.0,
+                    right: rect.right + HOVER_PAD,
+                    bottom: rect.bottom + 2.0,
+                },
+                radiusX: 10.0,
+                radiusY: 10.0,
+            };
+            // The bar's fill is see-through in most looks (the blur makes it readable there);
+            // with no blur here, give it at least a solid-ish base.
+            let fill = D2D1_COLOR_F {
+                a: look.fill.a.max(0.85),
+                ..look.fill
+            };
+            self.brush.SetColor(&fill);
+            t.FillRoundedRectangle(&plate, &self.brush);
+            self.brush.SetColor(&look.outline);
+            t.DrawRoundedRectangle(&plate, &self.brush, 1.0, None);
+            let canvas = Canvas {
+                dc: t,
+                brush: &self.brush,
+                fonts,
+            };
+            widget.draw(&canvas, rect);
+            t.SetTransform(&shift);
+            t.PopLayer();
+        }
     }
 }
 

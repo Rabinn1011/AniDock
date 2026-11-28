@@ -96,7 +96,11 @@ Repo stays **private** until this milestone is done.
 - ✅ 4.1 Layout model: dock → sections → items (apps or widgets), stored in config
 - ✅ 4.2 `Widget` trait: update cadence, measure, draw, click; shared low-rate scheduler
 - ✅ 4.3 Section headers/dividers; collapse/expand a section
-- ☐ 4.4 Add/remove/reorder widgets and sections via right-click menu (pre-settings UI)
+- ◐ 4.4 Add/remove/reorder widgets and sections via right-click menu (pre-settings UI)
+  - ✅ 4.4a Drag widgets like pins (anywhere; off the dock = remove); empty sections open a drop slot
+    while dragging (user, 2026-11-28)
+  - ☐ 4.4b Drag unpinned apps anywhere (stay unpinned; spot kept while open; off the dock = fly back)
+  - ☐ 4.4c Right-click menus: add widget, new / rename / delete / move section
 - ☐ 4.5 Config hot reload (edit TOML → dock updates live)
 - Budget check: —
 
@@ -611,3 +615,12 @@ Repo stays **private** until this milestone is done.
   halo (command list + shadow effect, twice per frame) was half the frame: CPU per frame 7.3–8.3 → 4.2–4.7
   ms, our paint 3.7 → 0.65 ms. User: ditch it → removed; readability is 6.2b. "kiradock.exe (2)" in Task
   Manager = dock + watchdog. 101 tests (+2 config, −1 halo). Budget 16.1 + 1.1 MB, idle CPU ~0.1% right after start.
+- 2026-11-28 — 4.4a: widgets drag like pins (user: keep it only if it isn't costly like the halo). The drag
+  window draws the widget itself (`widgets::Canvas` now takes the base `ID2D1RenderTarget`, so the CPU-drawn
+  ghost and the GPU dock share widget code) on a plate in the bar's fill; dropped off the dock = removed in a
+  poof. Measured with a scripted 5 s drag: icon 2.3–2.7%, widget 2.5–2.9% of all cores (noise) → kept.
+  **Found (user):** dragging the only widget out of "System" emptied it; an empty section has no room and no
+  divider, so it couldn't be dropped back. Fix (user pick: only while dragging): every empty section gets a
+  `slot:<s>` drop-slot tile (dashed square) while a pin/widget is dragged — an ordinary tile, so layout,
+  dividers and `section_at` need no special cases; it becomes the gap when hovered and shrinks away after the
+  drop. Empty sections no longer write `item = []`. 110 tests. Budget 16.0 + 1.1 MB, idle CPU 0.08%, exe 1.09 MB.

@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, ID2D1DeviceContext, ID2D1SolidColorBrush,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, ID2D1RenderTarget, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::core::{HSTRING, Result, w};
@@ -142,11 +142,15 @@ impl Fonts {
     }
 }
 
-/// What a widget draws with: the dock's drawing surface, one brush, the shared fonts. Widgets
-/// go through these helpers rather than raw Direct2D, so the look stays consistent (and the
+/// What a widget draws with: a drawing surface, one brush, the shared fonts. Widgets go
+/// through these helpers rather than raw Direct2D, so the look stays consistent (and the
 /// theme engine, 6.1, has one place to hook in).
+///
+/// The surface is a plain `ID2D1RenderTarget` — the base type of both the dock's GPU context
+/// and the drag window's CPU target — so the same widget can draw itself in either (4.4: a
+/// dragged widget rides in the drag window).
 pub struct Canvas<'a> {
-    pub dc: &'a ID2D1DeviceContext,
+    pub dc: &'a ID2D1RenderTarget,
     pub brush: &'a ID2D1SolidColorBrush,
     pub fonts: &'a Fonts,
 }

@@ -41,8 +41,9 @@ pub struct Section {
     /// Folded into one tile (4.3): a mini grid of its icons; click it to open the section.
     #[serde(default, skip_serializing_if = "is_false")]
     pub collapsed: bool,
-    /// What it holds, in order: `[[section.item]]` tables.
-    #[serde(default, rename = "item")]
+    /// What it holds, in order: `[[section.item]]` tables. (An empty section writes nothing,
+    /// not an `item = []` line.)
+    #[serde(default, rename = "item", skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Item>,
 }
 
@@ -500,6 +501,17 @@ mod tests {
         let saved = toml::to_string_pretty(&config).unwrap();
         assert!(saved.contains("kind = \"sticker\"") && saved.contains("image = \"cat.png\""));
         let back: Config = toml::from_str(&saved).unwrap();
+        assert_eq!(back.sections, config.sections);
+    }
+
+    #[test]
+    fn an_empty_section_is_just_its_header() {
+        let mut config = Config::default();
+        config.migrate();
+        config.sections[0].items.clear();
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(!text.contains("item"), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back.sections, config.sections);
     }
 

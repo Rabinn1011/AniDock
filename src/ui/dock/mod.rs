@@ -83,7 +83,7 @@ pub const BAR_RADIUS: f32 = 18.0;
 /// (1.9 spike: the window is taller than the reserved strip; see app/frame.rs `layout`).
 /// Fits the largest magnification: 24 × 2.5 = 60 tall, minus the 34 below the icon top.
 pub const HEADROOM: f32 = 32.0;
-const ICON: f32 = 24.0; // like Windows 11's taskbar (was 32 until 2.2)
+pub(crate) const ICON: f32 = 24.0; // like Windows 11's taskbar (was 32 until 2.2)
 const SPACING: f32 = 14.0; // between icons
 const SIDE_PAD: f32 = 12.0; // bar edge to first/last icon
 const ICON_TOP: f32 = 10.0; // icon occupies 10..34; the pill sits below it
@@ -92,7 +92,7 @@ const PILL_HEIGHT: f32 = 3.0;
 const PILL_RUNNING_WIDTH: f32 = 6.0;
 const PILL_FOCUSED_WIDTH: f32 = 16.0;
 /// Hover highlight extends this far around the icon.
-const HOVER_PAD: f32 = 6.0;
+pub(crate) const HOVER_PAD: f32 = 6.0;
 /// Between sections (4.1): this much extra room, with a thin line in the middle of the gap
 /// (so the line has a full icon spacing on each side), `DIVIDER_HEIGHT` tall.
 const DIVIDER: f32 = SPACING;
@@ -152,9 +152,10 @@ const HOVER_FADE: f32 = 0.12;
 /// scaling, and settling sooner means fewer frames (= less CPU) at the end of each motion.
 const PX: f32 = 0.25;
 
-/// One thing in the dock row: an app's icon, a widget (then `widget` is set), or a collapsed
-/// section's folder (then `folder` is set). Widgets and folders leave the app fields empty: no
-/// pin, no windows, no icon.
+/// One thing in the dock row: an app's icon, a widget (then `widget` is set), a collapsed
+/// section's folder (then `folder` is set), or an empty section's drop slot while dragging
+/// (`drop_slot`). Widgets, folders and slots leave the app fields empty: no pin, no windows,
+/// no icon.
 struct Tile {
     /// Identity: the pin's app ID (or exe) for pins, the windows' app ID otherwise;
     /// `widget:<name>` (`widget:<name>#2`, ... for more of the same) for widgets.
@@ -166,6 +167,9 @@ struct Tile {
     widget: Option<WidgetTile>,
     /// Set for a collapsed section's folder tile (4.3).
     folder: Option<Folder>,
+    /// An empty section's place to drop into, shown only while dragging (`slot:<section>`;
+    /// see `Dock::add_drop_slots`). Never saved.
+    drop_slot: bool,
     /// In a collapsed section: shrunk away behind the section's folder tile, not clickable.
     /// Kept in the list (not dropped) so its icon, windows and widget state stay known.
     folded: bool,
@@ -305,7 +309,7 @@ enum Slot {
     Pin { section: usize, at: usize },
     /// An unpinned app's own place among the running apps: no change.
     Home,
-    /// Off the dock (pins only): unpin.
+    /// Off the dock (pins and widgets only): unpin / remove.
     Off,
 }
 
@@ -313,7 +317,9 @@ enum Slot {
 struct Drag {
     /// The dragged app (its tile's `app_id`).
     app_id: String,
-    was_pinned: bool,
+    /// Saved in a section (a pin or a widget): it can move between sections, or go off
+    /// the dock. A running app that isn't pinned only goes back to its place.
+    item: bool,
     /// The pointer (window coordinates, logical px — may be far outside the window).
     x: f32,
     y: f32,

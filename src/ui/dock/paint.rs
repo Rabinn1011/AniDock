@@ -195,6 +195,7 @@ impl Dock {
                 };
                 match &group.folder {
                     Some(folder) => draw_folder(dc, &brush, folder, &rect),
+                    None if group.drop_slot => draw_drop_slot(dc, &brush, &rect),
                     None => draw_icon(dc, &brush, group, &rect),
                 }
 
@@ -232,7 +233,8 @@ impl Dock {
     /// retried every frame).
     pub(super) fn load_icons(&mut self, dc: &ID2D1DeviceContext, fetch_px: i32) {
         let apps = self.tiles.iter_mut();
-        for group in apps.filter(|g| g.widget.is_none() && g.folder.is_none() && !g.icon_tried) {
+        let has_icon = |g: &Tile| g.widget.is_none() && g.folder.is_none() && !g.drop_slot;
+        for group in apps.filter(|g| has_icon(g) && !g.icon_tried) {
             group.icon_tried = true;
             let shortcut = group.pin.as_ref().and_then(Pin::shortcut_path);
             let shortcut = shortcut.as_deref().and_then(|p| p.to_str()).unwrap_or("");
@@ -514,6 +516,39 @@ pub(super) fn draw_icon(
                 dc.FillRoundedRectangle(&tile, brush);
             }
         }
+    }
+}
+
+/// An empty section's drop slot (shown while dragging): a faint dashed rounded square, "you
+/// can put something here".
+pub(super) fn draw_drop_slot(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    rect: &D2D_RECT_F,
+) {
+    unsafe {
+        // The dash pattern. Made per draw: slots only exist while dragging, so it's rare.
+        let Ok(factory) = dc.GetFactory() else {
+            return;
+        };
+        let props = D2D1_STROKE_STYLE_PROPERTIES {
+            dashStyle: D2D1_DASH_STYLE_DASH,
+            dashCap: D2D1_CAP_STYLE_ROUND,
+            ..Default::default()
+        };
+        let style = factory.CreateStrokeStyle(&props, None).ok();
+        brush.SetColor(&rgba(0xFFFFFF, 0.35));
+        let tile = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: rect.left + 1.0,
+                top: rect.top + 1.0,
+                right: rect.right - 1.0,
+                bottom: rect.bottom - 1.0,
+            },
+            radiusX: 6.0,
+            radiusY: 6.0,
+        };
+        dc.DrawRoundedRectangle(&tile, brush, 1.2, style.as_ref());
     }
 }
 

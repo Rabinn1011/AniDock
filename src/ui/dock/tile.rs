@@ -11,6 +11,7 @@ impl Tile {
             pin,
             widget: None,
             folder: None,
+            drop_slot: false,
             folded: false,
             section: 0,
             windows: Vec::new(),
@@ -53,6 +54,14 @@ impl Tile {
     pub(super) fn folder(id: String) -> Self {
         Self {
             folder: Some(Folder { minis: Vec::new() }),
+            ..Self::new(id, String::new(), None)
+        }
+    }
+
+    /// An empty section's drop slot (`id` = `slot:<section>`), shown while dragging.
+    pub(super) fn drop_slot(id: String) -> Self {
+        Self {
+            drop_slot: true,
             ..Self::new(id, String::new(), None)
         }
     }

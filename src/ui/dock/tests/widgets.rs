@@ -85,10 +85,8 @@ fn a_pin_can_be_dropped_after_a_widget() {
 }
 
 #[test]
-fn widgets_are_clicked_not_dragged_or_menued() {
+fn widgets_are_clicked_not_launched() {
     let mut dock = dock_with_system(vec![widget("cpu")], &[]);
-    let (x, y) = icon_center(&dock, 2);
-    assert!(!dock.begin_drag(2, x, y), "moving widgets comes with 4.4");
     let menu = dock.menu_facts(2).expect("its section's menu");
     assert!(!menu.app, "no launch / pin / close items");
     assert!(dock.preview_facts("widget:cpu").is_none());
@@ -114,3 +112,62 @@ fn the_dock_reports_when_its_widgets_are_due() {
     let mut none = dock_with_system(vec![], &[]);
     assert_eq!(none.update_widgets(now).1, None, "no widgets, no timer");
 }
+
+#[test]
+fn a_widget_can_be_dragged_into_another_section() {
+    let mut dock = dock_with_system(vec![widget("cpu")], &[]);
+    // Drop it between the pins a and b.
+    let (a, y) = icon_center(&dock, 0);
+    let saved = drag_and_drop(&mut dock, 2, a + 10.0, y).expect("moved");
+    assert_eq!(
+        saved[0].items,
+        [Item::App(pin("a")), widget("cpu"), Item::App(pin("b"))]
+    );
+    assert!(saved[1].items.is_empty());
+    assert_eq!(dock.drag_icon.as_ref().unwrap().phase, Phase::Land);
+}
+
+#[test]
+fn widgets_reorder_among_themselves() {
+    let mut dock = dock_with_system(vec![widget("cpu"), widget("nope")], &[]);
+    let (x, y) = icon_center(&dock, 3);
+    let w = dock.tiles[3].width();
+    let saved = drag_and_drop(&mut dock, 2, x + w / 2.0 + 10.0, y).expect("moved");
+    assert_eq!(saved[1].items, [widget("nope"), widget("cpu")]);
+}
+
+#[test]
+fn dragging_a_widget_off_removes_it_in_a_poof() {
+    let mut dock = dock_with_system(vec![widget("cpu")], &[]);
+    dock.widget_fonts = crate::widgets::Fonts::new().ok();
+    let (x, _) = icon_center(&dock, 2);
+    let above = dock.bar_origin().1 - DETACH - 10.0;
+    let saved = drag_and_drop(&mut dock, 2, x, above).expect("removed");
+    assert!(saved[1].items.is_empty());
+    assert_eq!(dock.drag_icon.as_ref().unwrap().phase, Phase::Poof);
+    // The drag window keeps drawing the widget while it vanishes in the dust.
+    dock.tick(1.0 / 60.0);
+    assert!(dock.ghost_view().is_some_and(|v| v.widget.is_some() && v.size > 0.0));
+    settle(&mut dock);
+    assert!(dock.drag_icon.is_none());
+    dock.update(&tracker(&[]));
+    assert!(!ids(&dock).iter().any(|id| id.starts_with("widget:")));
+}
+
+#[test]
+fn the_drag_window_draws_a_dragged_widget() {
+    let mut dock = dock_with_system(vec![widget("cpu")], &[]);
+    dock.widget_fonts = crate::widgets::Fonts::new().ok();
+    let (x, y) = icon_center(&dock, 2);
+    assert!(dock.begin_drag(2, x, y));
+    let view = dock.ghost_view().expect("dragging");
+    assert!(view.widget.is_some(), "the widget, not a blank tile");
+    assert_eq!(view.size, dock.tiles[2].width(), "at its own width");
+    // An icon has no widget to draw.
+    dock.cancel_drag();
+    settle(&mut dock);
+    let (x, y) = icon_center(&dock, 0);
+    assert!(dock.begin_drag(0, x, y));
+    assert!(dock.ghost_view().unwrap().widget.is_none());
+}
+

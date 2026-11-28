@@ -1,25 +1,26 @@
 //! Dragging (2.5): lift an icon, follow the mouse with a gap where it would land, drop it
-//! (reorder, move to another section, or unpin off the dock).
+//! (reorder, move to another section, or unpin off the dock). Widgets drag the same way
+//! (4.4); dropped off the dock, a widget is removed.
 
 use super::*;
 
 impl Dock {
     /// Lift the icon at `index` off the dock: the mouse (`x`, `y`, window coordinates) moved
     /// far enough with the button held. Returns false if it can't be dragged (an icon on its
-    /// way out, a widget — moving those comes with their menu in 4.4 — or a folder).
+    /// way out, or a folder).
     pub fn begin_drag(&mut self, index: usize, x: f32, y: f32) -> bool {
         let Some(g) = self
             .tiles
             .get(index)
-            .filter(|g| !g.hidden() && g.widget.is_none() && g.folder.is_none())
+            .filter(|g| !g.hidden() && g.folder.is_none())
         else {
             return false;
         };
         let Some((cx, cy, size)) = self.slot_center(&g.app_id) else {
             return false;
         };
-        let was_pinned = g.pin.is_some();
-        let origin = if was_pinned {
+        let item = g.is_item();
+        let origin = if item {
             let section = g.section;
             let at = self.tiles[..index]
                 .iter()
@@ -44,7 +45,7 @@ impl Dock {
         });
         self.drag = Some(Drag {
             app_id,
-            was_pinned,
+            item,
             x,
             y,
             grab: (x - cx, y - cy),
@@ -52,6 +53,7 @@ impl Dock {
             origin,
         });
         self.set_hovered(None);
+        self.rebuild(); // empty sections open their drop slots right away
         true
     }
 
@@ -119,7 +121,7 @@ impl Dock {
         // A running, unpinned app always goes back to its own place: dragging only arranges
         // pins, it never pins anything (user, 4.1 — pinning is the right-click menu's job,
         // like "Pin to taskbar"; it used to pin on a drop among the pins since 2.5).
-        if !drag.was_pinned {
+        if !drag.item {
             return Slot::Home;
         }
         if self.detached(drag.y) {
@@ -190,13 +192,20 @@ impl Dock {
         let mut phase = Phase::Land;
         match drag.slot {
             Slot::Off => {
-                self.remove_pin(&drag.app_id);
+                if self.tiles[i].widget.is_some() {
+                    // A widget has no app behind it: it just goes. (`leaving` tiles aren't
+                    // saved, and the tile shrinks away like a closed app's.)
+                    self.tiles[i].leaving = true;
+                    self.sections_from_tiles();
+                } else {
+                    self.remove_pin(&drag.app_id);
+                }
                 phase = Phase::Poof;
             }
             Slot::Home => {}
             Slot::Pin { .. } => {
-                // (Only pins get here: see `drag_slot`.) The dragged icon already sits at its slot (and in its section): the pins
-                // are in list order.
+                // (Only pins and widgets get here: see `drag_slot`.) The dragged tile already
+                // sits at its slot (and in its section): the items are in list order.
                 self.sections_from_tiles();
             }
         }
@@ -220,6 +229,53 @@ impl Dock {
         }
         self.rebuild();
         self.end_drag();
+    }
+
+    /// While a pin or widget is dragged, give every empty section a drop slot (user, 4.4): an
+    /// empty section takes no room and has no divider, so without this there's nowhere to drop
+    /// into it. Part of `rebuild`; `reuse` hands back the slot tile from the last rebuild, so
+    /// it keeps growing (or shrinks back if the section fills up). After the drop, no slots are
+    /// added, so the old ones shrink away like closed apps — none show at rest.
+    ///
+    /// The section the dragged tile is over isn't empty (the gap is there), so its slot goes
+    /// — the slot turns into the gap. A section the dragged tile just left gets one, so you
+    /// can see you can put it back.
+    pub(super) fn add_drop_slots(&mut self, reuse: &mut impl FnMut(&str) -> Option<Tile>) {
+        let Some(drag) = &self.drag else {
+            return;
+        };
+        if !drag.item {
+            return; // a running app only goes back to its place: nothing to drop into
+        }
+        let dragged = drag.app_id.clone();
+        let dragged_in = match drag.slot {
+            Slot::Pin { section, .. } => Some(section),
+            // Off the dock, or not moved yet: where it was built (its saved section).
+            _ => self
+                .tiles
+                .iter()
+                .find(|t| t.app_id == dragged)
+                .map(|t| t.section),
+        };
+        for s in 0..self.sections.len() {
+            let empty = !self
+                .tiles
+                .iter()
+                .any(|t| t.section == s && t.app_id != dragged);
+            if !empty || dragged_in == Some(s) {
+                continue;
+            }
+            let id = format!("slot:{s}");
+            let mut slot = reuse(&id).unwrap_or_else(|| Tile::drop_slot(id));
+            slot.section = s;
+            // After every tile of the sections before it.
+            let at = self
+                .tiles
+                .iter()
+                .position(|t| t.section > s)
+                .unwrap_or(self.tiles.len());
+            self.tiles.insert(at, slot);
+        }
     }
 
     /// During a drag, move the dragged icon (= the gap where it would land) to its slot.
@@ -311,7 +367,16 @@ impl Dock {
     /// What the drag window should show this frame, if anything.
     pub fn ghost_view(&self) -> Option<ghost::View<'_>> {
         let icon = self.drag_icon.as_ref()?;
+        // A dragged widget draws itself in the drag window (it has no icon picture).
+        let widget = self
+            .tiles
+            .iter()
+            .find(|t| t.app_id == icon.app_id)
+            .and_then(|t| t.widget.as_ref())
+            .zip(self.widget_fonts.as_ref())
+            .map(|(w, fonts)| (&*w.live.widget, fonts));
         Some(ghost::View {
+            widget,
             x: icon.x.value(),
             y: icon.y.value(),
             size: icon.size.value() * icon.vanish.value().max(0.0),
