@@ -160,3 +160,24 @@ fn the_battery_has_a_hover_spot_only_with_a_battery() {
     );
     assert!(!s.on_battery(x, s.rect().top - 5.0), "above the island");
 }
+
+#[test]
+fn volume_steps_are_2_percent_in_whole_percents() {
+    let close = |a: f32, b: f32| (a - b).abs() < 1e-5;
+    assert!(close(quick::stepped(0.50, 1), 0.52));
+    assert!(close(quick::stepped(0.50, -3), 0.44));
+    assert!(close(quick::stepped(0.37, 1), 0.39));
+    assert!(
+        close(quick::stepped(0.4449, 1), 0.46),
+        "rounded to a whole percent"
+    );
+    assert!(close(quick::stepped(0.99, 2), 1.0), "never above 100 %");
+    assert!(close(quick::stepped(0.01, -5), 0.0), "never below 0");
+}
+
+#[test]
+fn volume_labels() {
+    assert_eq!(quick::volume_label(Some((0.45, false))), "Volume 45%");
+    assert_eq!(quick::volume_label(Some((0.45, true))), "Muted (45%)");
+    assert_eq!(quick::volume_label(None), "No audio device");
+}

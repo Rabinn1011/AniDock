@@ -22,6 +22,7 @@
 //!   media/      now playing + previous / play-pause / next (5.6)
 //!   net.rs      network up / down speed of the active connection (5.3)
 //!   ram.rs      RAM usage (5.2)
+//!   volume.rs   output volume: level line, scroll to change, click to mute (5.7)
 //!   unknown.rs  stands in for a widget name this version doesn't know (a typo in the config)
 
 mod bluetooth;
@@ -32,6 +33,7 @@ mod media;
 mod net;
 mod ram;
 mod unknown;
+mod volume;
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
@@ -39,7 +41,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT, ID2D1RenderTarget, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
@@ -79,6 +81,11 @@ pub trait Widget {
     fn on_wake(&self) -> bool {
         false
     }
+    /// The scroll wheel turned `notches` over it (positive = up). Returns true if it did
+    /// something and what it shows changed (→ redraw). Most widgets ignore it.
+    fn scroll(&mut self, _notches: i32) -> bool {
+        false
+    }
     /// Whether its mini graph is shown; `None` = it has no graph (no "Show graph" menu item).
     fn graph(&self) -> Option<bool> {
         None
@@ -102,6 +109,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("disk", "Disk space"),
     ("bluetooth", "Bluetooth battery"),
     ("media", "Now playing"),
+    ("volume", "Volume"),
 ];
 
 /// Make the widget called `name` in the config. Unknown names get a "?" stand-in, so a typo
@@ -114,10 +122,11 @@ pub fn create(name: &str) -> Box<dyn Widget> {
         "disk" => Box::new(disk::Disk::default()),
         "bluetooth" => Box::new(bluetooth::Bluetooth::default()),
         "media" => Box::new(media::Media::default()),
+        "volume" => Box::new(volume::Volume::default()),
         _ => {
             eprintln!(
                 "unknown widget {name:?} in the config \
-                 (known: cpu, ram, net, disk, bluetooth, media)"
+                 (known: cpu, ram, net, disk, bluetooth, media, volume)"
             );
             Box::new(unknown::Unknown)
         }
@@ -217,6 +226,8 @@ const ICON_COLOUR: (u32, f32) = (0xFFFFFF, 0.8);
 const SMALL_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
 const BUTTON_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
 const LINE_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
+/// A meter's empty part.
+const METER_TRACK: (u32, f32) = (0xFFFFFF, 0.18);
 
 /// The widgets' fonts (DirectWrite text formats), made once by the dock on its first paint.
 pub struct Fonts {
@@ -324,6 +335,29 @@ impl Canvas<'_> {
             Text::Small => (&self.fonts.small, SMALL_COLOUR),
             Text::Button => (&self.fonts.button, BUTTON_COLOUR),
             Text::Line => (&self.fonts.line, LINE_COLOUR),
+        }
+    }
+
+    /// A level meter (volume, 5.7): a thin rounded line across `rect`, filled `fraction`
+    /// (0..1) from the left in `colour`, over a faint track.
+    pub fn meter(&self, fraction: f32, colour: (u32, f32), rect: D2D_RECT_F) {
+        let radius = (rect.bottom - rect.top) / 2.0;
+        let rounded = |rect| D2D1_ROUNDED_RECT {
+            rect,
+            radiusX: radius,
+            radiusY: radius,
+        };
+        let filled = D2D_RECT_F {
+            right: rect.left + (rect.right - rect.left) * fraction.clamp(0.0, 1.0),
+            ..rect
+        };
+        unsafe {
+            self.brush.SetColor(&rgba(METER_TRACK.0, METER_TRACK.1));
+            self.dc.FillRoundedRectangle(&rounded(rect), self.brush);
+            if filled.right > filled.left {
+                self.brush.SetColor(&rgba(colour.0, colour.1));
+                self.dc.FillRoundedRectangle(&rounded(filled), self.brush);
+            }
         }
     }
 

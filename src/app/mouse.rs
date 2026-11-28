@@ -26,6 +26,33 @@ pub(super) fn mouse_px(lparam: LPARAM) -> (i32, i32) {
     (x, y)
 }
 
+/// Where a WM_MOUSEWHEEL happened, in logical px from our window's top-left. Unlike the other
+/// mouse messages, its `lparam` is in *screen* coordinates.
+pub(super) fn wheel_point(hwnd: HWND, lparam: LPARAM) -> (f32, f32) {
+    let (x, y) = mouse_px(lparam);
+    let mut p = POINT { x, y };
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut p);
+    }
+    let scale = 96.0 / unsafe { GetDpiForWindow(hwnd) } as f32;
+    (p.x as f32 * scale, p.y as f32 * scale)
+}
+
+thread_local! {
+    /// Wheel movement not yet worth a whole notch (touchpads scroll in small pieces).
+    static WHEEL_REST: Cell<i32> = const { Cell::new(0) };
+}
+
+/// Whole wheel notches in a WM_MOUSEWHEEL (positive = away from you = up), keeping the
+/// leftover for the next one. A notch is WHEEL_DELTA (120) of the signed high word of `wparam`.
+pub(super) fn wheel_notches(wparam: WPARAM) -> i32 {
+    const WHEEL_DELTA: i32 = 120;
+    let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+    let total = WHEEL_REST.get() + delta;
+    WHEEL_REST.set(total % WHEEL_DELTA); // `%` keeps the sign: -130 → -1 notch, -10 left
+    total / WHEEL_DELTA
+}
+
 /// Has the mouse moved far enough from where the button went down to count as a drag?
 /// Windows' own threshold (a few px; the same one Explorer uses), so a slightly shaky click
 /// stays a click.
@@ -163,6 +190,8 @@ pub(super) fn mouse_over(hwnd: HWND) -> bool {
 
 /// The hover key of the status island's battery (5.4): its label says what's left.
 pub(super) const BATTERY_KEY: &str = "status:battery";
+/// The hover key of the status island's speaker (5.7): its label says the volume.
+pub(super) const SPEAKER_KEY: &str = "status:speaker";
 
 /// Tell the dock where the mouse is (`None` = it left): drives magnification and hover.
 pub(super) fn set_pointer(x: Option<f32>) {
@@ -203,6 +232,16 @@ pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
                 x,
                 bottom,
             })
+        })
+    } else if app_id == SPEAKER_KEY {
+        // The speaker's label (5.7): "Volume 45%", read now (it follows the scroll wheel).
+        let spot = STATUS.with(|s| Some(s.try_borrow().ok()?.speaker_label_spot()))?;
+        spot.map(|(x, bottom)| dock::PreviewFacts {
+            name: status::quick::volume_label(status::quick::volume()),
+            windows: Vec::new(),
+            pixels: None,
+            x,
+            bottom,
         })
     } else {
         DOCK.with(|d| Some(d.try_borrow().ok()?.preview_facts(app_id)))?

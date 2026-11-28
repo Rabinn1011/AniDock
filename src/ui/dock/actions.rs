@@ -49,6 +49,19 @@ impl Dock {
         self.click_at(index, new_instance, None)
     }
 
+    /// Is the tile at `index` a widget?
+    pub fn is_widget(&self, index: usize) -> bool {
+        self.tiles.get(index).is_some_and(|t| t.widget.is_some())
+    }
+
+    /// The scroll wheel turned `notches` over the tile at `index` (positive = up). Only widgets
+    /// that take it react (volume, 5.7). Returns whether it did something (→ redraw).
+    pub fn scroll(&mut self, index: usize, notches: i32) -> bool {
+        let tile = self.tiles.get_mut(index).filter(|t| !t.leaving);
+        tile.and_then(|t| t.widget.as_mut())
+            .is_some_and(|w| w.live.widget.scroll(notches))
+    }
+
     /// `click`, knowing where: `x` = the mouse's x in window coordinates (`None` = not a mouse
     /// click, e.g. a menu item). Widgets with buttons need it (media, 5.6).
     pub fn click_at(&self, index: usize, new_instance: bool, x: Option<f32>) -> Option<Action> {

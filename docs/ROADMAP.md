@@ -113,7 +113,8 @@ Repo stays **private** until this milestone is done.
   island battery's hover label; amber while energy saver is on
 - ✅ 5.5 Disk free space
 - ✅ 5.6 Now playing + media controls — buttons + short title, no album art, dimmed when nothing plays (user)
-- ☐ 5.7 Volume (scroll to change, click to mute); per-app volume popup (user, 5.1)
+- ✅ 5.7 Volume (scroll to change, click to mute) — on the island's speaker *and* as a dock widget with a level
+  line (user); per-app volume popup moved after v1.0 (A.1)
 - ☐ 5.8 Todo / quick notes (popup panel)
 - ☐ 5.9 Pomodoro timer
 - ☐ 5.10 Weather (Open-Meteo, location from config)
@@ -160,6 +161,10 @@ Repo stays **private** until this milestone is done.
 - ☐ 8.7 Redraw only what changed (user, 5.3): dirty-rect presents, so a widget's once-a-second graph
   doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off)
 - Budget check: —
+
+## After v1.0 — nice to have
+- ☐ A.1 Per-app volume popup (user, 5.7): a panel above the speaker — master slider, then one row per app
+  playing sound (icon + slider + mute); exists only while open
 
 ---
 
@@ -721,3 +726,10 @@ Repo stays **private** until this milestone is done.
   (`Dock::click_at`). Fixed: widget menus floated a widget-width above the dock (the tile's top was worked out as for a
   square icon) — now at a hovered icon's height; jump lists find the Recent folder via `SHGetKnownFolderPath` (not
   %APPDATA%). A/B (graphs on): 15.41 vs 15.22 MB, 0.052% vs 0.052% CPU — ~0.2 MB, no measurable CPU. 149 tests.
+- 2026-11-28 — 5.7 done: volume on the island's speaker (scroll = ±2 % a notch in whole percents, unmutes like the
+  volume keys; click = mute instead of Quick Settings, which stays on Wi-Fi / battery / Win+A; hover "Volume 45%" /
+  "Muted (45%)", re-shown after a click and refreshed while scrolling) and as a `volume` widget (speaker + "45%" over a
+  level line, `Canvas::meter`; dim when muted). quick.rs keeps a second handle to the default device's
+  IAudioEndpointVolume (`volume` / `step_volume` / `toggle_mute`) and wakes widgets on its change callback. New
+  WM_MOUSEWHEEL (screen coords → `wheel_point`; touchpad fractions add up in `wheel_notches`) and `Widget::scroll`.
+  Per-app popup → A.1 (after v1.0, user). A/B: 15.23 vs 15.26 MB, 0.059% vs 0.065% CPU — no measurable cost. 153 tests.
