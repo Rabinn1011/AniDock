@@ -62,9 +62,11 @@ fn a_running_app_dropped_into_another_section_stays_unpinned() {
     let mut dock = dock_sections(&[(&["a"], true), (&["c"], false)], &["x"]);
     assert_eq!(ids(&dock)[1], r"c:\x.exe");
     let (cx, cy) = icon_center(&dock, 2);
-    assert!(drag_and_drop(&mut dock, 1, cx + 10.0, cy).is_none());
-    assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\x.exe", r"c:\c.exe"]);
-    assert_eq!(dock.tiles[1].section, 0, "back in its own section");
+    assert!(drag_and_drop(&mut dock, 1, cx + 10.0, cy).is_none(), "nothing saved");
+    assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\c.exe", r"c:\x.exe"]);
+    assert_eq!(dock.tiles[2].section, 1, "in the other section now (4.4b)");
+    assert!(dock.tiles[2].pin.is_none());
+    assert!(dock.sections[1].items.len() == 1, "still only c is saved there");
 }
 
 #[test]

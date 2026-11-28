@@ -99,11 +99,18 @@ fn the_section_a_tile_left_can_take_it_back() {
 }
 
 #[test]
-fn dragging_a_running_app_opens_no_slots() {
+fn a_running_app_can_go_into_an_empty_section_unpinned() {
     let mut dock = dock_sections(&[(&["a"], true), (&[], false)], &["x"]);
     let (x, y) = icon_center(&dock, 1);
     assert!(dock.begin_drag(1, x, y));
     dock.drag_to(x + 1.0, y);
     settle_drag(&mut dock);
-    assert_eq!(slot_index(&dock, 1), None);
+    let slot = slot_index(&dock, 1).expect("running apps go anywhere too (4.4b)");
+    let (sx, sy) = icon_center(&dock, slot);
+    drag_along(&mut dock, sx, sy);
+    assert!(dock.end_drag().is_none(), "nothing saved");
+    settle(&mut dock);
+    assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\x.exe"]);
+    assert_eq!(dock.tiles[1].section, 1);
+    assert!(dock.sections[1].items.is_empty(), "still unpinned");
 }

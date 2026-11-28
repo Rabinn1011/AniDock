@@ -118,37 +118,40 @@ impl Dock {
         let Some(drag) = &self.drag else {
             return Slot::Home;
         };
-        // A running, unpinned app always goes back to its own place: dragging only arranges
-        // pins, it never pins anything (user, 4.1 — pinning is the right-click menu's job,
-        // like "Pin to taskbar"; it used to pin on a drop among the pins since 2.5).
-        if !drag.item {
-            return Slot::Home;
-        }
-        if self.detached(drag.y) {
-            return Slot::Off;
-        }
         let x = drag.x - self.bar_origin().0;
+        // A running, unpinned app goes anywhere, among all the tiles (4.4b), but it's never
+        // pinned by it (user, 4.1 — pinning is the right-click menu's job, like "Pin to
+        // taskbar"), and off the dock it just flies back.
+        if self.detached(drag.y) {
+            return if drag.item { Slot::Off } else { Slot::Home };
+        }
         let section = self.section_at(x);
+        // Pins and widgets are saved where they land; a running app's spot isn't.
+        let slot = |at| {
+            if drag.item {
+                Slot::Pin { section, at }
+            } else {
+                Slot::Spot { section, at }
+            }
+        };
         // Over a collapsed section's folder (4.3): into it, at the end.
         if self.sections.get(section).is_some_and(|s| s.collapsed) {
             let at = self
                 .tiles
                 .iter()
-                .filter(|g| g.is_item() && g.section == section && g.app_id != drag.app_id)
+                .filter(|g| g.in_place_of(section, &drag.app_id))
                 .count();
-            return Slot::Pin { section, at };
+            return slot(at);
         }
-        // A pin goes wherever it's dropped (over a section's running apps: after its pins and
-        // widgets).
+        // Anywhere among the section's tiles: before the first one whose middle is right of
+        // the pointer.
         let at = self
             .tiles
             .iter()
-            .filter(|g| {
-                g.is_item() && !g.leaving && g.section == section && g.app_id != drag.app_id
-            })
+            .filter(|g| g.in_place_of(section, &drag.app_id))
             .filter(|g| g.rest_left + g.width() * g.presence() / 2.0 < x)
             .count();
-        Slot::Pin { section, at }
+        slot(at)
     }
 
     /// Which section `x` (bar coordinates) is over, in the rest layout: sections meet at the
@@ -179,6 +182,9 @@ impl Dock {
     pub fn end_drag(&mut self) -> Option<Vec<Section>> {
         let drag = self.drag.take()?;
         let before = self.sections.clone();
+        // Where everything sits now (with the dropped tile at its spot) is what running apps
+        // keep (arrange.rs) — taken before the rebuild below, which places them from it.
+        self.remember_arrangement();
         let Some(i) = self
             .tiles
             .iter()
@@ -200,9 +206,11 @@ impl Dock {
                 } else {
                     self.remove_pin(&drag.app_id);
                 }
+                self.forget_spot(&drag.app_id);
                 phase = Phase::Poof;
             }
-            Slot::Home => {}
+            // A running app's spot is in memory only (taken above): nothing to save.
+            Slot::Home | Slot::Spot { .. } => {}
             Slot::Pin { .. } => {
                 // (Only pins and widgets get here: see `drag_slot`.) The dragged tile already
                 // sits at its slot (and in its section): the items are in list order.
@@ -244,12 +252,9 @@ impl Dock {
         let Some(drag) = &self.drag else {
             return;
         };
-        if !drag.item {
-            return; // a running app only goes back to its place: nothing to drop into
-        }
         let dragged = drag.app_id.clone();
         let dragged_in = match drag.slot {
-            Slot::Pin { section, .. } => Some(section),
+            Slot::Pin { section, .. } | Slot::Spot { section, .. } => Some(section),
             // Off the dock, or not moved yet: where it was built (its saved section).
             _ => self
                 .tiles
@@ -284,7 +289,7 @@ impl Dock {
         let Some(drag) = &self.drag else {
             return;
         };
-        let Slot::Pin { section, at: k } = drag.slot else {
+        let (Slot::Pin { section, at: k } | Slot::Spot { section, at: k }) = drag.slot else {
             return; // Home and Off: it stays where the rebuild put it
         };
         let Some(d) = self
@@ -294,12 +299,13 @@ impl Dock {
         else {
             return;
         };
+        let dragged = drag.app_id.clone();
         let mut g = self.tiles.remove(d);
         g.section = section;
-        // Before the k-th of the section's other items (pins, widgets), or right after its
-        // last one, or (none there yet) at the start of the section.
+        // Before the k-th of the section's other tiles, or right after its last one, or
+        // (none there yet) at the start of the section.
         let items: Vec<usize> = (0..self.tiles.len())
-            .filter(|&i| self.tiles[i].is_item() && self.tiles[i].section == section)
+            .filter(|&i| self.tiles[i].in_place_of(section, &dragged))
             .collect();
         let at = match (items.get(k), items.last()) {
             (Some(&i), _) => i,

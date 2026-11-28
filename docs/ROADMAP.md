@@ -99,7 +99,7 @@ Repo stays **private** until this milestone is done.
 - ◐ 4.4 Add/remove/reorder widgets and sections via right-click menu (pre-settings UI)
   - ✅ 4.4a Drag widgets like pins (anywhere; off the dock = remove); empty sections open a drop slot
     while dragging (user, 2026-11-28)
-  - ☐ 4.4b Drag unpinned apps anywhere (stay unpinned; spot kept while open; off the dock = fly back)
+  - ✅ 4.4b Drag unpinned apps anywhere (stay unpinned; spot kept while open; off the dock = fly back)
   - ☐ 4.4c Right-click menus: add widget, new / rename / delete / move section
 - ☐ 4.5 Config hot reload (edit TOML → dock updates live)
 - Budget check: —
@@ -624,3 +624,10 @@ Repo stays **private** until this milestone is done.
   `slot:<s>` drop-slot tile (dashed square) while a pin/widget is dragged — an ordinary tile, so layout,
   dividers and `section_at` need no special cases; it becomes the gap when hovered and shrinks away after the
   drop. Empty sections no longer write `item = []`. 110 tests. Budget 16.0 + 1.1 MB, idle CPU 0.08%, exe 1.09 MB.
+- 2026-11-28 — 4.4b (user picks: anywhere, spot kept while the app is open, off the dock = fly back):
+  `ui/dock/arrange.rs` — at every drop the dock remembers the order of all tiles (`Dock::arranged`, memory
+  only); each rebuild puts a remembered running app right after the nearest tile that preceded it last time
+  in its section; entries for gone tiles are dropped (close the app → spot forgotten; dock restart forgets
+  all). New `Slot::Spot` (like `Slot::Pin`, not saved); pins and running apps now count *all* of a section's
+  tiles for the drop position (`Tile::in_place_of`), so a pin can also land between running apps. Drop slots
+  open for running-app drags too. User: "everything is perfect". 114 tests. Budget 15.9 + 1.2 MB, idle ~0%.

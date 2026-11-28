@@ -190,6 +190,7 @@ impl Dock {
             .position(|g| g.section > home)
             .unwrap_or(self.tiles.len());
         self.tiles.splice(at..at, running);
+        self.arrange_running();
         self.add_drop_slots(&mut reuse);
         // Whatever is left in `old` belongs to apps that closed. They stay a moment to shrink
         // away (`leaving`), back at their old position; once fully shrunk, the next update

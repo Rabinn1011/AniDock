@@ -117,11 +117,11 @@ fn unpinning_a_running_app_keeps_its_icon() {
 fn dropping_a_running_app_among_the_pins_doesnt_pin_it() {
     let mut dock = dock_with(&["a", "b"], &["x"]);
     let (bx, by) = icon_center(&dock, 1);
-    // Onto b's left half: no gap opens there, nothing is saved, it flies back home.
+    // Onto b's left half: it goes there (4.4b), but nothing is saved — it's still unpinned.
     assert!(drag_and_drop(&mut dock, 2, bx - 4.0, by).is_none());
     assert_eq!(pin_names(&dock.sections), ["a", "b"]);
-    assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\b.exe", r"c:\x.exe"]);
-    assert!(dock.tiles[2].pin.is_none());
+    assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\x.exe", r"c:\b.exe"]);
+    assert!(dock.tiles[1].pin.is_none());
     assert_eq!(dock.drag_icon.as_ref().unwrap().phase, Phase::Land);
 }
 

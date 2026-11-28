@@ -5,6 +5,7 @@ use super::tile::squirrel_target;
 use super::*;
 
 mod apps;
+mod arrange;
 mod attention;
 mod drag;
 mod folders;

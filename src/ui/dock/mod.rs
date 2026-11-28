@@ -24,9 +24,10 @@
 //! Dragging (2.5): press on an icon and move — the icon lifts into its own little window
 //! (ghost.rs) and follows the mouse, while a gap opens in the dock where it would land. Drop
 //! it among the pins to reorder, or across a divider into another section (4.1); a running,
-//! unpinned app just flies back — dragging never pins (the right-click menu does); drag a pin
-//! a bar's height above the dock and it turns see-through — let go to unpin it, in a puff of
-//! dust. The app saves the new sections. Whenever icons change places in the list, they
+//! unpinned app goes anywhere too but stays unpinned — dragging never pins (the right-click
+//! menu does), and its spot lasts while it's open (4.4b, arrange.rs); drag a pin or widget a
+//! bar's height above the dock and it turns see-through — let go to unpin / remove it, in a
+//! puff of dust. The app saves the new sections. Whenever icons change places in the list, they
 //! *slide* to their new spots (`Tile::shift`, see `rebuild`) instead of jumping.
 //!
 //! Files: this one has the constants and the types (so every file below can use their
@@ -35,6 +36,7 @@
 //!   layout.rs    rest / magnified layout, dividers, hit-testing, window region
 //!   actions.rs   clicks, pin / unpin, facts for menus and previews
 //!   drag.rs      drag and drop
+//!   arrange.rs   where dragged running apps sit (in memory, while they're open)
 //!   attention.rs flashing windows (3.10)
 //!   folders.rs   collapsed sections (4.3): folder tiles, collapse / expand, names on hover
 //!   tile.rs      one tile's state, launch bounce, matching pins to programs
@@ -42,6 +44,7 @@
 //!   tests/       unit tests, one file per area
 
 mod actions;
+mod arrange;
 mod attention;
 mod drag;
 mod folders;
@@ -307,7 +310,10 @@ pub struct PreviewFacts {
 enum Slot {
     /// Into a section, at this position (counting that section's other pins and widgets).
     Pin { section: usize, at: usize },
-    /// An unpinned app's own place among the running apps: no change.
+    /// A running, unpinned app (4.4b): into a section, at this position (counting all of that
+    /// section's other tiles — it can sit between running apps too). Not saved.
+    Spot { section: usize, at: usize },
+    /// An unpinned app's own place (where it was before the drag): no change.
     Home,
     /// Off the dock (pins and widgets only): unpin / remove.
     Off,
@@ -365,6 +371,9 @@ pub struct Dock {
     windows: Vec<AppWindow>,
     foreground: Option<HWND>,
     drag: Option<Drag>,
+    /// The order of the tiles at the last drop, (id, section) — where dragged running apps
+    /// go back to (arrange.rs). Memory only.
+    arranged: Vec<(String, usize)>,
     /// The lifted icon: while dragging, then until it has landed or poofed.
     drag_icon: Option<DragIcon>,
     /// The unpin poof's dust (window coordinates). Separate from the hover trail's pool,
@@ -433,6 +442,7 @@ impl Default for Dock {
             windows: Vec::new(),
             foreground: None,
             drag: None,
+            arranged: Vec::new(),
             drag_icon: None,
             poof: Puffs::default(),
             start: Place {

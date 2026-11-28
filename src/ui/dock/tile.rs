@@ -66,6 +66,13 @@ impl Tile {
         }
     }
 
+    /// One of `section`'s tiles that a tile dragged in (`dragged`) is placed among: not on its
+    /// way out, not a drop slot (the slot *becomes* the dragged tile's gap), not the dragged
+    /// tile itself. Folded tiles count — a drop on a folder goes after them, at the end.
+    pub(super) fn in_place_of(&self, section: usize, dragged: &str) -> bool {
+        self.section == section && !self.leaving && !self.drop_slot && self.app_id != dragged
+    }
+
     /// Not there for the mouse: shrinking away, or folded into a collapsed section.
     pub(super) fn hidden(&self) -> bool {
         self.leaving || self.folded
