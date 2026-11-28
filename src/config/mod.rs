@@ -288,8 +288,9 @@ const HEADER: &str = "\
 #        Manager; graph = true adds a mini graph), 'net' (upload / download speed of the
 #        active connection), 'disk' (free space; drive = 'D', left out = the Windows drive),
 #        'bluetooth' (battery of connected Bluetooth devices; click for Bluetooth settings)
-#        'media' (now playing: previous / play-pause / next and the title) or 'volume'
-#        (scroll on it to change the volume, click to mute).
+#        'media' (now playing: previous / play-pause / next and the title), 'volume'
+#        (scroll on it to change the volume, click to mute), 'mic' (click to mute the
+#        microphone) or 'awake' (click: the PC and screen stay on until clicked again).
 #        Or right-click the dock → Add widget.
 
 ";

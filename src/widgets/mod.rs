@@ -15,21 +15,25 @@
 //! hidden behind a fullscreen app.
 //!
 //! Files:
+//!   awake.rs    keep the PC and screen awake, click to toggle (5.11)
 //!   bluetooth/  battery of connected Bluetooth devices (5.14)
 //!   cpu.rs      CPU usage
 //!   disk.rs     free space on one drive (5.5)
 //!   graph.rs    mini graphs: a short history of readings, drawn as thin bars (5.1)
 //!   media/      now playing + previous / play-pause / next (5.6)
+//!   mic.rs      microphone mute: icon, click to toggle (5.12)
 //!   net.rs      network up / down speed of the active connection (5.3)
 //!   ram.rs      RAM usage (5.2)
 //!   volume.rs   output volume: level line, scroll to change, click to mute (5.7)
 //!   unknown.rs  stands in for a widget name this version doesn't know (a typo in the config)
 
+mod awake;
 mod bluetooth;
 mod cpu;
 pub mod disk;
 mod graph;
 mod media;
+mod mic;
 mod net;
 mod ram;
 mod unknown;
@@ -110,6 +114,8 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("bluetooth", "Bluetooth battery"),
     ("media", "Now playing"),
     ("volume", "Volume"),
+    ("mic", "Microphone mute"),
+    ("awake", "Keep awake"),
 ];
 
 /// Make the widget called `name` in the config. Unknown names get a "?" stand-in, so a typo
@@ -123,10 +129,12 @@ pub fn create(name: &str) -> Box<dyn Widget> {
         "bluetooth" => Box::new(bluetooth::Bluetooth::default()),
         "media" => Box::new(media::Media::default()),
         "volume" => Box::new(volume::Volume::default()),
+        "mic" => Box::new(mic::Mic::default()),
+        "awake" => Box::new(awake::Awake::default()),
         _ => {
             eprintln!(
                 "unknown widget {name:?} in the config \
-                 (known: cpu, ram, net, disk, bluetooth, media, volume)"
+                 (known: cpu, ram, net, disk, bluetooth, media, volume, mic, awake)"
             );
             Box::new(unknown::Unknown)
         }

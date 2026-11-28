@@ -117,9 +117,9 @@ Repo stays **private** until this milestone is done.
   line (user); per-app volume popup moved after v1.0 (A.1)
 - ➜ 5.8 Todo / quick notes — moved after v1.0 (A.2, user)
 - ➜ 5.9 Pomodoro timer — moved after v1.0 (A.3, user)
-- ☐ 5.10 Weather (Open-Meteo, location from config)
-- ☐ 5.11 Keep-awake toggle (`SetThreadExecutionState`) (user, 5.1)
-- ☐ 5.12 Mic mute indicator + toggle (default capture device, Core Audio) (user, 5.1)
+- ➜ 5.10 Weather — moved after v1.0 (A.4, user)
+- ✅ 5.11 Keep-awake toggle (`SetThreadExecutionState`) (user, 5.1) — coffee-cup widget, PC + screen, until clicked off
+- ✅ 5.12 Mic mute indicator + toggle (default capture device, Core Audio) (user, 5.1) — mic widget, red when muted
 - ☐ 5.13 Laptop screen brightness (scroll to change) (user, 5.1)
 - ✅ 5.14 Bluetooth device battery (e.g. earbuds) — try it; devices differ in what they report (user, 5.1)
 - Budget check: —
@@ -167,6 +167,7 @@ Repo stays **private** until this milestone is done.
   playing sound (icon + slider + mute); exists only while open
 - ☐ A.2 Todo / quick notes popup panel (user, 2026-11-28; was 5.8)
 - ☐ A.3 Pomodoro timer (user, 2026-11-28; was 5.9)
+- ☐ A.4 Weather (Open-Meteo, location from config) (user, 2026-11-28; was 5.10)
 
 ---
 
@@ -735,3 +736,11 @@ Repo stays **private** until this milestone is done.
   IAudioEndpointVolume (`volume` / `step_volume` / `toggle_mute`) and wakes widgets on its change callback. New
   WM_MOUSEWHEEL (screen coords → `wheel_point`; touchpad fractions add up in `wheel_notches`) and `Widget::scroll`.
   Per-app popup → A.1 (after v1.0, user). A/B: 15.23 vs 15.26 MB, 0.059% vs 0.065% CPU — no measurable cost. 153 tests.
+- 2026-11-28 — 5.9 Pomodoro and 5.10 Weather moved after v1.0 (A.3, A.4, user).
+- 2026-11-28 — 5.11 + 5.12 done together (user): `awake` widget = coffee cup (EC32), click toggles
+  `SetThreadExecutionState(ES_CONTINUOUS | SYSTEM | DISPLAY)` on the UI thread; amber while on; off when the widget is
+  removed, and Windows drops it with the process (checked: CallNtPowerInformation SystemExecutionState 0x3 with the cup
+  on → 0x0 a second after the dock closed; `powercfg /requests` needs admin). `mic` widget = default capture device's
+  IAudioEndpointVolume, mute callback + default-device watch → `wake()`; E720 / red F781 when muted; hover "Microphone
+  on · <name>" (PKEY_Device_FriendlyName); doesn't open the mic (no in-use indicator). A/B both: 15.69 vs 15.29 MB,
+  0.059% vs 0.052% CPU — ~0.4 MB, no measurable CPU. 155 tests. Left in Phase 5: 5.13 laptop brightness.
