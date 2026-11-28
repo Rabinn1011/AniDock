@@ -15,20 +15,45 @@
 //! hidden behind a fullscreen app.
 //!
 //! Files:
+//!   awake.rs    keep the PC and screen awake, click to toggle (5.11)
+//!   bluetooth/  battery of connected Bluetooth devices (5.14)
+//!   brightness.rs laptop screen brightness: level line, scroll to change (5.13)
 //!   cpu.rs      CPU usage
+//!   disk.rs     free space on one drive (5.5)
+//!   graph.rs    mini graphs: a short history of readings, drawn as thin bars (5.1)
+//!   level.rs    the icon + % + level line look of volume and brightness
+//!   media/      now playing + previous / play-pause / next (5.6)
+//!   mic.rs      microphone mute: icon, click to toggle (5.12)
+//!   net.rs      network up / down speed of the active connection (5.3)
+//!   ram.rs      RAM usage (5.2)
+//!   volume.rs   output volume: level line, scroll to change, click to mute (5.7)
 //!   unknown.rs  stands in for a widget name this version doesn't know (a typo in the config)
 
+mod awake;
+mod bluetooth;
+mod brightness;
 mod cpu;
+pub mod disk;
+mod graph;
+mod level;
+mod media;
+mod mic;
+mod net;
+mod ram;
 mod unknown;
+mod volume;
 
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT, ID2D1RenderTarget, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::*;
-use windows::core::{HSTRING, Result, w};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+use windows::core::{BOOL, HSTRING, PCWSTR, Result, w};
 
 use crate::apps::winops::Action;
 use crate::render::rgba;
@@ -46,23 +71,77 @@ pub trait Widget {
     fn width(&self) -> f32;
     /// Draw itself into `rect` (surface coordinates, logical px).
     fn draw(&self, canvas: &Canvas, rect: D2D_RECT_F);
-    /// What a click does (`None` = nothing).
-    fn click(&self) -> Option<Action> {
+    /// What a click at `x` (logical px from the widget's left edge) does (`None` = nothing).
+    /// Most widgets ignore `x`; one with buttons (media, 5.6) uses it to tell them apart.
+    fn click(&self, _x: f32) -> Option<Action> {
         None
     }
+    /// The hover label (`None` = no label): details that don't fit in the tile.
+    fn hover(&self) -> Option<String> {
+        None
+    }
+    /// Re-read soon after Windows says devices changed (connected, removed).
+    fn on_device_change(&self) -> bool {
+        false
+    }
+    /// Re-read right away when something calls `wake()` — for widgets Windows tells about
+    /// changes on its own threads (media, 5.6), so they don't have to poll.
+    fn on_wake(&self) -> bool {
+        false
+    }
+    /// The scroll wheel turned `notches` over it (positive = up). Returns true if it did
+    /// something and what it shows changed (→ redraw). Most widgets ignore it.
+    fn scroll(&mut self, _notches: i32) -> bool {
+        false
+    }
+    /// Whether its mini graph is shown; `None` = it has no graph (no "Show graph" menu item).
+    fn graph(&self) -> Option<bool> {
+        None
+    }
+    /// Show or hide the mini graph (from the config, or the menu).
+    fn set_graph(&mut self, _on: bool) {}
+    /// The drive it shows, e.g. "C" (`None` = not a disk widget: no "Drive" menu).
+    fn drive(&self) -> Option<String> {
+        None
+    }
+    /// Show drive `letter` ("" = the Windows drive), from the config or the menu.
+    fn set_drive(&mut self, _letter: &str) {}
 }
 
 /// Every widget there is: (config name, menu label) — the "Add widget" menu (4.4c). Add new
 /// widgets here *and* in `create`.
-pub const KNOWN: &[(&str, &str)] = &[("cpu", "CPU")];
+pub const KNOWN: &[(&str, &str)] = &[
+    ("cpu", "CPU"),
+    ("ram", "RAM"),
+    ("net", "Network speed"),
+    ("disk", "Disk space"),
+    ("bluetooth", "Bluetooth battery"),
+    ("media", "Now playing"),
+    ("volume", "Volume"),
+    ("mic", "Microphone mute"),
+    ("awake", "Keep awake"),
+    ("brightness", "Screen brightness"),
+];
 
 /// Make the widget called `name` in the config. Unknown names get a "?" stand-in, so a typo
 /// shows up in the dock (and stays in the file) instead of silently vanishing.
 pub fn create(name: &str) -> Box<dyn Widget> {
     match name {
         "cpu" => Box::new(cpu::Cpu::default()),
+        "ram" => Box::new(ram::Ram::default()),
+        "net" => Box::new(net::Net::default()),
+        "disk" => Box::new(disk::Disk::default()),
+        "bluetooth" => Box::new(bluetooth::Bluetooth::default()),
+        "media" => Box::new(media::Media::default()),
+        "volume" => Box::new(volume::Volume::default()),
+        "mic" => Box::new(mic::Mic::default()),
+        "awake" => Box::new(awake::Awake::default()),
+        "brightness" => Box::new(brightness::Brightness::default()),
         _ => {
-            eprintln!("unknown widget {name:?} in the config (known: cpu)");
+            eprintln!(
+                "unknown widget {name:?} in the config \
+                 (known: cpu, ram, net, disk, bluetooth, media, volume, mic, awake, brightness)"
+            );
             Box::new(unknown::Unknown)
         }
     }
@@ -79,6 +158,43 @@ impl Live {
     pub fn new(widget: Box<dyn Widget>, now: Instant) -> Self {
         Self { widget, due: now }
     }
+
+    /// Update it by `at` at the latest (e.g. devices changed: re-read soon).
+    pub fn due_by(&mut self, at: Instant) {
+        self.due = self.due.min(at);
+    }
+}
+
+/// Posted to the dock window by `wake`: widgets with `on_wake` should re-read now.
+pub const WAKE_MSG: u32 = WM_APP + 9;
+
+/// The dock window, for `wake` (a raw number: window handles aren't thread-safe in Rust).
+static TARGET: AtomicIsize = AtomicIsize::new(0);
+/// A WAKE_MSG is already on its way: a burst of wakes costs one re-read.
+static WAKE_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Where `wake` posts to (the dock window, at start-up).
+pub fn set_target(hwnd: HWND) {
+    TARGET.store(hwnd.0 as isize, Ordering::SeqCst);
+}
+
+/// Ask the dock to update the `on_wake` widgets soon. Safe from any thread: it only posts a
+/// message (and only one until the dock has handled it).
+pub fn wake() {
+    if WAKE_PENDING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let hwnd = HWND(TARGET.load(Ordering::SeqCst) as *mut _);
+    let posted = !hwnd.is_invalid()
+        && unsafe { PostMessageW(Some(hwnd), WAKE_MSG, WPARAM(0), LPARAM(0)) }.is_ok();
+    if !posted {
+        WAKE_PENDING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The dock got WAKE_MSG: the next `wake` posts a new one.
+pub fn woken() {
+    WAKE_PENDING.store(false, Ordering::SeqCst);
 }
 
 /// Widgets due within this of each other update in the same wake-up.
@@ -108,24 +224,48 @@ pub fn run_due<'a>(
 pub enum Text {
     Label,
     Value,
+    /// An icon: a character of Windows' icon font (e.g. a headphones sign), label-sized.
+    Icon,
+    /// A smaller value, for two values stacked (network ↑ / ↓).
+    Small,
+    /// A button's icon (media previous / play / next), bigger than `Icon`.
+    Button,
+    /// One line of left-aligned text, cut off with "…" when it doesn't fit (a song title).
+    Line,
 }
 
 const LABEL_COLOUR: (u32, f32) = (0xFFFFFF, 0.6);
 const VALUE_COLOUR: (u32, f32) = (0xFFFFFF, 0.95);
+const ICON_COLOUR: (u32, f32) = (0xFFFFFF, 0.8);
+const SMALL_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
+const BUTTON_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
+const LINE_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
+/// A meter's empty part.
+const METER_TRACK: (u32, f32) = (0xFFFFFF, 0.18);
 
 /// The widgets' fonts (DirectWrite text formats), made once by the dock on its first paint.
 pub struct Fonts {
     label: IDWriteTextFormat,
     value: IDWriteTextFormat,
+    icon: IDWriteTextFormat,
+    small: IDWriteTextFormat,
+    button: IDWriteTextFormat,
+    line: IDWriteTextFormat,
 }
 
 impl Fonts {
     pub fn new() -> Result<Self> {
         unsafe {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let format = |weight, size| -> Result<IDWriteTextFormat> {
+            // Windows 11's icon font; Windows 10 has the same icons under another name.
+            let icons = if has_font(&dwrite, w!("Segoe Fluent Icons")) {
+                w!("Segoe Fluent Icons")
+            } else {
+                w!("Segoe MDL2 Assets")
+            };
+            let format = |family, weight, size| -> Result<IDWriteTextFormat> {
                 let f = dwrite.CreateTextFormat(
-                    w!("Segoe UI"),
+                    family,
                     None,
                     weight,
                     DWRITE_FONT_STYLE_NORMAL,
@@ -138,11 +278,39 @@ impl Fonts {
                 f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
                 Ok(f)
             };
+            // A line that ends in "…" when too long: left-aligned, trimmed per character.
+            let line = format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.0)?;
+            line.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            let ellipsis = dwrite.CreateEllipsisTrimmingSign(&line)?;
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
+            line.SetTrimming(&trimming, &ellipsis)?;
             Ok(Self {
-                label: format(DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.0)?,
-                value: format(DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?,
+                label: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.0)?,
+                value: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?,
+                icon: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 11.0)?,
+                small: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5)?,
+                button: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 13.0)?,
+                line,
             })
         }
+    }
+}
+
+/// Whether the system has the font `family` installed.
+fn has_font(dwrite: &IDWriteFactory, family: PCWSTR) -> bool {
+    unsafe {
+        let mut fonts = None;
+        if dwrite.GetSystemFontCollection(&mut fonts, false).is_err() {
+            return false;
+        }
+        let (mut index, mut exists) = (0u32, BOOL::default());
+        fonts.is_some_and(|f| {
+            f.FindFamilyName(family, &mut index, &mut exists).is_ok() && exists.as_bool()
+        })
     }
 }
 
@@ -162,11 +330,49 @@ pub struct Canvas<'a> {
 impl Canvas<'_> {
     /// `text` centred in `rect`, in one of the shared styles.
     pub fn text(&self, text: &str, style: Text, rect: D2D_RECT_F) {
-        let (format, colour) = match style {
+        let (format, colour) = self.style(style);
+        self.text_in(text, format, rgba(colour.0, colour.1), rect);
+    }
+
+    /// `text` in one of the shared styles but another colour (e.g. a low battery in amber).
+    pub fn text_tinted(&self, text: &str, style: Text, colour: (u32, f32), rect: D2D_RECT_F) {
+        let (format, _) = self.style(style);
+        self.text_in(text, format, rgba(colour.0, colour.1), rect);
+    }
+
+    /// A style's font and its usual colour.
+    fn style(&self, style: Text) -> (&IDWriteTextFormat, (u32, f32)) {
+        match style {
             Text::Label => (&self.fonts.label, LABEL_COLOUR),
             Text::Value => (&self.fonts.value, VALUE_COLOUR),
+            Text::Icon => (&self.fonts.icon, ICON_COLOUR),
+            Text::Small => (&self.fonts.small, SMALL_COLOUR),
+            Text::Button => (&self.fonts.button, BUTTON_COLOUR),
+            Text::Line => (&self.fonts.line, LINE_COLOUR),
+        }
+    }
+
+    /// A level meter (volume, 5.7): a thin rounded line across `rect`, filled `fraction`
+    /// (0..1) from the left in `colour`, over a faint track.
+    pub fn meter(&self, fraction: f32, colour: (u32, f32), rect: D2D_RECT_F) {
+        let radius = (rect.bottom - rect.top) / 2.0;
+        let rounded = |rect| D2D1_ROUNDED_RECT {
+            rect,
+            radiusX: radius,
+            radiusY: radius,
         };
-        self.text_in(text, format, rgba(colour.0, colour.1), rect);
+        let filled = D2D_RECT_F {
+            right: rect.left + (rect.right - rect.left) * fraction.clamp(0.0, 1.0),
+            ..rect
+        };
+        unsafe {
+            self.brush.SetColor(&rgba(METER_TRACK.0, METER_TRACK.1));
+            self.dc.FillRoundedRectangle(&rounded(rect), self.brush);
+            if filled.right > filled.left {
+                self.brush.SetColor(&rgba(colour.0, colour.1));
+                self.dc.FillRoundedRectangle(&rounded(filled), self.brush);
+            }
+        }
     }
 
     fn text_in(

@@ -186,6 +186,21 @@ pub(super) extern "system" fn wndproc(
                 tick_clock(hwnd);
                 LRESULT(0)
             }
+            // Devices were added, removed or changed (e.g. earbuds connected): widgets that
+            // show devices re-read in a second — one read for the whole burst (5.14).
+            WM_DEVICECHANGE => {
+                if wparam.0 == DBT_DEVNODES_CHANGED as usize {
+                    let soon = Instant::now() + Duration::from_secs(1);
+                    let any = DOCK.with(|d| {
+                        d.try_borrow_mut()
+                            .is_ok_and(|mut d| d.devices_changed(soon))
+                    });
+                    if any {
+                        tick_widgets(hwnd); // re-arms the widget timer for `soon`
+                    }
+                }
+                LRESULT(1)
+            }
             WM_POWERBROADCAST => {
                 match wparam.0 as u32 {
                     PBT_APMRESUMEAUTOMATIC => {
@@ -195,6 +210,9 @@ pub(super) extern "system" fn wndproc(
                     // Battery percentage / plugged in or out (registered in ui/status/quick.rs).
                     // (Energy saver switches blur off: look::refresh.)
                     PBT_POWERSETTINGCHANGE | PBT_APMPOWERSTATUSCHANGE => {
+                        if wparam.0 as u32 == PBT_POWERSETTINGCHANGE {
+                            power::note_setting(lparam); // energy saver on / off (5.4)
+                        }
                         refresh_quick();
                         if look::refresh() {
                             request_frame();
@@ -233,7 +251,18 @@ pub(super) extern "system" fn wndproc(
                 if changed {
                     request_frame();
                 }
-                set_pointer(part.is_none().then_some(x));
+                // On the battery or the speaker: its hover label (5.4, 5.7).
+                let label = STATUS.with(|s| {
+                    let s = s.try_borrow().ok()?;
+                    if s.on_battery(x, y) {
+                        Some(BATTERY_KEY)
+                    } else if s.on_speaker(x, y) {
+                        Some(SPEAKER_KEY)
+                    } else {
+                        None
+                    }
+                });
+                set_pointer_or(part.is_none().then_some(x), label);
                 LRESULT(0)
             }
             // Also sent when the region shrinks away from under a still mouse.
@@ -315,7 +344,21 @@ pub(super) extern "system" fn wndproc(
                 // its keyboard-focus ring on the Wi-Fi tile: Windows draws that whenever it's
                 // opened other than from its own taskbar button.)
                 if let Some(pressed) = PRESSED_STATUS.take() {
-                    let at = status_part(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
+                    let (x, y) = (mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
+                    let at = status_part(x, y);
+                    // The speaker mutes / unmutes instead (user, 5.7); Quick Settings is still
+                    // on the Wi-Fi and battery icons (and Win+A).
+                    let speaker = STATUS.with(|s| s.try_borrow().is_ok_and(|s| s.on_speaker(x, y)));
+                    if pressed == status::Part::Quick
+                        && at == Some(pressed)
+                        && speaker
+                        && mouse_over(hwnd)
+                    {
+                        status::quick::toggle_mute();
+                        // The press hid the label: bring it back, saying "Muted (45%)".
+                        preview::hover(Some(SPEAKER_KEY));
+                        return LRESULT(0);
+                    }
                     if at == Some(pressed) && mouse_over(hwnd) {
                         match pressed {
                             status::Part::Tray => {
@@ -369,7 +412,8 @@ pub(super) extern "system" fn wndproc(
                     // Shift+click = new instance, as on the Windows taskbar.
                     let shift = wparam.0 & MK_SHIFT != 0;
                     // Decide while borrowing the dock, act after the borrow ends.
-                    let action = DOCK.with(|d| d.try_borrow().ok()?.click(i, shift));
+                    let x = mouse_x(hwnd, lparam);
+                    let action = DOCK.with(|d| d.try_borrow().ok()?.click_at(i, shift, Some(x)));
                     if cfg!(debug_assertions) {
                         eprintln!("{} click icon {i}: {action:?}", log_time());
                     }
@@ -382,6 +426,10 @@ pub(super) extern "system" fn wndproc(
                             request_frame();
                         }
                         winops::perform(action);
+                    } else if DOCK.with(|d| d.try_borrow().is_ok_and(|d| d.is_widget(i))) {
+                        // A widget that acted itself (mute, play / pause): the press hid its
+                        // label — bring it back, showing the new state.
+                        HOVER_APP.with(|h| preview::hover(h.borrow().as_deref()));
                     }
                 }
                 LRESULT(0)
@@ -396,6 +444,47 @@ pub(super) extern "system" fn wndproc(
             // Network / volume changed (posted from Windows' threads, see ui/status/quick.rs).
             quick::QUICK_MSG => {
                 refresh_quick();
+                LRESULT(0)
+            }
+            // The scroll wheel (5.7): over the island's speaker, or a dock widget that takes it
+            // (volume), it changes the volume. Elsewhere it does nothing.
+            WM_MOUSEWHEEL => {
+                let notches = wheel_notches(wparam);
+                if notches == 0 {
+                    return LRESULT(0);
+                }
+                let (x, y) = wheel_point(hwnd, lparam);
+                if status_part(x, y).is_some() {
+                    let speaker = STATUS.with(|s| s.try_borrow().is_ok_and(|s| s.on_speaker(x, y)));
+                    if speaker {
+                        status::quick::step_volume(notches);
+                        preview::refresh(); // its label follows: "Volume 46%"
+                    }
+                    return LRESULT(0);
+                }
+                let used = DOCK.with(|d| {
+                    d.try_borrow_mut().is_ok_and(|mut d| {
+                        let i = d.hit_test(x);
+                        i.is_some_and(|i| d.scroll(i, notches))
+                    })
+                });
+                if used {
+                    request_frame();
+                    preview::refresh();
+                }
+                LRESULT(0)
+            }
+            // A widget's watcher saw a change on Windows' threads (media, 5.6): update the
+            // widgets that listen now (one message for a burst, see widgets::wake).
+            widgets::WAKE_MSG => {
+                widgets::woken();
+                let any = DOCK.with(|d| {
+                    d.try_borrow_mut()
+                        .is_ok_and(|mut d| d.widgets_woken(Instant::now()))
+                });
+                if any {
+                    tick_widgets(hwnd);
+                }
                 LRESULT(0)
             }
             RESCAN_MSG => {

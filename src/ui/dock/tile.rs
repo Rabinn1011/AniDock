@@ -40,7 +40,10 @@ impl Tile {
 
     /// A widget's tile: `id` is its identity in the dock (see `Tile::app_id`).
     pub(super) fn widget(id: String, item: &WidgetItem) -> Self {
-        let live = widgets::Live::new(widgets::create(&item.widget), std::time::Instant::now());
+        let mut widget = widgets::create(&item.widget);
+        widget.set_graph(item.graph);
+        widget.set_drive(&item.drive);
+        let live = widgets::Live::new(widget, std::time::Instant::now());
         Self {
             widget: Some(WidgetTile {
                 item: item.clone(),

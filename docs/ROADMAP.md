@@ -106,19 +106,30 @@ Repo stays **private** until this milestone is done.
   GPU 0.04%, exe 1.12 MB ✅
 
 ## Phase 5 — Built-in widgets
-- ☐ 5.1 CPU usage (number + mini sparkline)
-- ☐ 5.2 RAM usage
-- ☐ 5.3 Network up/down speed
-- ☐ 5.4 Battery (percent, charging state, time left)
-- ☐ 5.5 Disk free space
-- ☐ 5.6 Now playing + media controls
-- ☐ 5.7 Volume (scroll to change, click to mute)
-- ☐ 5.8 Todo / quick notes (popup panel)
-- ☐ 5.9 Pomodoro timer
-- ☐ 5.10 Weather (Open-Meteo, location from config)
-- Budget check: —
+- ✅ 5.1 CPU usage (number + mini sparkline)
+- ✅ 5.2 RAM usage
+- ✅ 5.3 Network up/down speed
+- ✅ 5.4 Battery (percent, charging state, time left) — not a widget (user): time left in the status
+  island battery's hover label; amber while energy saver is on
+- ✅ 5.5 Disk free space
+- ✅ 5.6 Now playing + media controls — buttons + short title, no album art, dimmed when nothing plays (user)
+- ✅ 5.7 Volume (scroll to change, click to mute) — on the island's speaker *and* as a dock widget with a level
+  line (user); per-app volume popup moved after v1.0 (A.1)
+- ➜ 5.8 Todo / quick notes — moved after v1.0 (A.2, user)
+- ➜ 5.9 Pomodoro timer — moved after v1.0 (A.3, user)
+- ➜ 5.10 Weather — moved after v1.0 (A.4, user)
+- ✅ 5.11 Keep-awake toggle (`SetThreadExecutionState`) (user, 5.1) — coffee-cup widget, PC + screen, until clicked off
+- ✅ 5.12 Mic mute indicator + toggle (default capture device, Core Audio) (user, 5.1) — mic widget, red when muted
+- ✅ 5.13 Laptop screen brightness (scroll to change) (user, 5.1) — like volume: sun + % + level line, 5 % a notch
+- ✅ 5.14 Bluetooth device battery (e.g. earbuds) — try it; devices differ in what they report (user, 5.1)
+- Budget check: every Phase 5 widget in the dock (CPU, RAM, net, 2× disk, Bluetooth, media, volume, mic, awake,
+  brightness): 12.8–15.7 MB + 1.2 MB watchdog, idle CPU 0.03–0.07% (graphs on or off), exe 1.23 MB ✅
 
 ## Phase 6 — Themes & anime effects
+- ☐ 6.0 The dock never overlaps the status island (user, 5.13): it's centred and grows both ways, but the island
+  takes ~290 px on the right only, so a wide dock (all Phase 5 widgets) runs into it. Stay centred while it fits;
+  then slide left just enough to keep a gap from the island; past that, shrink/overflow (decide with the user).
+  Related: widgets left of Start + Search (7.3).
 - ☐ 6.1 Theme engine: token files (colors, radius, sizes, fonts, effect preset), hot reload
 - ☐ 6.2 Default theme polish (light + dark)
 - ☐ 6.2b Readability over light backgrounds (user, 2026-11-28): the 3.8 halo was removed (it doubled the
@@ -152,7 +163,16 @@ Repo stays **private** until this milestone is done.
 - ☐ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
 - ☐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar
 - ☐ 8.6 Final budget audit + README with screenshots
+- ☐ 8.7 Redraw only what changed (user, 5.3): dirty-rect presents, so a widget's once-a-second graph
+  doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off)
 - Budget check: —
+
+## After v1.0 — nice to have
+- ☐ A.1 Per-app volume popup (user, 5.7): a panel above the speaker — master slider, then one row per app
+  playing sound (icon + slider + mute); exists only while open
+- ☐ A.2 Todo / quick notes popup panel (user, 2026-11-28; was 5.8)
+- ☐ A.3 Pomodoro timer (user, 2026-11-28; was 5.9)
+- ☐ A.4 Weather (Open-Meteo, location from config) (user, 2026-11-28; was 5.10)
 
 ---
 
@@ -647,3 +667,92 @@ Repo stays **private** until this milestone is done.
   (`Dock::replace_sections`, animated) and all `[dock]` settings (`app/reload.rs::apply_settings`, shared with
   startup); waits while dragging / a menu is open. config.rs → `config/` (mod, reload, tests). Header text
   updated (comments are still lost on the dock's own saves). User: "works". 128 tests.
+- 2026-11-28 — 5.1: CPU widget gets a graph of the last 20 readings as thin bars beside "CPU / 12%" (user's
+  picks: beside the number, thin bars; green bars, user). `widgets/graph.rs`: `History` = fixed 20-slot ring
+  buffer (no allocation), `Canvas::bars` = one FillRectangle per bar over a faint track, colour per widget.
+  Widget 36 → 80 px. Now a frame every second while it's visible (was: only when the % changed — most seconds
+  anyway). Cost vs 4.5: RAM 14.9–15.2 MB (was 14.8–15.0), idle CPU 0.03 / 0.07 / 0.15% (was 0.065%): no
+  measurable difference. User's widget wishlist (5.11–5.14) added after a review of an AI-suggested list;
+  skipped: clipboard history (Win+V), window switcher (the dock), virtual desktops (undocumented COM that
+  breaks across builds), calculator (Search does maths). 129 tests.
+- 2026-11-28 — 5.14 (done early, user's buds at hand): `widgets/bluetooth.rs` — "BT" over the lowest level of
+  connected devices (amber ≤ 20%, red ≤ 10%), hover lists them (new `Widget::hover`, shown in the preview
+  label), click = ms-settings:bluetooth. Reads the battery device property (`{104EA319-…} 2`, what Settings
+  shows) with cfgmgr32 every 30 s and 1 s after `WM_DEVICECHANGE`/DBT_DEVNODES_CHANGED (`Widget::on_device_change`,
+  `Dock::devices_changed`). Entries grouped by container ID. Found live: the classic hands-free entry has the
+  live level (83% both buds in, 100% right only), two LE entries held stale 99/100%; the connected flag
+  (`{83DA6326-…} 15`) sits on each kind's main entry → a level counts only if its own kind (classic / LE) is
+  connected. Windows has one level per device, not per bud. Cost: RAM 14.8–15.3 MB (was 14.9–15.2), idle CPU
+  0.05–0.13% (noise range as before). 132 tests.
+- 2026-11-28 — 5.14 follow-up (user): a device-kind icon instead of "BT", one column per connected device (up to
+  3, side by side; the widget widens / narrows as devices come and go). Kind from `DEVPKEY_Bluetooth_ClassOfDevice`
+  (major / minor class → headphones, speaker, mouse, keyboard, gamepad, phone, computer; LE-only → Bluetooth
+  sign; the user's speakers report "headset"); icons = characters of Segoe Fluent Icons (MDL2 Assets fallback)
+  via a new `Text::Icon` widget style. `widgets/bluetooth/` = mod, read, kind, tests. A/B on the same build
+  (30 s runs, alternating): with the widget 15.4–15.7 MB / 0.09–0.12% CPU, without 15.1–15.3 MB / 0.07–0.10% →
+  ~0.35 MB (icon font + cfgmgr32), CPU within noise. 134 tests.
+- 2026-11-28 — 5.2: `widgets/ram.rs` — "RAM" over Windows' memory load % (`GlobalMemoryStatusEx`, once a second,
+  same wake-up and frame as CPU) and 20 green bars like CPU (user); hover "Memory: 9.8 of 16.0 GB in use"; click
+  = Task Manager. The label + number + graph drawing moved into `graph.rs` (`Canvas::readout`, `READOUT_WIDTH`,
+  `GREEN`), shared by CPU and RAM. A/B (30 s, alternating): with 15.3 MB / 0.08–0.10% CPU, without 15.2–15.3 MB /
+  0.07% → ~0.05 MB, ≤ +0.02% CPU. 136 tests.
+- 2026-11-28 — 5.3 (user's picks: two small numbers, active connection only): `widgets/net.rs` — "↑ 12 KB/s" over
+  "↓ 1.2 MB/s" (new `Text::Small`, 10.5 px) for the interface Windows routes internet traffic through
+  (`shell/network.rs::internet_interface`, moved out of quick.rs, shared with the status island's icon);
+  `GetIfEntry2` byte counters once a second; a frame only when the text changes; the connection changing resets
+  the reading; hover = connection name + speeds; click = Task Manager. A/B (30 s, alternating): with 15.4–15.5 MB
+  / 0.11–0.12% CPU, without 15.1–15.4 MB / 0.10–0.14% → ≤ 0.3 MB, CPU no difference. Note: the whole dock now
+  idles at ~0.1–0.14% (the CPU / RAM graphs draw a frame a second) — at the edge of measure.ps1's 0.1% line.
+  139 tests.
+- 2026-11-28 — 5.3 follow-up (user): the CPU / RAM mini graph is a per-widget toggle — right-click → "Show graph"
+  (`Widget::graph` / `set_graph`, `Dock::toggle_graph`), saved as `graph = true` on the widget item; off by default
+  (user), new widgets too. Off = 36 px wide and a frame only when the % changes; readings are still kept, so
+  switching on shows history at once. A/B (30 s, alternating): graphs on 0.10–0.13% idle CPU, off 0.05–0.07%, RAM
+  the same. The proper fix (redraw only what changed) = new 8.7. 140 tests.
+- 2026-11-28 — 5.4 (user: skip the widget, the island already shows the battery): hovering the island's battery
+  shows "Battery 76% · 3 h 12 min left · Energy saver on" / "Charging" / "Fully charged" (`quick::battery_details`,
+  read fresh; hover key `status:battery` through the dock's preview label, `Status::on_battery`). Energy saver turns
+  the battery and its % amber (user; wins over plugged-in green, not over critical red). Found live: Windows 11's
+  Energy Saver leaves `SystemStatusFlag` at 0 — the 3.7b energy-saver look never triggered either. Fix:
+  `shell/power.rs` keeps the state from the `GUID_ENERGY_SAVER_STATUS` power-setting notification (sent at
+  registration and on every switch, value in the message); look.rs and the battery share it. User: "works
+  flawlessly". Budget 15.2 MB, idle CPU 0.10%, exe 1.16 MB. 142 tests.
+- 2026-11-28 — CPU / RAM read every 2 s instead of every second (user; `graph::READOUT_EVERY`): each change of the
+  CPU % redraws the dock, and it changes almost every reading. Graphs keep 20 bars = the last 40 s. User's dock
+  (CPU + RAM with graphs hidden, Bluetooth): idle CPU 0.05–0.07% → 0.03–0.05%, 14.9 MB.
+- 2026-11-28 — 5.5 (user: one widget per drive): `widgets/disk.rs` — "C:" over the free space ("112 GB"), amber
+  under 10 % free, red under 5 %; `GetDiskFreeSpaceExW` once a minute and 1 s after a device change; hover = volume
+  name + "free of total"; click opens the drive. Right-click → "Drive ▸" lists fixed + removable drives
+  (`available_drives`, `Widget::drive` / `set_drive`, `Dock::set_drive`), saved as `drive = "D"` (left out = the
+  Windows drive). A/B with two disk widgets vs none: 14.9–15.2 MB / 0.05–0.08% vs 15.0 MB / 0.07–0.08% — no
+  measurable cost. 145 tests.
+- 2026-11-28 — 5.6 done: now playing widget (`widgets/media/`): ⏮ ⏯ ⏭ + title cut with "…" (new `Text::Button` /
+  `Text::Line` styles), hover "Title — Artist (paused)", title click = play/pause, buttons the app doesn't allow are
+  dimmed. Windows' media sessions (GlobalSystemMediaTransportControlsSessionManager, WinRT) — event-driven: handlers on
+  Windows' thread pool read the facts and call `widgets::wake()` (WAKE_MSG, coalesced; `Widget::on_wake`), so no
+  polling and the UI thread never waits on another app. `Widget::click` now gets the x inside the widget
+  (`Dock::click_at`). Fixed: widget menus floated a widget-width above the dock (the tile's top was worked out as for a
+  square icon) — now at a hovered icon's height; jump lists find the Recent folder via `SHGetKnownFolderPath` (not
+  %APPDATA%). A/B (graphs on): 15.41 vs 15.22 MB, 0.052% vs 0.052% CPU — ~0.2 MB, no measurable CPU. 149 tests.
+- 2026-11-28 — 5.7 done: volume on the island's speaker (scroll = ±2 % a notch in whole percents, unmutes like the
+  volume keys; click = mute instead of Quick Settings, which stays on Wi-Fi / battery / Win+A; hover "Volume 45%" /
+  "Muted (45%)", re-shown after a click and refreshed while scrolling) and as a `volume` widget (speaker + "45%" over a
+  level line, `Canvas::meter`; dim when muted). quick.rs keeps a second handle to the default device's
+  IAudioEndpointVolume (`volume` / `step_volume` / `toggle_mute`) and wakes widgets on its change callback. New
+  WM_MOUSEWHEEL (screen coords → `wheel_point`; touchpad fractions add up in `wheel_notches`) and `Widget::scroll`.
+  Per-app popup → A.1 (after v1.0, user). A/B: 15.23 vs 15.26 MB, 0.059% vs 0.065% CPU — no measurable cost. 153 tests.
+- 2026-11-28 — 5.9 Pomodoro and 5.10 Weather moved after v1.0 (A.3, A.4, user).
+- 2026-11-28 — 5.11 + 5.12 done together (user): `awake` widget = coffee cup (EC32), click toggles
+  `SetThreadExecutionState(ES_CONTINUOUS | SYSTEM | DISPLAY)` on the UI thread; amber while on; off when the widget is
+  removed, and Windows drops it with the process (checked: CallNtPowerInformation SystemExecutionState 0x3 with the cup
+  on → 0x0 a second after the dock closed; `powercfg /requests` needs admin). `mic` widget = default capture device's
+  IAudioEndpointVolume, mute callback + default-device watch → `wake()`; E720 / red F781 when muted; hover "Microphone
+  on · <name>" (PKEY_Device_FriendlyName); doesn't open the mic (no in-use indicator). A/B both: 15.69 vs 15.29 MB,
+  0.059% vs 0.052% CPU — ~0.4 MB, no measurable CPU. 155 tests. Left in Phase 5: 5.13 laptop brightness.
+- 2026-11-28 — 5.13 done: `brightness` widget (sun + % + level line, shared with volume as `Canvas::level` in
+  widgets/level.rs). Spike: the `\\.\LCD` driver request (IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS) changes it and WMI and
+  Windows' slider follow (user checked) — chosen over WMI (no COM / WMI client in the dock). Changes come in through
+  the GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS power notification (PowerSettingRegisterNotification with a callback; checked
+  by changing it via WMI: the widget followed). Scroll ±5 % on the 5 % grid, click = Display settings. A/B: 15.59 vs
+  15.62 MB, 0.091% vs 0.088% — no measurable cost. 157 tests. **Phase 5 done** (5.8–5.10 moved after v1.0). User found:
+  a wide dock covers the status island → 6.0.

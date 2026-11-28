@@ -46,9 +46,36 @@ impl Dock {
     ///
     /// Only decides; the caller performs the returned action (see `winops::Action`).
     pub fn click(&self, index: usize, new_instance: bool) -> Option<Action> {
+        self.click_at(index, new_instance, None)
+    }
+
+    /// Is the tile at `index` a widget?
+    pub fn is_widget(&self, index: usize) -> bool {
+        self.tiles.get(index).is_some_and(|t| t.widget.is_some())
+    }
+
+    /// The scroll wheel turned `notches` over the tile at `index` (positive = up). Only widgets
+    /// that take it react (volume, 5.7). Returns whether it did something (→ redraw).
+    pub fn scroll(&mut self, index: usize, notches: i32) -> bool {
+        let tile = self.tiles.get_mut(index).filter(|t| !t.leaving);
+        tile.and_then(|t| t.widget.as_mut())
+            .is_some_and(|w| w.live.widget.scroll(notches))
+    }
+
+    /// `click`, knowing where: `x` = the mouse's x in window coordinates (`None` = not a mouse
+    /// click, e.g. a menu item). Widgets with buttons need it (media, 5.6).
+    pub fn click_at(&self, index: usize, new_instance: bool, x: Option<f32>) -> Option<Action> {
         let group = self.tiles.get(index)?;
         if let Some(w) = &group.widget {
-            return w.live.widget.click();
+            let width = w.live.widget.width();
+            let local = x.zip(self.shown.get(index)).map_or(width / 2.0, |(x, p)| {
+                // The widget is drawn centred on its place, scaled by size ÷ width (see
+                // paint_widget): undo both.
+                let centre = self.bar_origin().0 + p.left + p.size / 2.0;
+                let scale = (p.size / width * p.pop).max(0.01);
+                (x - centre) / scale + width / 2.0
+            });
+            return w.live.widget.click(local);
         }
         if group.folder.is_some() {
             return None;
@@ -92,6 +119,18 @@ impl Dock {
     pub fn menu_facts(&self, index: usize) -> Option<MenuFacts> {
         let g = self.tiles.get(index).filter(|g| !g.hidden())?;
         let (x, y, size) = self.slot_center(&g.app_id)?;
+        // The menu opens above the tile's top edge. An icon is square, so that's centre − size
+        // ÷ 2 — and it's under the mouse, so magnified: its menu sits a little above the bar.
+        // A widget is wider than tall (its "size" is its width) and never magnifies, so its
+        // menu goes where a hovered icon's would (user, 5.6: the same gap for both); from its
+        // "size" it would float a whole widget width above the dock.
+        let top = match &g.widget {
+            Some(_) => {
+                let bottom = self.bar_origin().1 + ICON_TOP + ICON;
+                bottom - ICON * self.magnification.max(1.0)
+            }
+            None => y - size / 2.0,
+        };
         let section = self.sections.get(g.section);
         Some(MenuFacts {
             app_id: g.app_id.clone(),
@@ -101,10 +140,12 @@ impl Dock {
             section_at: g.section,
             sections: self.sections.len(),
             can_split: self.can_split(index),
+            graph: g.widget.as_ref().and_then(|w| w.live.widget.graph()),
+            drive: g.widget.as_ref().and_then(|w| w.live.widget.drive()),
             windows: g.windows.clone(),
             pinned: g.pin.is_some(),
             can_launch: g.launch_target().is_some(),
-            anchor: (x, y - size / 2.0),
+            anchor: (x, top),
         })
     }
 
@@ -114,6 +155,23 @@ impl Dock {
         // A folder or a divider: its section name(s) (4.3).
         if let Some(label) = self.section_label(app_id) {
             return Some(label);
+        }
+        // A widget: its own hover text, if it has one (5.14).
+        if let Some(w) = self
+            .tiles
+            .iter()
+            .find(|g| g.app_id == app_id && !g.hidden())
+            .and_then(|g| g.widget.as_ref())
+        {
+            let name = w.live.widget.hover()?;
+            let (x, _, _) = self.slot_center(app_id)?;
+            return Some(PreviewFacts {
+                name,
+                windows: Vec::new(), // no windows = just the label
+                pixels: None,
+                x,
+                bottom: self.preview_bottom(),
+            });
         }
         let g = self
             .tiles

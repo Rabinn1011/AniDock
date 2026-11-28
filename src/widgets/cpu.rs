@@ -1,5 +1,5 @@
-//! CPU usage (4.2; the sparkline comes in 5.1): "CPU" over "12%", once a second. Click →
-//! Task Manager.
+//! CPU usage: "CPU" over "12%", every 2 s (`READOUT_EVERY`), and beside it the last 40 s as
+//! thin bars (5.1, user's pick). Click → Task Manager.
 
 use std::time::Duration;
 
@@ -7,7 +7,8 @@ use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::System::Threading::GetSystemTimes;
 
-use super::{Canvas, Text, Widget, label_over_value};
+use super::graph::{GREEN, History, READOUT_EVERY, READOUT_NARROW, READOUT_WIDTH};
+use super::{Canvas, Widget};
 use crate::apps::winops::Action;
 
 #[derive(Default)]
@@ -16,6 +17,10 @@ pub struct Cpu {
     last: Option<(u64, u64)>,
     /// Usage between the last two readings, in whole percent (`None` until there are two).
     percent: Option<u32>,
+    /// The readings so far, for the graph.
+    history: History,
+    /// The mini graph is shown (5.3: off unless switched on).
+    graph: bool,
 }
 
 /// Idle and total (kernel + user) time of all cores since boot. Windows counts idle time as
@@ -44,37 +49,51 @@ fn usage(before: (u64, u64), after: (u64, u64)) -> Option<u32> {
 
 impl Widget for Cpu {
     fn every(&self) -> Duration {
-        Duration::from_secs(1)
+        READOUT_EVERY
     }
 
     fn update(&mut self) -> bool {
         let Some(now) = times() else {
             return false;
         };
-        let before = self.percent;
+        let mut changed = false;
         if let Some(last) = self.last
             && let Some(percent) = usage(last, now)
         {
+            changed = self.percent != Some(percent);
             self.percent = Some(percent);
+            // Kept even while the graph is hidden (switched on, it has its history at once).
+            self.history.push(percent);
+            // A shown graph moves along with every reading, even when the number stays the
+            // same: a frame per reading while it's visible. Hidden: only when the number changes.
+            changed |= self.graph;
         }
         self.last = Some(now);
-        self.percent != before
+        changed
     }
 
     fn width(&self) -> f32 {
-        36.0 // fits "100%"
+        if self.graph {
+            READOUT_WIDTH
+        } else {
+            READOUT_NARROW
+        }
     }
 
     fn draw(&self, canvas: &Canvas, rect: D2D_RECT_F) {
-        let (label, value) = label_over_value(rect);
-        canvas.text("CPU", Text::Label, label);
-        let text = self
-            .percent
-            .map_or_else(|| "–".to_owned(), |p| format!("{p}%"));
-        canvas.text(&text, Text::Value, value);
+        let graph = self.graph.then_some((&self.history, GREEN));
+        canvas.readout("CPU", self.percent, graph, rect);
     }
 
-    fn click(&self) -> Option<Action> {
+    fn graph(&self) -> Option<bool> {
+        Some(self.graph)
+    }
+
+    fn set_graph(&mut self, on: bool) {
+        self.graph = on;
+    }
+
+    fn click(&self, _x: f32) -> Option<Action> {
         Some(Action::Launch {
             target: "taskmgr.exe".into(),
             args: String::new(),
@@ -101,5 +120,6 @@ mod tests {
         // Two readings in the same instant can't say anything either, so it may still be None;
         // what matters is that it never invents a number from a single reading.
         assert!(cpu.last.is_some());
+        assert!(cpu.history.len() <= 1);
     }
 }

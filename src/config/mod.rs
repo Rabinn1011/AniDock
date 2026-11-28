@@ -139,6 +139,23 @@ impl Serialize for Item {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct WidgetItem {
     pub widget: String,
+    /// CPU / RAM: `graph = true` shows the mini graph. Off by default (user, 5.3): narrower,
+    /// and a frame only when the number changes instead of every second.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub graph: bool,
+    /// Disk: which drive, e.g. `drive = "D"` (5.5). Left out = the Windows drive.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub drive: String,
+}
+
+impl WidgetItem {
+    pub fn new(widget: &str) -> Self {
+        Self {
+            widget: widget.to_owned(),
+            graph: false,
+            drive: String::new(),
+        }
+    }
 }
 
 fn is_false(b: &bool) -> bool {
@@ -267,7 +284,15 @@ const HEADER: &str = "\
 #        `app_id` / `exe` are how running windows are matched to it. Dragging pins in the
 #        dock (reorder, across a divider, drag one off to unpin) and right-click → Pin / Unpin
 #        rewrite this file.
-#        kind = 'widget' is a widget: widget = 'cpu' (CPU usage; click it for Task Manager).
+#        kind = 'widget' is a widget: widget = 'cpu' or 'ram' (usage + graph; click it for Task
+#        Manager; graph = true adds a mini graph), 'net' (upload / download speed of the
+#        active connection), 'disk' (free space; drive = 'D', left out = the Windows drive),
+#        'bluetooth' (battery of connected Bluetooth devices; click for Bluetooth settings)
+#        'media' (now playing: previous / play-pause / next and the title), 'volume'
+#        (scroll on it to change the volume, click to mute), 'mic' (click to mute the
+#        microphone), 'awake' (click: the PC and screen stay on until clicked again) or
+#        'brightness' (a laptop screen's brightness: scroll on it to change).
+#        Or right-click the dock → Add widget.
 
 ";
 

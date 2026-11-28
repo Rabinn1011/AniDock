@@ -4,9 +4,7 @@ use super::*;
 use crate::config::WidgetItem;
 
 fn widget(name: &str) -> Item {
-    Item::Widget(WidgetItem {
-        widget: name.into(),
-    })
+    Item::Widget(WidgetItem::new(name))
 }
 
 /// A settled dock: section "apps" with pins a, b (gets the running apps) and section "system"
@@ -98,6 +96,28 @@ fn widgets_are_clicked_not_launched() {
 }
 
 #[test]
+fn a_wide_widgets_menu_opens_just_above_it_like_an_icons() {
+    // Found in 5.6: the menu sat a widget's *width* above the dock (a 172 px wide media widget's
+    // menu floated far up), because the tile's top was worked out as for a square icon. Now
+    // it's where the menu of a hovered (= magnified) icon goes: the same gap above the bar.
+    let mut dock = dock_with_system(vec![widget("net")], &[]);
+    dock.set_magnification(1.75);
+    let (x, _) = icon_center(&dock, 0);
+    dock.set_pointer(Some(x));
+    settle(&mut dock);
+    let icon = dock.menu_facts(0).expect("icon menu").anchor.1;
+    let net = dock.menu_facts(2).expect("widget menu").anchor.1;
+    assert!(
+        dock.tiles[2].width() > 2.0 * ICON,
+        "the test needs a wide widget"
+    );
+    assert!(
+        (icon - net).abs() <= 4.0,
+        "icon menu at {icon}, widget menu at {net}"
+    );
+}
+
+#[test]
 fn two_of_the_same_widget_get_their_own_identity() {
     let dock = dock_with_system(vec![widget("cpu"), widget("cpu")], &[]);
     assert_eq!(&ids(&dock)[2..], ["widget:cpu", "widget:cpu#2"]);
@@ -108,7 +128,8 @@ fn the_dock_reports_when_its_widgets_are_due() {
     let mut dock = dock_with_system(vec![widget("cpu")], &[]);
     let now = std::time::Instant::now();
     let (_, next) = dock.update_widgets(now);
-    assert_eq!(next, Some(now + std::time::Duration::from_secs(1)));
+    // The CPU widget reads every 2 s (user, 5.4).
+    assert_eq!(next, Some(now + std::time::Duration::from_secs(2)));
     let mut none = dock_with_system(vec![], &[]);
     assert_eq!(none.update_widgets(now).1, None, "no widgets, no timer");
 }

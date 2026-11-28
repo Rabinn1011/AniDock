@@ -31,7 +31,7 @@ use crate::apps::{jumplist, tracker, winops};
 use crate::config;
 use crate::render::look;
 use crate::shell::{
-    appbar, autostart, edge_guard, fullscreen, scene, taskbar, tray, trayicon, watchdog,
+    appbar, autostart, edge_guard, fullscreen, power, scene, taskbar, tray, trayicon, watchdog,
 };
 use crate::ui::status::{self, quick};
 use crate::ui::{corner, debug_overlay, dock, ghost, menu, namebox, preview};
@@ -51,7 +51,7 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, DeleteObject, MONITOR_DEFAULTTONULL, MonitorFromRect, RGN_OR,
-    SetWindowRgn,
+    ScreenToClient, SetWindowRgn,
 };
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
@@ -393,6 +393,7 @@ pub fn run(args: &[String]) -> Result<()> {
         watch_locations();
         preview::set_source(preview_facts);
         tick_clock(hwnd);
+        widgets::set_target(hwnd); // before the first update: the media widget's watch wakes us
         tick_widgets(hwnd);
         QUICK.with(|q| *q.borrow_mut() = Some(quick::Watchers::start(hwnd)));
         refresh_quick();

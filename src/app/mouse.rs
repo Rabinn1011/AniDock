@@ -26,6 +26,33 @@ pub(super) fn mouse_px(lparam: LPARAM) -> (i32, i32) {
     (x, y)
 }
 
+/// Where a WM_MOUSEWHEEL happened, in logical px from our window's top-left. Unlike the other
+/// mouse messages, its `lparam` is in *screen* coordinates.
+pub(super) fn wheel_point(hwnd: HWND, lparam: LPARAM) -> (f32, f32) {
+    let (x, y) = mouse_px(lparam);
+    let mut p = POINT { x, y };
+    unsafe {
+        let _ = ScreenToClient(hwnd, &mut p);
+    }
+    let scale = 96.0 / unsafe { GetDpiForWindow(hwnd) } as f32;
+    (p.x as f32 * scale, p.y as f32 * scale)
+}
+
+thread_local! {
+    /// Wheel movement not yet worth a whole notch (touchpads scroll in small pieces).
+    static WHEEL_REST: Cell<i32> = const { Cell::new(0) };
+}
+
+/// Whole wheel notches in a WM_MOUSEWHEEL (positive = away from you = up), keeping the
+/// leftover for the next one. A notch is WHEEL_DELTA (120) of the signed high word of `wparam`.
+pub(super) fn wheel_notches(wparam: WPARAM) -> i32 {
+    const WHEEL_DELTA: i32 = 120;
+    let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+    let total = WHEEL_REST.get() + delta;
+    WHEEL_REST.set(total % WHEEL_DELTA); // `%` keeps the sign: -130 → -1 notch, -10 left
+    total / WHEEL_DELTA
+}
+
 /// Has the mouse moved far enough from where the button went down to count as a drag?
 /// Windows' own threshold (a few px; the same one Explorer uses), so a slightly shaky click
 /// stays a click.
@@ -161,15 +188,28 @@ pub(super) fn mouse_over(hwnd: HWND) -> bool {
     unsafe { GetCursorPos(&mut pos).is_ok() && WindowFromPoint(pos) == hwnd }
 }
 
+/// The hover key of the status island's battery (5.4): its label says what's left.
+pub(super) const BATTERY_KEY: &str = "status:battery";
+/// The hover key of the status island's speaker (5.7): its label says the volume.
+pub(super) const SPEAKER_KEY: &str = "status:speaker";
+
 /// Tell the dock where the mouse is (`None` = it left): drives magnification and hover.
 pub(super) fn set_pointer(x: Option<f32>) {
+    set_pointer_or(x, None);
+}
+
+/// `set_pointer`, plus what the mouse is over outside the dock (`other`: the battery's key)
+/// for the hover label.
+pub(super) fn set_pointer_or(x: Option<f32>, other: Option<&str>) {
     let changed = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.set_pointer(x)));
     if changed {
         request_frame();
     }
     // Hover preview (3.8): only when what's under the mouse changes — an icon, or (4.3) a
     // folder or a divider, which show their section names.
-    let app = x.and_then(|x| DOCK.with(|d| d.try_borrow().ok()?.hover_key(x)));
+    let app = x
+        .and_then(|x| DOCK.with(|d| d.try_borrow().ok()?.hover_key(x)))
+        .or_else(|| other.map(str::to_owned));
     let changed = HOVER_APP.with(|h| {
         let mut h = h.borrow_mut();
         (*h != app).then(|| *h = app.clone()).is_some()
@@ -181,7 +221,31 @@ pub(super) fn set_pointer(x: Option<f32>) {
 
 /// The hover preview asks what's at an icon (see ui/preview). `None` = busy right now.
 pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
-    let facts = DOCK.with(|d| Some(d.try_borrow().ok()?.preview_facts(app_id)))?;
+    let facts = if app_id == BATTERY_KEY {
+        // The battery's label: read now, so the time left is fresh.
+        let spot = STATUS.with(|s| Some(s.try_borrow().ok()?.battery_label_spot()))?;
+        spot.and_then(|(x, bottom)| {
+            Some(dock::PreviewFacts {
+                name: status::quick::battery_details()?,
+                windows: Vec::new(), // no windows = just the label
+                pixels: None,
+                x,
+                bottom,
+            })
+        })
+    } else if app_id == SPEAKER_KEY {
+        // The speaker's label (5.7): "Volume 45%", read now (it follows the scroll wheel).
+        let spot = STATUS.with(|s| Some(s.try_borrow().ok()?.speaker_label_spot()))?;
+        spot.map(|(x, bottom)| dock::PreviewFacts {
+            name: status::quick::volume_label(status::quick::volume()),
+            windows: Vec::new(),
+            pixels: None,
+            x,
+            bottom,
+        })
+    } else {
+        DOCK.with(|d| Some(d.try_borrow().ok()?.preview_facts(app_id)))?
+    };
     let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
     let dpi = unsafe { GetDpiForWindow(main) };
     let scale = dpi as f32 / 96.0;

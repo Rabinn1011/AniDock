@@ -150,9 +150,7 @@ fn folded_widgets_rest() {
         Section {
             name: "system".into(),
             collapsed: true,
-            items: vec![Item::Widget(crate::config::WidgetItem {
-                widget: "cpu".into(),
-            })],
+            items: vec![Item::Widget(crate::config::WidgetItem::new("cpu"))],
             ..Default::default()
         },
     ]);

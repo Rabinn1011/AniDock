@@ -3,9 +3,7 @@
 use super::*;
 
 fn cpu() -> Item {
-    Item::Widget(WidgetItem {
-        widget: "cpu".into(),
-    })
+    Item::Widget(WidgetItem::new("cpu"))
 }
 
 fn names(sections: &[Section]) -> Vec<&str> {
@@ -155,4 +153,35 @@ fn the_first_section_joins_the_one_on_its_right_and_the_last_stays() {
         dock.delete_section(0).is_none(),
         "the dock always has a section"
     );
+}
+
+#[test]
+fn show_graph_widens_the_widget_and_is_saved() {
+    let mut dock = dock_sections(&[(&["a"], true)], &[]);
+    dock.add_widget(0, "cpu");
+    let cpu = at(&dock, "widget:cpu");
+    let narrow = dock.tiles[cpu].width();
+    assert_eq!(
+        dock.menu_facts(cpu).unwrap().graph,
+        Some(false),
+        "new: no graph"
+    );
+    let saved = dock.toggle_graph(cpu).expect("toggled");
+    assert_eq!(
+        saved[0].items[1],
+        Item::Widget(WidgetItem {
+            graph: true,
+            ..WidgetItem::new("cpu")
+        })
+    );
+    assert!(dock.tiles[at(&dock, "widget:cpu")].width() > narrow);
+    // Saved as `graph = true`; off is simply left out.
+    let text = toml::to_string(&saved[0]).unwrap();
+    assert!(text.contains("graph = true"), "{text}");
+    let saved = dock
+        .toggle_graph(at(&dock, "widget:cpu"))
+        .expect("toggled back");
+    assert!(!toml::to_string(&saved[0]).unwrap().contains("graph"));
+    // Pins have no graph to toggle.
+    assert!(dock.toggle_graph(0).is_none());
 }

@@ -22,7 +22,6 @@ use std::cell::Cell;
 
 use serde::{Deserialize, Serialize};
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
-use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::core::w;
 
@@ -403,10 +402,9 @@ fn transparency_on() -> bool {
     on != 0
 }
 
-/// Energy saver (battery saver on older builds): `SystemStatusFlag` = 1.
+/// Energy saver is on (see shell/power.rs).
 fn energy_saver_on() -> bool {
-    let mut status = SYSTEM_POWER_STATUS::default();
-    unsafe { GetSystemPowerStatus(&mut status).is_ok() && status.SystemStatusFlag == 1 }
+    crate::shell::power::energy_saver_on()
 }
 
 #[cfg(test)]

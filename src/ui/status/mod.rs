@@ -249,6 +249,65 @@ impl Status {
         })
     }
 
+    /// The battery and its percentage (surface x: left, right), if there's a battery. Same
+    /// arithmetic as `draw`: ^, gap, network, [gap, speaker], gap, battery, text.
+    fn battery_span(&self) -> Option<(f32, f32)> {
+        self.quick.battery?;
+        let mut x = self.rect().left + PAD + CHEVRON_W + ICON_GAP + ICON;
+        if self.quick.volume.is_some() {
+            x += ICON_GAP + ICON;
+        }
+        let left = x + ICON_GAP;
+        let text = self
+            .battery_text
+            .as_ref()
+            .map_or(0.0, |(_, w)| TEXT_GAP + w);
+        Some((left, left + BATTERY_W + text))
+    }
+
+    /// The speaker (surface x: left, right), if there's an output device. Same arithmetic as
+    /// `draw`: ^, gap, network, gap, speaker.
+    fn speaker_span(&self) -> Option<(f32, f32)> {
+        self.quick.volume?;
+        let left = self.rect().left + PAD + CHEVRON_W + ICON_GAP + ICON + ICON_GAP;
+        Some((left, left + ICON))
+    }
+
+    /// Is (`x`, `y`) (window coordinates) within `span`, give or take half the gap on each
+    /// side (no dead space between the icons)?
+    fn in_span(&self, span: Option<(f32, f32)>, x: f32, y: f32) -> bool {
+        let Some((left, right)) = span else {
+            return false;
+        };
+        let r = self.rect();
+        x >= left - ICON_GAP / 2.0 && x < right + ICON_GAP / 2.0 && y >= r.top && y < r.bottom
+    }
+
+    /// Is the mouse at (`x`, `y`) (window coordinates) on the battery (or its percentage)?
+    pub fn on_battery(&self, x: f32, y: f32) -> bool {
+        self.in_span(self.battery_span(), x, y)
+    }
+
+    /// Is the mouse at (`x`, `y`) on the speaker? (5.7: scroll = volume, click = mute.)
+    pub fn on_speaker(&self, x: f32, y: f32) -> bool {
+        self.in_span(self.speaker_span(), x, y)
+    }
+
+    /// Where the battery's hover label goes: its centre x and the label's bottom edge, 8 px
+    /// above the island (window coordinates).
+    pub fn battery_label_spot(&self) -> Option<(f32, f32)> {
+        Self::label_spot(self.battery_span()?, self.rect())
+    }
+
+    /// Where the speaker's hover label goes (like the battery's).
+    pub fn speaker_label_spot(&self) -> Option<(f32, f32)> {
+        Self::label_spot(self.speaker_span()?, self.rect())
+    }
+
+    fn label_spot((left, right): (f32, f32), island: D2D_RECT_F) -> Option<(f32, f32)> {
+        Some(((left + right) / 2.0, island.top - 8.0))
+    }
+
     /// The mouse is over `part` (or not over the island). Returns true if that needs a redraw.
     pub fn set_hover(&mut self, part: Option<Part>) -> bool {
         let mut changed = false;

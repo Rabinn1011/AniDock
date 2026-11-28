@@ -32,10 +32,10 @@ use windows::Win32::System::Com::{
 use windows::Win32::UI::Shell::Common::IObjectArray;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
-    ADLT_FREQUENT, ADLT_RECENT, APPDOCLISTTYPE, ApplicationDocumentLists,
-    IApplicationDocumentLists, IShellItem, IShellItemImageFactory, IShellLinkW,
-    SHCreateItemFromIDList, SHCreateMemStream, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_NORMALDISPLAY,
-    ShellLink,
+    ADLT_FREQUENT, ADLT_RECENT, APPDOCLISTTYPE, ApplicationDocumentLists, FOLDERID_Recent,
+    IApplicationDocumentLists, IShellItem, IShellItemImageFactory, IShellLinkW, KF_FLAG_DEFAULT,
+    SHCreateItemFromIDList, SHCreateMemStream, SHGetKnownFolderPath, SIGDN_DESKTOPABSOLUTEPARSING,
+    SIGDN_NORMALDISPLAY, ShellLink,
 };
 use windows::core::{GUID, HSTRING, Interface};
 
@@ -124,14 +124,16 @@ pub fn load(app_id: &str, icon_px: i32) -> JumpList {
     JumpList { sections }
 }
 
-/// `%APPDATA%\Microsoft\Windows\Recent\<name>`.
+/// `<Recent folder>\<name>` — usually `%APPDATA%\Microsoft\Windows\Recent`, but asked of
+/// Windows rather than built from %APPDATA%: that variable can point elsewhere (our own
+/// tests point it at a copy of the config — 5.6: Firefox's jump list then came up empty).
 fn folder(name: &str) -> Option<PathBuf> {
-    let appdata = std::env::var_os("APPDATA")?;
-    Some(
-        PathBuf::from(appdata)
-            .join(r"Microsoft\Windows\Recent")
-            .join(name),
-    )
+    unsafe {
+        let path = SHGetKnownFolderPath(&FOLDERID_Recent, KF_FLAG_DEFAULT, None).ok()?;
+        let recent = path.to_string();
+        CoTaskMemFree(Some(path.0 as *const _)); // Windows allocated it; we free it
+        Some(PathBuf::from(recent.ok()?).join(name))
+    }
 }
 
 /// The jump-list file name for an AppUserModelID: CRC-64 (reflected, polynomial

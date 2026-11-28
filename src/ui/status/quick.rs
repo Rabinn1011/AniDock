@@ -22,11 +22,9 @@ use windows::Win32::Media::Audio::{
     IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator, eConsole, eRender,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
-    CancelMibChangeNotify2, GetBestInterface, GetIfEntry2, IF_TYPE_IEEE80211, MIB_IF_ROW2,
-    MIB_IPFORWARD_ROW2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, NotifyIpInterfaceChange,
-    NotifyRouteChange2,
+    CancelMibChangeNotify2, IF_TYPE_IEEE80211, MIB_IPFORWARD_ROW2, MIB_IPINTERFACE_ROW,
+    MIB_NOTIFICATION_TYPE, NotifyIpInterfaceChange, NotifyRouteChange2,
 };
-use windows::Win32::NetworkManagement::Ndis::{IfOperStatusUp, MediaConnectStateConnected};
 use windows::Win32::NetworkManagement::WiFi::*;
 use windows::Win32::Networking::WinSock::AF_UNSPEC;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
@@ -85,6 +83,8 @@ pub struct Battery {
     pub percent: u8,
     /// Plugged in (and charging, or full).
     pub plugged: bool,
+    /// Energy saver is on (user, 5.4: the battery turns amber, as on Windows' own taskbar).
+    pub saver: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -119,7 +119,11 @@ impl Watchers {
     pub fn start(hwnd: HWND) -> Self {
         TARGET.store(hwnd.0 as isize, Ordering::SeqCst);
         let mut power = Vec::new();
-        for guid in [GUID_BATTERY_PERCENTAGE_REMAINING, GUID_ACDC_POWER_SOURCE] {
+        for guid in [
+            GUID_BATTERY_PERCENTAGE_REMAINING,
+            GUID_ACDC_POWER_SOURCE,
+            crate::shell::power::GUID_ENERGY_SAVER_STATUS,
+        ] {
             if let Ok(h) = unsafe {
                 RegisterPowerSettingNotification(HANDLE(hwnd.0), &guid, DEVICE_NOTIFY_WINDOW_HANDLE)
             } {
@@ -159,6 +163,9 @@ impl Watchers {
             bars: 0,
         };
         watchers.audio_device_changed();
+        // Widgets got their first reading before we found the speaker: the volume widget
+        // re-reads now.
+        crate::widgets::wake();
         watchers
     }
 
@@ -174,6 +181,7 @@ impl Watchers {
         PENDING.store(false, Ordering::SeqCst);
         if DEVICE_CHANGED.swap(false, Ordering::SeqCst) {
             self.audio_device_changed();
+            crate::widgets::wake(); // the volume widget shows the new device's volume
         }
         if cfg!(debug_assertions) {
             eprintln!(
@@ -241,6 +249,7 @@ impl Audio {
     }
 
     fn stop_volume(&mut self) {
+        ENDPOINT.with(|e| e.borrow_mut().take());
         if let Some((volume, callback)) = self.volume.take() {
             unsafe {
                 let _ = volume.UnregisterControlChangeNotify(&callback);
@@ -258,19 +267,96 @@ impl Audio {
         if let Ok(volume) = found {
             let callback: IAudioEndpointVolumeCallback = VolumeWatch.into();
             if unsafe { volume.RegisterControlChangeNotify(&callback) }.is_ok() {
+                ENDPOINT.with(|e| *e.borrow_mut() = Some(volume.clone()));
                 self.volume = Some((volume, callback));
             }
         }
     }
 
     fn read(&self) -> Option<(f32, bool)> {
-        let (volume, _) = self.volume.as_ref()?;
-        unsafe {
-            let level = volume.GetMasterVolumeLevelScalar().ok()?;
-            let muted = volume.GetMute().ok()?.as_bool();
-            Some((level, muted))
-        }
+        read_volume(&self.volume.as_ref()?.0)
     }
+}
+
+/// Volume 0..1 and mute of an output device.
+fn read_volume(volume: &IAudioEndpointVolume) -> Option<(f32, bool)> {
+    unsafe {
+        let level = volume.GetMasterVolumeLevelScalar().ok()?;
+        let muted = volume.GetMute().ok()?.as_bool();
+        Some((level, muted))
+    }
+}
+
+// Volume control (5.7): the island's speaker and the volume widget change the volume through
+// these. They act on the device `Watchers` watches (a second handle to it, kept here so a
+// widget can reach it without the app's state); Windows then calls VolumeWatch, which
+// redraws both — so they show what Windows says, never a guess.
+
+thread_local! {
+    /// The default output device's volume control (UI thread only, like `Watchers`).
+    static ENDPOINT: std::cell::RefCell<Option<IAudioEndpointVolume>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// One scroll-wheel notch: 2 %, like Windows' volume keys.
+const VOLUME_STEP: f32 = 0.02;
+
+/// The default output device's volume 0..1 and mute (`None`: no output device).
+pub fn volume() -> Option<(f32, bool)> {
+    ENDPOINT.with(|e| read_volume(e.borrow().as_ref()?))
+}
+
+/// Volume `notches` steps up (negative: down). Like the volume keys, it unmutes.
+pub fn step_volume(notches: i32) {
+    ENDPOINT.with(|e| {
+        let Some(endpoint) = e.borrow().clone() else {
+            return;
+        };
+        let Some((level, muted)) = read_volume(&endpoint) else {
+            return;
+        };
+        unsafe {
+            let _ = endpoint.SetMasterVolumeLevelScalar(stepped(level, notches), std::ptr::null());
+            if muted {
+                let _ = endpoint.SetMute(false, std::ptr::null());
+            }
+        }
+    });
+}
+
+/// `level` moved by `notches` steps, rounded to a whole percent (so 37 % + one notch = 39 %,
+/// like the volume keys) and staying in 0..1.
+pub(super) fn stepped(level: f32, notches: i32) -> f32 {
+    let percent = ((level + notches as f32 * VOLUME_STEP) * 100.0).round();
+    (percent / 100.0).clamp(0.0, 1.0)
+}
+
+/// Mute, or unmute.
+pub fn toggle_mute() {
+    ENDPOINT.with(|e| {
+        let Some(endpoint) = e.borrow().clone() else {
+            return;
+        };
+        if let Some((_, muted)) = read_volume(&endpoint) {
+            unsafe {
+                let _ = endpoint.SetMute(!muted, std::ptr::null());
+            }
+        }
+    });
+}
+
+/// The hover label: "Volume 45%", "Muted (45%)" or "No audio device".
+pub fn volume_label(volume: Option<(f32, bool)>) -> String {
+    match volume {
+        None => "No audio device".into(),
+        Some((level, false)) => format!("Volume {}%", percent(level)),
+        Some((level, true)) => format!("Muted ({}%)", percent(level)),
+    }
+}
+
+/// 0..1 → 0..100, as Windows rounds it.
+pub fn percent(level: f32) -> u32 {
+    (level * 100.0).round() as u32
 }
 
 // COM callbacks: `#[implement]` writes the COM plumbing (reference counting, interface
@@ -283,6 +369,7 @@ struct VolumeWatch;
 impl IAudioEndpointVolumeCallback_Impl for VolumeWatch_Impl {
     fn OnNotify(&self, _data: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> Result<()> {
         post_change();
+        crate::widgets::wake(); // the volume widget (5.7)
         Ok(())
     }
 }
@@ -373,27 +460,42 @@ fn read_battery() -> Option<Battery> {
     Some(Battery {
         percent: status.BatteryLifePercent,
         plugged: status.ACLineStatus == 1,
+        saver: crate::shell::power::energy_saver_on(),
     })
 }
 
-/// The interface carrying internet traffic: the one Windows would route a packet to a public
-/// address through (nothing is sent — it's a routing-table lookup) — if its link is really up.
-fn internet_interface() -> Option<MIB_IF_ROW2> {
-    let mut index = 0u32;
-    let public = u32::from_ne_bytes([8, 8, 8, 8]);
-    if unsafe { GetBestInterface(public, &mut index) } != 0 {
-        return None;
+/// The battery's hover label (user, 5.4: instead of a battery widget), read fresh: e.g.
+/// "Battery 76% · 3 h 12 min left · Energy saver on". `None` without a battery.
+pub fn battery_details() -> Option<String> {
+    let battery = read_battery()?;
+    let mut status = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut status).ok()? };
+    // Seconds left on battery; u32::MAX = unknown (on power, or just unplugged and Windows
+    // hasn't estimated yet).
+    let left = (status.BatteryLifeTime != u32::MAX).then_some(status.BatteryLifeTime);
+    Some(battery_label(battery, left))
+}
+
+pub(super) fn battery_label(battery: Battery, seconds_left: Option<u32>) -> String {
+    let mut label = format!("Battery {}%", battery.percent);
+    if battery.plugged {
+        label += if battery.percent >= 100 {
+            " · Fully charged"
+        } else {
+            " · Charging"
+        };
+    } else if let Some(secs) = seconds_left {
+        let minutes = secs / 60;
+        let (h, m) = (minutes / 60, minutes % 60);
+        label += &match h {
+            0 => format!(" · {m} min left"),
+            h => format!(" · {h} h {m} min left"),
+        };
     }
-    let mut row = MIB_IF_ROW2 {
-        InterfaceIndex: index,
-        ..Default::default()
-    };
-    let ok = unsafe { GetIfEntry2(&mut row) }.is_ok();
-    // A route can outlive its link for a while (Wi-Fi switched off): only a link that's up
-    // and connected counts.
-    let up =
-        row.OperStatus == IfOperStatusUp && row.MediaConnectState == MediaConnectStateConnected;
-    (ok && up).then_some(row)
+    if battery.saver {
+        label += " · Energy saver on";
+    }
+    label
 }
 
 /// What carries the internet right now.
@@ -407,7 +509,7 @@ enum Link {
 }
 
 fn read_net(wlan: Option<HANDLE>) -> Link {
-    let Some(row) = internet_interface() else {
+    let Some(row) = crate::shell::network::internet_interface() else {
         return Link::None;
     };
     if row.Type != IF_TYPE_IEEE80211 {
