@@ -120,11 +120,16 @@ Repo stays **private** until this milestone is done.
 - ➜ 5.10 Weather — moved after v1.0 (A.4, user)
 - ✅ 5.11 Keep-awake toggle (`SetThreadExecutionState`) (user, 5.1) — coffee-cup widget, PC + screen, until clicked off
 - ✅ 5.12 Mic mute indicator + toggle (default capture device, Core Audio) (user, 5.1) — mic widget, red when muted
-- ☐ 5.13 Laptop screen brightness (scroll to change) (user, 5.1)
+- ✅ 5.13 Laptop screen brightness (scroll to change) (user, 5.1) — like volume: sun + % + level line, 5 % a notch
 - ✅ 5.14 Bluetooth device battery (e.g. earbuds) — try it; devices differ in what they report (user, 5.1)
-- Budget check: —
+- Budget check: every Phase 5 widget in the dock (CPU, RAM, net, 2× disk, Bluetooth, media, volume, mic, awake,
+  brightness): 12.8–15.7 MB + 1.2 MB watchdog, idle CPU 0.03–0.07% (graphs on or off), exe 1.23 MB ✅
 
 ## Phase 6 — Themes & anime effects
+- ☐ 6.0 The dock never overlaps the status island (user, 5.13): it's centred and grows both ways, but the island
+  takes ~290 px on the right only, so a wide dock (all Phase 5 widgets) runs into it. Stay centred while it fits;
+  then slide left just enough to keep a gap from the island; past that, shrink/overflow (decide with the user).
+  Related: widgets left of Start + Search (7.3).
 - ☐ 6.1 Theme engine: token files (colors, radius, sizes, fonts, effect preset), hot reload
 - ☐ 6.2 Default theme polish (light + dark)
 - ☐ 6.2b Readability over light backgrounds (user, 2026-11-28): the 3.8 halo was removed (it doubled the
@@ -744,3 +749,10 @@ Repo stays **private** until this milestone is done.
   IAudioEndpointVolume, mute callback + default-device watch → `wake()`; E720 / red F781 when muted; hover "Microphone
   on · <name>" (PKEY_Device_FriendlyName); doesn't open the mic (no in-use indicator). A/B both: 15.69 vs 15.29 MB,
   0.059% vs 0.052% CPU — ~0.4 MB, no measurable CPU. 155 tests. Left in Phase 5: 5.13 laptop brightness.
+- 2026-11-28 — 5.13 done: `brightness` widget (sun + % + level line, shared with volume as `Canvas::level` in
+  widgets/level.rs). Spike: the `\.\LCD` driver request (IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS) changes it and WMI and
+  Windows' slider follow (user checked) — chosen over WMI (no COM / WMI client in the dock). Changes come in through
+  the GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS power notification (PowerSettingRegisterNotification with a callback; checked
+  by changing it via WMI: the widget followed). Scroll ±5 % on the 5 % grid, click = Display settings. A/B: 15.59 vs
+  15.62 MB, 0.091% vs 0.088% — no measurable cost. 157 tests. **Phase 5 done** (5.8–5.10 moved after v1.0). User found:
+  a wide dock covers the status island → 6.0.

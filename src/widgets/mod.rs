@@ -17,9 +17,11 @@
 //! Files:
 //!   awake.rs    keep the PC and screen awake, click to toggle (5.11)
 //!   bluetooth/  battery of connected Bluetooth devices (5.14)
+//!   brightness.rs laptop screen brightness: level line, scroll to change (5.13)
 //!   cpu.rs      CPU usage
 //!   disk.rs     free space on one drive (5.5)
 //!   graph.rs    mini graphs: a short history of readings, drawn as thin bars (5.1)
+//!   level.rs    the icon + % + level line look of volume and brightness
 //!   media/      now playing + previous / play-pause / next (5.6)
 //!   mic.rs      microphone mute: icon, click to toggle (5.12)
 //!   net.rs      network up / down speed of the active connection (5.3)
@@ -29,9 +31,11 @@
 
 mod awake;
 mod bluetooth;
+mod brightness;
 mod cpu;
 pub mod disk;
 mod graph;
+mod level;
 mod media;
 mod mic;
 mod net;
@@ -116,6 +120,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("volume", "Volume"),
     ("mic", "Microphone mute"),
     ("awake", "Keep awake"),
+    ("brightness", "Screen brightness"),
 ];
 
 /// Make the widget called `name` in the config. Unknown names get a "?" stand-in, so a typo
@@ -131,10 +136,11 @@ pub fn create(name: &str) -> Box<dyn Widget> {
         "volume" => Box::new(volume::Volume::default()),
         "mic" => Box::new(mic::Mic::default()),
         "awake" => Box::new(awake::Awake::default()),
+        "brightness" => Box::new(brightness::Brightness::default()),
         _ => {
             eprintln!(
                 "unknown widget {name:?} in the config \
-                 (known: cpu, ram, net, disk, bluetooth, media, volume, mic, awake)"
+                 (known: cpu, ram, net, disk, bluetooth, media, volume, mic, awake, brightness)"
             );
             Box::new(unknown::Unknown)
         }

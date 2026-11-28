@@ -65,6 +65,8 @@ windows = { version = "0.62.2", features = [
     # Bluetooth battery widget: device-tree properties via cfgmgr32 (5.14)
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Properties",
+    # Brightness widget: the display driver's brightness requests (5.13)
+    "Win32_System_IO",
     # Now playing widget: Windows' media sessions (5.6)
     "Media",
     "Media_Control",

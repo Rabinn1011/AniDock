@@ -10,19 +10,10 @@ use std::time::Duration;
 
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use super::{Canvas, Text, Widget};
+use super::level::WIDTH;
+use super::{Canvas, Widget};
 use crate::apps::winops::Action;
 use crate::ui::status::quick;
-
-/// Fits the speaker and "100%".
-const WIDTH: f32 = 52.0;
-/// The speaker's column, then the number.
-const ICON_W: f32 = 16.0;
-/// The level line: its height, and its gap from the bottom of the widget.
-const LINE: f32 = 3.0;
-const LINE_BOTTOM: f32 = 4.0;
-const INK: (u32, f32) = (0xFFFFFF, 0.9);
-const DIM: (u32, f32) = (0xFFFFFF, 0.35);
 
 /// Speaker icons from Windows' icon font: muted, and by level (0, low, mid, high).
 const MUTED: &str = "\u{E74F}";
@@ -66,35 +57,8 @@ impl Widget for Volume {
 
     fn draw(&self, canvas: &Canvas, rect: D2D_RECT_F) {
         let (percent, muted) = self.shown.unwrap_or((0, false));
-        let colour = if muted || self.shown.is_none() {
-            DIM
-        } else {
-            INK
-        };
-        let row = D2D_RECT_F {
-            bottom: rect.bottom - LINE_BOTTOM - LINE,
-            ..rect
-        };
-        let speaker = D2D_RECT_F {
-            right: row.left + ICON_W,
-            ..row
-        };
-        canvas.text_tinted(icon(percent, muted), Text::Icon, colour, speaker);
-        let number = self
-            .shown
-            .map_or_else(|| "–".to_owned(), |(p, _)| format!("{p}%"));
-        let number_at = D2D_RECT_F {
-            left: speaker.right,
-            ..row
-        };
-        canvas.text_tinted(&number, Text::Value, colour, number_at);
-        let line = D2D_RECT_F {
-            left: rect.left + 3.0,
-            right: rect.right - 3.0,
-            top: rect.bottom - LINE_BOTTOM - LINE,
-            bottom: rect.bottom - LINE_BOTTOM,
-        };
-        canvas.meter(percent as f32 / 100.0, colour, line);
+        let shown = self.shown.map(|(p, _)| p);
+        canvas.level(icon(percent, muted), shown, muted, rect);
     }
 
     /// Mutes itself (a call into Windows that returns at once) rather than returning an
