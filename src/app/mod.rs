@@ -393,6 +393,7 @@ pub fn run(args: &[String]) -> Result<()> {
         watch_locations();
         preview::set_source(preview_facts);
         tick_clock(hwnd);
+        widgets::set_target(hwnd); // before the first update: the media widget's watch wakes us
         tick_widgets(hwnd);
         QUICK.with(|q| *q.borrow_mut() = Some(quick::Watchers::start(hwnd)));
         refresh_quick();

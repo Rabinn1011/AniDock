@@ -133,7 +133,7 @@ impl Widget for Net {
         Some(format!("{}   {up}   {down}", self.name))
     }
 
-    fn click(&self) -> Option<Action> {
+    fn click(&self, _x: f32) -> Option<Action> {
         Some(Action::Launch {
             target: "taskmgr.exe".into(),
             args: String::new(),

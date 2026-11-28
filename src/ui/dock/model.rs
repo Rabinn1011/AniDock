@@ -77,14 +77,25 @@ impl Dock {
     /// Windows says devices changed: widgets that care re-read within `soon` (devices
     /// change in bursts — one read for the whole burst). Returns whether any cares.
     pub fn devices_changed(&mut self, soon: std::time::Instant) -> bool {
+        self.widgets_due_by(soon, |w| w.on_device_change())
+    }
+
+    /// Something called `widgets::wake()`: widgets that listen re-read by `now` (5.6).
+    /// Returns whether any listens.
+    pub fn widgets_woken(&mut self, now: std::time::Instant) -> bool {
+        self.widgets_due_by(now, |w| w.on_wake())
+    }
+
+    /// Widgets for which `cares` says yes update by `at`. Returns whether there were any.
+    fn widgets_due_by(
+        &mut self,
+        at: std::time::Instant,
+        cares: impl Fn(&dyn widgets::Widget) -> bool,
+    ) -> bool {
         let mut any = false;
         for t in &mut self.tiles {
-            if let Some(w) = t
-                .widget
-                .as_mut()
-                .filter(|w| w.live.widget.on_device_change())
-            {
-                w.live.due_by(soon);
+            if let Some(w) = t.widget.as_mut().filter(|w| cares(&*w.live.widget)) {
+                w.live.due_by(at);
                 any = true;
             }
         }

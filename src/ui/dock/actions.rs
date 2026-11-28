@@ -46,9 +46,23 @@ impl Dock {
     ///
     /// Only decides; the caller performs the returned action (see `winops::Action`).
     pub fn click(&self, index: usize, new_instance: bool) -> Option<Action> {
+        self.click_at(index, new_instance, None)
+    }
+
+    /// `click`, knowing where: `x` = the mouse's x in window coordinates (`None` = not a mouse
+    /// click, e.g. a menu item). Widgets with buttons need it (media, 5.6).
+    pub fn click_at(&self, index: usize, new_instance: bool, x: Option<f32>) -> Option<Action> {
         let group = self.tiles.get(index)?;
         if let Some(w) = &group.widget {
-            return w.live.widget.click();
+            let width = w.live.widget.width();
+            let local = x.zip(self.shown.get(index)).map_or(width / 2.0, |(x, p)| {
+                // The widget is drawn centred on its place, scaled by size ÷ width (see
+                // paint_widget): undo both.
+                let centre = self.bar_origin().0 + p.left + p.size / 2.0;
+                let scale = (p.size / width * p.pop).max(0.01);
+                (x - centre) / scale + width / 2.0
+            });
+            return w.live.widget.click(local);
         }
         if group.folder.is_some() {
             return None;
@@ -92,6 +106,18 @@ impl Dock {
     pub fn menu_facts(&self, index: usize) -> Option<MenuFacts> {
         let g = self.tiles.get(index).filter(|g| !g.hidden())?;
         let (x, y, size) = self.slot_center(&g.app_id)?;
+        // The menu opens above the tile's top edge. An icon is square, so that's centre − size
+        // ÷ 2 — and it's under the mouse, so magnified: its menu sits a little above the bar.
+        // A widget is wider than tall (its "size" is its width) and never magnifies, so its
+        // menu goes where a hovered icon's would (user, 5.6: the same gap for both); from its
+        // "size" it would float a whole widget width above the dock.
+        let top = match &g.widget {
+            Some(_) => {
+                let bottom = self.bar_origin().1 + ICON_TOP + ICON;
+                bottom - ICON * self.magnification.max(1.0)
+            }
+            None => y - size / 2.0,
+        };
         let section = self.sections.get(g.section);
         Some(MenuFacts {
             app_id: g.app_id.clone(),
@@ -106,7 +132,7 @@ impl Dock {
             windows: g.windows.clone(),
             pinned: g.pin.is_some(),
             can_launch: g.launch_target().is_some(),
-            anchor: (x, y - size / 2.0),
+            anchor: (x, top),
         })
     }
 

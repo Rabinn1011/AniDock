@@ -93,7 +93,7 @@ impl Widget for Cpu {
         self.graph = on;
     }
 
-    fn click(&self) -> Option<Action> {
+    fn click(&self, _x: f32) -> Option<Action> {
         Some(Action::Launch {
             target: "taskmgr.exe".into(),
             args: String::new(),

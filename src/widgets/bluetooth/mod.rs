@@ -151,7 +151,7 @@ impl Widget for Bluetooth {
         true
     }
 
-    fn click(&self) -> Option<Action> {
+    fn click(&self, _x: f32) -> Option<Action> {
         Some(Action::Launch {
             target: "ms-settings:bluetooth".into(),
             args: String::new(),

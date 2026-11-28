@@ -112,7 +112,7 @@ Repo stays **private** until this milestone is done.
 - ✅ 5.4 Battery (percent, charging state, time left) — not a widget (user): time left in the status
   island battery's hover label; amber while energy saver is on
 - ✅ 5.5 Disk free space
-- ☐ 5.6 Now playing + media controls
+- ✅ 5.6 Now playing + media controls — buttons + short title, no album art, dimmed when nothing plays (user)
 - ☐ 5.7 Volume (scroll to change, click to mute); per-app volume popup (user, 5.1)
 - ☐ 5.8 Todo / quick notes (popup panel)
 - ☐ 5.9 Pomodoro timer
@@ -713,3 +713,11 @@ Repo stays **private** until this milestone is done.
   (`available_drives`, `Widget::drive` / `set_drive`, `Dock::set_drive`), saved as `drive = "D"` (left out = the
   Windows drive). A/B with two disk widgets vs none: 14.9–15.2 MB / 0.05–0.08% vs 15.0 MB / 0.07–0.08% — no
   measurable cost. 145 tests.
+- 2026-11-28 — 5.6 done: now playing widget (`widgets/media/`): ⏮ ⏯ ⏭ + title cut with "…" (new `Text::Button` /
+  `Text::Line` styles), hover "Title — Artist (paused)", title click = play/pause, buttons the app doesn't allow are
+  dimmed. Windows' media sessions (GlobalSystemMediaTransportControlsSessionManager, WinRT) — event-driven: handlers on
+  Windows' thread pool read the facts and call `widgets::wake()` (WAKE_MSG, coalesced; `Widget::on_wake`), so no
+  polling and the UI thread never waits on another app. `Widget::click` now gets the x inside the widget
+  (`Dock::click_at`). Fixed: widget menus floated a widget-width above the dock (the tile's top was worked out as for a
+  square icon) — now at a hovered icon's height; jump lists find the Recent folder via `SHGetKnownFolderPath` (not
+  %APPDATA%). A/B (graphs on): 15.41 vs 15.22 MB, 0.052% vs 0.052% CPU — ~0.2 MB, no measurable CPU. 149 tests.

@@ -389,7 +389,8 @@ pub(super) extern "system" fn wndproc(
                     // Shift+click = new instance, as on the Windows taskbar.
                     let shift = wparam.0 & MK_SHIFT != 0;
                     // Decide while borrowing the dock, act after the borrow ends.
-                    let action = DOCK.with(|d| d.try_borrow().ok()?.click(i, shift));
+                    let x = mouse_x(hwnd, lparam);
+                    let action = DOCK.with(|d| d.try_borrow().ok()?.click_at(i, shift, Some(x)));
                     if cfg!(debug_assertions) {
                         eprintln!("{} click icon {i}: {action:?}", log_time());
                     }
@@ -416,6 +417,19 @@ pub(super) extern "system" fn wndproc(
             // Network / volume changed (posted from Windows' threads, see ui/status/quick.rs).
             quick::QUICK_MSG => {
                 refresh_quick();
+                LRESULT(0)
+            }
+            // A widget's watcher saw a change on Windows' threads (media, 5.6): update the
+            // widgets that listen now (one message for a burst, see widgets::wake).
+            widgets::WAKE_MSG => {
+                widgets::woken();
+                let any = DOCK.with(|d| {
+                    d.try_borrow_mut()
+                        .is_ok_and(|mut d| d.widgets_woken(Instant::now()))
+                });
+                if any {
+                    tick_widgets(hwnd);
+                }
                 LRESULT(0)
             }
             RESCAN_MSG => {

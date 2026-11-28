@@ -286,9 +286,9 @@ const HEADER: &str = "\
 #        rewrite this file.
 #        kind = 'widget' is a widget: widget = 'cpu' or 'ram' (usage + graph; click it for Task
 #        Manager; graph = true adds a mini graph), 'net' (upload / download speed of the
-#        active connection), 'disk' (free space; drive = 'D', left out = the Windows drive)
-#        or 'bluetooth'
-#        (battery of connected Bluetooth devices; click for Bluetooth settings).
+#        active connection), 'disk' (free space; drive = 'D', left out = the Windows drive),
+#        'bluetooth' (battery of connected Bluetooth devices; click for Bluetooth settings)
+#        or 'media' (now playing: previous / play-pause / next and the title).
 #        Or right-click the dock → Add widget.
 
 ";

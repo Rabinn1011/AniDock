@@ -15,10 +15,11 @@
 //! hidden behind a fullscreen app.
 //!
 //! Files:
-//!   bluetooth.rs battery of connected Bluetooth devices (5.14)
+//!   bluetooth/  battery of connected Bluetooth devices (5.14)
 //!   cpu.rs      CPU usage
 //!   disk.rs     free space on one drive (5.5)
 //!   graph.rs    mini graphs: a short history of readings, drawn as thin bars (5.1)
+//!   media/      now playing + previous / play-pause / next (5.6)
 //!   net.rs      network up / down speed of the active connection (5.3)
 //!   ram.rs      RAM usage (5.2)
 //!   unknown.rs  stands in for a widget name this version doesn't know (a typo in the config)
@@ -27,17 +28,21 @@ mod bluetooth;
 mod cpu;
 pub mod disk;
 mod graph;
+mod media;
 mod net;
 mod ram;
 mod unknown;
 
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
     D2D1_DRAW_TEXT_OPTIONS_CLIP, ID2D1RenderTarget, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use windows::core::{BOOL, HSTRING, PCWSTR, Result, w};
 
 use crate::apps::winops::Action;
@@ -56,8 +61,9 @@ pub trait Widget {
     fn width(&self) -> f32;
     /// Draw itself into `rect` (surface coordinates, logical px).
     fn draw(&self, canvas: &Canvas, rect: D2D_RECT_F);
-    /// What a click does (`None` = nothing).
-    fn click(&self) -> Option<Action> {
+    /// What a click at `x` (logical px from the widget's left edge) does (`None` = nothing).
+    /// Most widgets ignore `x`; one with buttons (media, 5.6) uses it to tell them apart.
+    fn click(&self, _x: f32) -> Option<Action> {
         None
     }
     /// The hover label (`None` = no label): details that don't fit in the tile.
@@ -66,6 +72,11 @@ pub trait Widget {
     }
     /// Re-read soon after Windows says devices changed (connected, removed).
     fn on_device_change(&self) -> bool {
+        false
+    }
+    /// Re-read right away when something calls `wake()` — for widgets Windows tells about
+    /// changes on its own threads (media, 5.6), so they don't have to poll.
+    fn on_wake(&self) -> bool {
         false
     }
     /// Whether its mini graph is shown; `None` = it has no graph (no "Show graph" menu item).
@@ -90,6 +101,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("net", "Network speed"),
     ("disk", "Disk space"),
     ("bluetooth", "Bluetooth battery"),
+    ("media", "Now playing"),
 ];
 
 /// Make the widget called `name` in the config. Unknown names get a "?" stand-in, so a typo
@@ -101,9 +113,11 @@ pub fn create(name: &str) -> Box<dyn Widget> {
         "net" => Box::new(net::Net::default()),
         "disk" => Box::new(disk::Disk::default()),
         "bluetooth" => Box::new(bluetooth::Bluetooth::default()),
+        "media" => Box::new(media::Media::default()),
         _ => {
             eprintln!(
-                "unknown widget {name:?} in the config (known: cpu, ram, net, disk, bluetooth)"
+                "unknown widget {name:?} in the config \
+                 (known: cpu, ram, net, disk, bluetooth, media)"
             );
             Box::new(unknown::Unknown)
         }
@@ -126,6 +140,38 @@ impl Live {
     pub fn due_by(&mut self, at: Instant) {
         self.due = self.due.min(at);
     }
+}
+
+/// Posted to the dock window by `wake`: widgets with `on_wake` should re-read now.
+pub const WAKE_MSG: u32 = WM_APP + 9;
+
+/// The dock window, for `wake` (a raw number: window handles aren't thread-safe in Rust).
+static TARGET: AtomicIsize = AtomicIsize::new(0);
+/// A WAKE_MSG is already on its way: a burst of wakes costs one re-read.
+static WAKE_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Where `wake` posts to (the dock window, at start-up).
+pub fn set_target(hwnd: HWND) {
+    TARGET.store(hwnd.0 as isize, Ordering::SeqCst);
+}
+
+/// Ask the dock to update the `on_wake` widgets soon. Safe from any thread: it only posts a
+/// message (and only one until the dock has handled it).
+pub fn wake() {
+    if WAKE_PENDING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let hwnd = HWND(TARGET.load(Ordering::SeqCst) as *mut _);
+    let posted = !hwnd.is_invalid()
+        && unsafe { PostMessageW(Some(hwnd), WAKE_MSG, WPARAM(0), LPARAM(0)) }.is_ok();
+    if !posted {
+        WAKE_PENDING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The dock got WAKE_MSG: the next `wake` posts a new one.
+pub fn woken() {
+    WAKE_PENDING.store(false, Ordering::SeqCst);
 }
 
 /// Widgets due within this of each other update in the same wake-up.
@@ -159,12 +205,18 @@ pub enum Text {
     Icon,
     /// A smaller value, for two values stacked (network ↑ / ↓).
     Small,
+    /// A button's icon (media previous / play / next), bigger than `Icon`.
+    Button,
+    /// One line of left-aligned text, cut off with "…" when it doesn't fit (a song title).
+    Line,
 }
 
 const LABEL_COLOUR: (u32, f32) = (0xFFFFFF, 0.6);
 const VALUE_COLOUR: (u32, f32) = (0xFFFFFF, 0.95);
 const ICON_COLOUR: (u32, f32) = (0xFFFFFF, 0.8);
 const SMALL_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
+const BUTTON_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
+const LINE_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
 
 /// The widgets' fonts (DirectWrite text formats), made once by the dock on its first paint.
 pub struct Fonts {
@@ -172,6 +224,8 @@ pub struct Fonts {
     value: IDWriteTextFormat,
     icon: IDWriteTextFormat,
     small: IDWriteTextFormat,
+    button: IDWriteTextFormat,
+    line: IDWriteTextFormat,
 }
 
 impl Fonts {
@@ -199,11 +253,23 @@ impl Fonts {
                 f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
                 Ok(f)
             };
+            // A line that ends in "…" when too long: left-aligned, trimmed per character.
+            let line = format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.0)?;
+            line.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            let ellipsis = dwrite.CreateEllipsisTrimmingSign(&line)?;
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
+            line.SetTrimming(&trimming, &ellipsis)?;
             Ok(Self {
                 label: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.0)?,
                 value: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?,
                 icon: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 11.0)?,
                 small: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5)?,
+                button: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 13.0)?,
+                line,
             })
         }
     }
@@ -239,24 +305,26 @@ pub struct Canvas<'a> {
 impl Canvas<'_> {
     /// `text` centred in `rect`, in one of the shared styles.
     pub fn text(&self, text: &str, style: Text, rect: D2D_RECT_F) {
-        let (format, colour) = match style {
-            Text::Label => (&self.fonts.label, LABEL_COLOUR),
-            Text::Value => (&self.fonts.value, VALUE_COLOUR),
-            Text::Icon => (&self.fonts.icon, ICON_COLOUR),
-            Text::Small => (&self.fonts.small, SMALL_COLOUR),
-        };
+        let (format, colour) = self.style(style);
         self.text_in(text, format, rgba(colour.0, colour.1), rect);
     }
 
     /// `text` in one of the shared styles but another colour (e.g. a low battery in amber).
     pub fn text_tinted(&self, text: &str, style: Text, colour: (u32, f32), rect: D2D_RECT_F) {
-        let format = match style {
-            Text::Label => &self.fonts.label,
-            Text::Value => &self.fonts.value,
-            Text::Icon => &self.fonts.icon,
-            Text::Small => &self.fonts.small,
-        };
+        let (format, _) = self.style(style);
         self.text_in(text, format, rgba(colour.0, colour.1), rect);
+    }
+
+    /// A style's font and its usual colour.
+    fn style(&self, style: Text) -> (&IDWriteTextFormat, (u32, f32)) {
+        match style {
+            Text::Label => (&self.fonts.label, LABEL_COLOUR),
+            Text::Value => (&self.fonts.value, VALUE_COLOUR),
+            Text::Icon => (&self.fonts.icon, ICON_COLOUR),
+            Text::Small => (&self.fonts.small, SMALL_COLOUR),
+            Text::Button => (&self.fonts.button, BUTTON_COLOUR),
+            Text::Line => (&self.fonts.line, LINE_COLOUR),
+        }
     }
 
     fn text_in(
