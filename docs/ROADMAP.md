@@ -750,7 +750,7 @@ Repo stays **private** until this milestone is done.
   on · <name>" (PKEY_Device_FriendlyName); doesn't open the mic (no in-use indicator). A/B both: 15.69 vs 15.29 MB,
   0.059% vs 0.052% CPU — ~0.4 MB, no measurable CPU. 155 tests. Left in Phase 5: 5.13 laptop brightness.
 - 2026-11-28 — 5.13 done: `brightness` widget (sun + % + level line, shared with volume as `Canvas::level` in
-  widgets/level.rs). Spike: the `\.\LCD` driver request (IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS) changes it and WMI and
+  widgets/level.rs). Spike: the `\\.\LCD` driver request (IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS) changes it and WMI and
   Windows' slider follow (user checked) — chosen over WMI (no COM / WMI client in the dock). Changes come in through
   the GUID_VIDEO_CURRENT_MONITOR_BRIGHTNESS power notification (PowerSettingRegisterNotification with a callback; checked
   by changing it via WMI: the widget followed). Scroll ±5 % on the 5 % grid, click = Display settings. A/B: 15.59 vs
