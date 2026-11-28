@@ -4,6 +4,7 @@
 //!   frame.rs    drawing frames, the window region and placement, the clock tick
 //!   mouse.rs    hover, clicks, previews, dragging
 //!   menus.rs    right-click / Kiradock / tray menus
+//!   sections.rs the menus' section entries: add widget, new / rename / move / delete (4.4c)
 //!   events.rs   window events, flashing, desktop state, fullscreen, re-sync
 
 mod events;
@@ -11,6 +12,7 @@ mod frame;
 mod menus;
 mod mouse;
 pub(crate) mod profile;
+mod sections;
 mod wndproc;
 
 // The app's files call each other's functions; these make them all visible in every
@@ -19,6 +21,7 @@ use events::*;
 use frame::*;
 use menus::*;
 use mouse::*;
+use sections::*;
 use wndproc::*;
 
 use crate::apps::{jumplist, tracker, winops};
@@ -28,7 +31,8 @@ use crate::shell::{
     appbar, autostart, edge_guard, fullscreen, scene, taskbar, tray, trayicon, watchdog,
 };
 use crate::ui::status::{self, quick};
-use crate::ui::{corner, debug_overlay, dock, ghost, menu, preview};
+use crate::ui::{corner, debug_overlay, dock, ghost, menu, namebox, preview};
+use crate::widgets;
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};

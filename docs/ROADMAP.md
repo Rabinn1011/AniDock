@@ -96,11 +96,11 @@ Repo stays **private** until this milestone is done.
 - ✅ 4.1 Layout model: dock → sections → items (apps or widgets), stored in config
 - ✅ 4.2 `Widget` trait: update cadence, measure, draw, click; shared low-rate scheduler
 - ✅ 4.3 Section headers/dividers; collapse/expand a section
-- ◐ 4.4 Add/remove/reorder widgets and sections via right-click menu (pre-settings UI)
+- ✅ 4.4 Add/remove/reorder widgets and sections via right-click menu (pre-settings UI)
   - ✅ 4.4a Drag widgets like pins (anywhere; off the dock = remove); empty sections open a drop slot
     while dragging (user, 2026-11-28)
   - ✅ 4.4b Drag unpinned apps anywhere (stay unpinned; spot kept while open; off the dock = fly back)
-  - ☐ 4.4c Right-click menus: add widget, new / rename / delete / move section
+  - ✅ 4.4c Right-click menus: add widget, new / rename / delete / move section
 - ☐ 4.5 Config hot reload (edit TOML → dock updates live)
 - Budget check: —
 
@@ -631,3 +631,11 @@ Repo stays **private** until this milestone is done.
   all). New `Slot::Spot` (like `Slot::Pin`, not saved); pins and running apps now count *all* of a section's
   tiles for the drop position (`Tile::in_place_of`), so a pin can also land between running apps. Drop slots
   open for running-app drags too. User: "everything is perfect". 114 tests. Budget 15.9 + 1.2 MB, idle ~0%.
+- 2026-11-28 — 4.4c (user picks: section submenu, a small name box, a new section takes the clicked tile,
+  delete merges into the neighbour): every tile's menu gets "Add widget ▸" (`widgets::KNOWN`), "Move to new
+  section…" (greyed when the tile is alone in its section — an empty one would be invisible) and `Section "X" ▸`
+  (collapse, rename, move left / right, delete; greyed at the ends / for the last section). Dock edits in
+  `ui/dock/sections.rs` (`renumber` moves tiles, folder ids and remembered spots along); menu wiring in
+  `app/sections.rs`; `ui/namebox.rs` = modal Win32 popup with an EDIT control (Enter keeps, Esc cancels,
+  click away keeps; dark, DWM-rounded; exists only while open). User: "works". 124 tests. Budget 14.8–15.0 +
+  1.2 MB, idle CPU 0.07–0.12% (CPU widget ticks), GPU 0.04%, exe 1.11 MB.

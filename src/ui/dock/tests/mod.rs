@@ -8,6 +8,7 @@ mod apps;
 mod arrange;
 mod attention;
 mod drag;
+mod edit;
 mod folders;
 mod layout;
 mod menu;

@@ -492,7 +492,11 @@ mod tests {
         "#;
         let config: Config = toml::from_str(text).unwrap();
         let items = &config.sections[0].items;
-        assert_eq!(config.sections[0].pins().count(), 1, "the good pin still loads");
+        assert_eq!(
+            config.sections[0].pins().count(),
+            1,
+            "the good pin still loads"
+        );
         assert_eq!(items.len(), 3);
         assert!(matches!(&items[1], Item::Other(t) if t["kind"].as_str() == Some("sticker")));
         assert!(matches!(&items[2], Item::Other(_)), "an app without a name");

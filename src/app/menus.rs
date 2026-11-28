@@ -8,8 +8,7 @@ pub(super) const CMD_LAUNCH: u32 = 1;
 pub(super) const CMD_PIN: u32 = 2;
 pub(super) const CMD_UNPIN: u32 = 3;
 pub(super) const CMD_CLOSE: u32 = 4;
-/// Collapse / expand the section (4.3).
-pub(super) const CMD_SECTION: u32 = 5;
+// 5..=10 and 400.. are the section entries (sections.rs).
 pub(super) const CMD_EXIT: u32 = 100;
 pub(super) const CMD_BOOT: u32 = 101;
 /// Jump-list entry number i (3.9) is CMD_JUMP + i.
@@ -83,7 +82,8 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
 }
 
 /// The menu for one tile: an app's jump list (3.9), launch, pin/unpin, close; for every tile
-/// collapse / expand its section (4.3); then the Kiradock submenu.
+/// the section entries (add widget, new section, its section's submenu: sections.rs); then
+/// the Kiradock submenu.
 pub(super) fn icon_menu(
     facts: &dock::MenuFacts,
     jump: Option<&jumplist::JumpList>,
@@ -124,16 +124,7 @@ pub(super) fn icon_menu(
         }
         m.separator();
     }
-    let verb = if facts.collapsed {
-        "Expand"
-    } else {
-        "Collapse"
-    };
-    let name = match facts.section.trim() {
-        "" => "section",
-        name => name,
-    };
-    m.item(CMD_SECTION, &format!("{verb} {name}"));
+    section_entries(&mut m, facts)?;
     m.separator();
     m.submenu("Kiradock", kiradock_menu()?);
     Ok(m)
@@ -219,6 +210,8 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
         }
         return;
     }
+    // New section / rename: type the name now, while we still have the focus (4.4c).
+    let name = facts.as_ref().and_then(|f| ask_name(hwnd, picked, f, at));
     // Give the focus back — unless that window is about to close: then to the next app
     // (otherwise Windows hands it to the dock once it's gone).
     let closing: &[HWND] = match (&facts, picked) {
@@ -248,12 +241,6 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
                     winops::perform(action);
                 }
             }
-            CMD_SECTION => {
-                let sections = DOCK.with(|d| d.try_borrow_mut().ok()?.toggle_section(i));
-                if let Some(sections) = sections {
-                    config::save_sections(&sections);
-                }
-            }
             CMD_PIN | CMD_UNPIN => {
                 let pins = DOCK.with(|d| {
                     let mut dock = d.try_borrow_mut().ok()?;
@@ -273,7 +260,9 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
                     f.windows.iter().copied().for_each(winops::close);
                 }
             }
-            _ => {}
+            cmd => {
+                section_command(hwnd, cmd, i, name.as_deref());
+            }
         }
     }
     resync();

@@ -69,6 +69,19 @@ impl Menu {
         }
     }
 
+    /// An item that's greyed out (shown, but can't be picked) unless `enabled` — e.g. "Move
+    /// left" on the first section.
+    pub fn item_if(&self, id: u32, text: &str, enabled: bool) {
+        let flags = if enabled {
+            MF_STRING
+        } else {
+            MF_STRING | MF_GRAYED
+        };
+        unsafe {
+            let _ = AppendMenuW(self.0, flags, id as usize, &HSTRING::from(text));
+        }
+    }
+
     /// An item with a checkmark when `checked` (an on/off setting).
     pub fn check_item(&self, id: u32, text: &str, checked: bool) {
         let flags = if checked {

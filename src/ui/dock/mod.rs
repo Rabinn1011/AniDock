@@ -39,6 +39,7 @@
 //!   arrange.rs   where dragged running apps sit (in memory, while they're open)
 //!   attention.rs flashing windows (3.10)
 //!   folders.rs   collapsed sections (4.3): folder tiles, collapse / expand, names on hover
+//!   sections.rs  menu edits (4.4c): add widget, new / rename / move / delete section
 //!   tile.rs      one tile's state, launch bounce, matching pins to programs
 //!   paint.rs     drawing
 //!   tests/       unit tests, one file per area
@@ -51,11 +52,13 @@ mod folders;
 mod layout;
 mod model;
 mod paint;
+mod sections;
 #[cfg(test)]
 mod tests;
 mod tile;
 
 pub use paint::SPARKLE_PINCH;
+pub use sections::NAME_MAX;
 // Shared with the other dock files (they all `use super::*`).
 use tile::{pin_id, pin_runs};
 
@@ -282,6 +285,12 @@ pub struct MenuFacts {
     /// Its section's name, and whether that's collapsed ("Collapse Dev" / "Expand Dev").
     pub section: String,
     pub collapsed: bool,
+    /// Which section it is (0 = first) and how many there are: "Move left / right",
+    /// "Delete section" (4.4c).
+    pub section_at: usize,
+    pub sections: usize,
+    /// "Move to new section" makes sense (see `Dock::can_split`).
+    pub can_split: bool,
     /// Its open windows (empty = not running).
     pub windows: Vec<HWND>,
     pub pinned: bool,

@@ -1,0 +1,168 @@
+//! Editing sections from a tile's right-click menu (4.4c, before the settings window):
+//! add a widget, move a tile into a new section, rename / move / delete its section.
+//!
+//! Every edit changes `Dock::sections` (what's saved) and rebuilds the tiles from them, so
+//! things slide to their new places the usual way. Tiles and the remembered spots of dragged
+//! running apps (arrange.rs) carry *section indices*: when sections are inserted, swapped or
+//! removed, `renumber` moves those along so nothing ends up in the wrong section.
+//!
+//! Rules (user, 4.4c): a new section starts with the tile you right-clicked in it (an empty
+//! section would only show while dragging); deleting a section moves its pins and widgets
+//! into the one on its left (the right one for the first section), so nothing is lost; the
+//! last section can't be deleted.
+
+use super::*;
+
+/// Longest section name we keep (characters). The name shows in the hover label and menus.
+pub const NAME_MAX: usize = 40;
+
+impl Dock {
+    /// Add the widget `name` (see `widgets::KNOWN`) to the section of the tile at `index`,
+    /// right after it (after the section's pins and widgets if it's a running app or the
+    /// folder). A collapsed section opens, so you see the new widget. Returns the sections to
+    /// save.
+    pub fn add_widget(&mut self, index: usize, name: &str) -> Option<Vec<Section>> {
+        let t = self.tiles.get(index).filter(|t| !t.hidden())?;
+        let s = t.section;
+        let at = if t.is_item() {
+            self.items_before(index) + 1
+        } else {
+            self.sections.get(s)?.items.len()
+        };
+        let section = self.sections.get_mut(s)?;
+        let at = at.min(section.items.len());
+        section.items.insert(
+            at,
+            Item::Widget(WidgetItem {
+                widget: name.to_owned(),
+            }),
+        );
+        section.collapsed = false;
+        self.rebuild();
+        Some(self.sections.clone())
+    }
+
+    /// Whether the tile at `index` could start a new section: not a folder, and not already
+    /// alone in its section (that would leave an empty one behind, which you can't see or
+    /// right-click).
+    pub(super) fn can_split(&self, index: usize) -> bool {
+        let Some(t) = self.tiles.get(index).filter(|t| t.folder.is_none()) else {
+            return false;
+        };
+        self.tiles.iter().enumerate().any(|(i, o)| {
+            i != index && o.section == t.section && !o.leaving && !o.drop_slot && o.folder.is_none()
+        })
+    }
+
+    /// "Move to new section": a section called `name`, right after the tile's own, with the
+    /// tile at `index` in it. A running app that isn't pinned moves too, but stays unpinned
+    /// (its spot is remembered while it's open, as after a drag). Returns the sections to save.
+    pub fn move_to_new_section(&mut self, index: usize, name: &str) -> Option<Vec<Section>> {
+        if !self.can_split(index) || self.tiles[index].hidden() {
+            return None;
+        }
+        let new = self.tiles[index].section + 1;
+        self.sections.insert(
+            new,
+            Section {
+                name: name.to_owned(),
+                running: false,
+                collapsed: false,
+                items: Vec::new(),
+            },
+        );
+        self.renumber(|s| if s >= new { s + 1 } else { s });
+        self.tiles[index].section = new;
+        // The saved items follow the tiles (the moved pin or widget leaves its old section)...
+        self.sections_from_tiles();
+        // ...and a running app keeps its new spot (arrange.rs).
+        self.remember_arrangement();
+        self.rebuild();
+        Some(self.sections.clone())
+    }
+
+    /// Rename the section of the tile at `index`. Returns the sections to save.
+    pub fn rename_section(&mut self, index: usize, name: &str) -> Option<Vec<Section>> {
+        let s = self.tiles.get(index).filter(|t| !t.hidden())?.section;
+        self.sections.get_mut(s)?.name = name.to_owned();
+        Some(self.sections.clone())
+    }
+
+    /// Swap the section of the tile at `index` with its neighbour: `left` or right. Returns
+    /// the sections to save (`None` if it's already at that end).
+    pub fn move_section(&mut self, index: usize, left: bool) -> Option<Vec<Section>> {
+        let s = self.tiles.get(index).filter(|t| !t.hidden())?.section;
+        let other = if left { s.checked_sub(1)? } else { s + 1 };
+        if other >= self.sections.len() {
+            return None;
+        }
+        self.sections.swap(s, other);
+        self.renumber(|x| match x {
+            x if x == s => other,
+            x if x == other => s,
+            x => x,
+        });
+        // The rebuild lays the tiles out in the new section order; both sections slide over.
+        self.rebuild();
+        Some(self.sections.clone())
+    }
+
+    /// Delete the section of the tile at `index`: its pins and widgets join the section on its
+    /// left (at the end), or for the first section the one on its right (at the start) — they
+    /// stay where they are on screen, just without the divider. If it got the running apps,
+    /// the other one gets them now. Returns the sections to save (`None` for the last one).
+    pub fn delete_section(&mut self, index: usize) -> Option<Vec<Section>> {
+        if self.sections.len() < 2 {
+            return None;
+        }
+        let s = self.tiles.get(index).filter(|t| !t.hidden())?.section;
+        let gone = self.sections.remove(s);
+        // Index of the neighbour now that `s` is out of the list.
+        let into = s.saturating_sub(1);
+        let target = &mut self.sections[into];
+        if s == 0 {
+            let rest = std::mem::take(&mut target.items);
+            target.items = gone.items.into_iter().chain(rest).collect();
+        } else {
+            target.items.extend(gone.items);
+        }
+        target.running |= gone.running;
+        self.renumber(|x| {
+            if x > s {
+                x - 1
+            } else if x == s {
+                into
+            } else {
+                x
+            }
+        });
+        self.rebuild();
+        Some(self.sections.clone())
+    }
+
+    /// How many of the tile at `index`'s section's pins and widgets come before it.
+    fn items_before(&self, index: usize) -> usize {
+        let s = self.tiles[index].section;
+        self.tiles[..index]
+            .iter()
+            .filter(|t| t.section == s && t.is_item() && !t.leaving)
+            .count()
+    }
+
+    /// Sections were inserted / swapped / removed: section `s` is now `map(s)`. Moves the
+    /// tiles and the remembered spots along. Folders and drop slots are named after their
+    /// section (`folder:<s>`), so they're renamed too and the rebuild keeps them.
+    fn renumber(&mut self, map: impl Fn(usize) -> usize) {
+        for t in &mut self.tiles {
+            t.section = map(t.section);
+            if t.folder.is_some() {
+                t.app_id = format!("folder:{}", t.section);
+            } else if t.drop_slot {
+                t.app_id = format!("slot:{}", t.section);
+            }
+        }
+        for (_, s) in &mut self.arranged {
+            *s = map(*s);
+        }
+    }
+}

@@ -52,6 +52,10 @@ pub trait Widget {
     }
 }
 
+/// Every widget there is: (config name, menu label) — the "Add widget" menu (4.4c). Add new
+/// widgets here *and* in `create`.
+pub const KNOWN: &[(&str, &str)] = &[("cpu", "CPU")];
+
 /// Make the widget called `name` in the config. Unknown names get a "?" stand-in, so a typo
 /// shows up in the dock (and stays in the file) instead of silently vanishing.
 pub fn create(name: &str) -> Box<dyn Widget> {

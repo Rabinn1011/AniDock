@@ -147,7 +147,10 @@ fn dragging_a_widget_off_removes_it_in_a_poof() {
     assert_eq!(dock.drag_icon.as_ref().unwrap().phase, Phase::Poof);
     // The drag window keeps drawing the widget while it vanishes in the dust.
     dock.tick(1.0 / 60.0);
-    assert!(dock.ghost_view().is_some_and(|v| v.widget.is_some() && v.size > 0.0));
+    assert!(
+        dock.ghost_view()
+            .is_some_and(|v| v.widget.is_some() && v.size > 0.0)
+    );
     settle(&mut dock);
     assert!(dock.drag_icon.is_none());
     dock.update(&tracker(&[]));
@@ -170,4 +173,3 @@ fn the_drag_window_draws_a_dragged_widget() {
     assert!(dock.begin_drag(0, x, y));
     assert!(dock.ghost_view().unwrap().widget.is_none());
 }
-

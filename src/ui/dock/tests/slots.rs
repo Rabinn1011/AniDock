@@ -92,7 +92,10 @@ fn the_section_a_tile_left_can_take_it_back() {
     // ...and back into it.
     let (sx, sy) = icon_center(&dock, slot);
     drag_along(&mut dock, sx, sy);
-    assert!(dock.end_drag().is_none(), "back where it was: nothing changed");
+    assert!(
+        dock.end_drag().is_none(),
+        "back where it was: nothing changed"
+    );
     settle(&mut dock);
     assert_eq!(ids(&dock)[2], "widget:cpu");
     assert_eq!(dock.tiles[2].section, 1);
