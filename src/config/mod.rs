@@ -143,6 +143,9 @@ pub struct WidgetItem {
     /// and a frame only when the number changes instead of every second.
     #[serde(default, skip_serializing_if = "is_false")]
     pub graph: bool,
+    /// Disk: which drive, e.g. `drive = "D"` (5.5). Left out = the Windows drive.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub drive: String,
 }
 
 impl WidgetItem {
@@ -150,6 +153,7 @@ impl WidgetItem {
         Self {
             widget: widget.to_owned(),
             graph: false,
+            drive: String::new(),
         }
     }
 }
@@ -282,7 +286,8 @@ const HEADER: &str = "\
 #        rewrite this file.
 #        kind = 'widget' is a widget: widget = 'cpu' or 'ram' (usage + graph; click it for Task
 #        Manager; graph = true adds a mini graph), 'net' (upload / download speed of the
-#        active connection) or 'bluetooth'
+#        active connection), 'disk' (free space; drive = 'D', left out = the Windows drive)
+#        or 'bluetooth'
 #        (battery of connected Bluetooth devices; click for Bluetooth settings).
 #        Or right-click the dock → Add widget.
 

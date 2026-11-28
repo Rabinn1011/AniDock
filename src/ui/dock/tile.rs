@@ -42,6 +42,7 @@ impl Tile {
     pub(super) fn widget(id: String, item: &WidgetItem) -> Self {
         let mut widget = widgets::create(&item.widget);
         widget.set_graph(item.graph);
+        widget.set_drive(&item.drive);
         let live = widgets::Live::new(widget, std::time::Instant::now());
         Self {
             widget: Some(WidgetTile {

@@ -293,6 +293,8 @@ pub struct MenuFacts {
     pub can_split: bool,
     /// A widget with a mini graph: whether it's shown ("Show graph" ✓, 5.3).
     pub graph: Option<bool>,
+    /// A disk widget: its drive ("Drive ▸" ✓, 5.5).
+    pub drive: Option<String>,
     /// Its open windows (empty = not running).
     pub windows: Vec<HWND>,
     pub pinned: bool,

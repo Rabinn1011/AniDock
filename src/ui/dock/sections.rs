@@ -149,6 +149,18 @@ impl Dock {
         Some(self.sections.clone())
     }
 
+    /// "Drive ▸ D:" on a disk widget (5.5): show that drive. Saved with the widget
+    /// (`drive = "D"`); read right away. Returns the sections to save.
+    pub fn set_drive(&mut self, index: usize, letter: &str) -> Option<Vec<Section>> {
+        let w = self.tiles.get_mut(index)?.widget.as_mut()?;
+        w.live.widget.drive()?;
+        w.live.widget.set_drive(letter);
+        w.live.due_by(std::time::Instant::now());
+        w.item.drive = letter.to_owned();
+        self.sections_from_tiles();
+        Some(self.sections.clone())
+    }
+
     /// How many of the tile at `index`'s section's pins and widgets come before it.
     fn items_before(&self, index: usize) -> usize {
         let s = self.tiles[index].section;

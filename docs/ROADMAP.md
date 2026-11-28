@@ -111,7 +111,7 @@ Repo stays **private** until this milestone is done.
 - ✅ 5.3 Network up/down speed
 - ✅ 5.4 Battery (percent, charging state, time left) — not a widget (user): time left in the status
   island battery's hover label; amber while energy saver is on
-- ☐ 5.5 Disk free space
+- ✅ 5.5 Disk free space
 - ☐ 5.6 Now playing + media controls
 - ☐ 5.7 Volume (scroll to change, click to mute); per-app volume popup (user, 5.1)
 - ☐ 5.8 Todo / quick notes (popup panel)
@@ -707,3 +707,9 @@ Repo stays **private** until this milestone is done.
 - 2026-11-28 — CPU / RAM read every 2 s instead of every second (user; `graph::READOUT_EVERY`): each change of the
   CPU % redraws the dock, and it changes almost every reading. Graphs keep 20 bars = the last 40 s. User's dock
   (CPU + RAM with graphs hidden, Bluetooth): idle CPU 0.05–0.07% → 0.03–0.05%, 14.9 MB.
+- 2026-11-28 — 5.5 (user: one widget per drive): `widgets/disk.rs` — "C:" over the free space ("112 GB"), amber
+  under 10 % free, red under 5 %; `GetDiskFreeSpaceExW` once a minute and 1 s after a device change; hover = volume
+  name + "free of total"; click opens the drive. Right-click → "Drive ▸" lists fixed + removable drives
+  (`available_drives`, `Widget::drive` / `set_drive`, `Dock::set_drive`), saved as `drive = "D"` (left out = the
+  Windows drive). A/B with two disk widgets vs none: 14.9–15.2 MB / 0.05–0.08% vs 15.0 MB / 0.07–0.08% — no
+  measurable cost. 145 tests.

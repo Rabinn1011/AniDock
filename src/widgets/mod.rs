@@ -17,6 +17,7 @@
 //! Files:
 //!   bluetooth.rs battery of connected Bluetooth devices (5.14)
 //!   cpu.rs      CPU usage
+//!   disk.rs     free space on one drive (5.5)
 //!   graph.rs    mini graphs: a short history of readings, drawn as thin bars (5.1)
 //!   net.rs      network up / down speed of the active connection (5.3)
 //!   ram.rs      RAM usage (5.2)
@@ -24,6 +25,7 @@
 
 mod bluetooth;
 mod cpu;
+pub mod disk;
 mod graph;
 mod net;
 mod ram;
@@ -72,6 +74,12 @@ pub trait Widget {
     }
     /// Show or hide the mini graph (from the config, or the menu).
     fn set_graph(&mut self, _on: bool) {}
+    /// The drive it shows, e.g. "C" (`None` = not a disk widget: no "Drive" menu).
+    fn drive(&self) -> Option<String> {
+        None
+    }
+    /// Show drive `letter` ("" = the Windows drive), from the config or the menu.
+    fn set_drive(&mut self, _letter: &str) {}
 }
 
 /// Every widget there is: (config name, menu label) — the "Add widget" menu (4.4c). Add new
@@ -80,6 +88,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("cpu", "CPU"),
     ("ram", "RAM"),
     ("net", "Network speed"),
+    ("disk", "Disk space"),
     ("bluetooth", "Bluetooth battery"),
 ];
 
@@ -90,9 +99,12 @@ pub fn create(name: &str) -> Box<dyn Widget> {
         "cpu" => Box::new(cpu::Cpu::default()),
         "ram" => Box::new(ram::Ram::default()),
         "net" => Box::new(net::Net::default()),
+        "disk" => Box::new(disk::Disk::default()),
         "bluetooth" => Box::new(bluetooth::Bluetooth::default()),
         _ => {
-            eprintln!("unknown widget {name:?} in the config (known: cpu, ram, net, bluetooth)");
+            eprintln!(
+                "unknown widget {name:?} in the config (known: cpu, ram, net, disk, bluetooth)"
+            );
             Box::new(unknown::Unknown)
         }
     }
