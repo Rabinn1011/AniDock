@@ -109,7 +109,8 @@ Repo stays **private** until this milestone is done.
 - ✅ 5.1 CPU usage (number + mini sparkline)
 - ✅ 5.2 RAM usage
 - ✅ 5.3 Network up/down speed
-- ☐ 5.4 Battery (percent, charging state, time left)
+- ✅ 5.4 Battery (percent, charging state, time left) — not a widget (user): time left in the status
+  island battery's hover label; amber while energy saver is on
 - ☐ 5.5 Disk free space
 - ☐ 5.6 Now playing + media controls
 - ☐ 5.7 Volume (scroll to change, click to mute); per-app volume popup (user, 5.1)
@@ -695,3 +696,11 @@ Repo stays **private** until this milestone is done.
   (user), new widgets too. Off = 36 px wide and a frame only when the % changes; readings are still kept, so
   switching on shows history at once. A/B (30 s, alternating): graphs on 0.10–0.13% idle CPU, off 0.05–0.07%, RAM
   the same. The proper fix (redraw only what changed) = new 8.7. 140 tests.
+- 2026-11-28 — 5.4 (user: skip the widget, the island already shows the battery): hovering the island's battery
+  shows "Battery 76% · 3 h 12 min left · Energy saver on" / "Charging" / "Fully charged" (`quick::battery_details`,
+  read fresh; hover key `status:battery` through the dock's preview label, `Status::on_battery`). Energy saver turns
+  the battery and its % amber (user; wins over plugged-in green, not over critical red). Found live: Windows 11's
+  Energy Saver leaves `SystemStatusFlag` at 0 — the 3.7b energy-saver look never triggered either. Fix:
+  `shell/power.rs` keeps the state from the `GUID_ENERGY_SAVER_STATUS` power-setting notification (sent at
+  registration and on every switch, value in the message); look.rs and the battery share it. User: "works
+  flawlessly". Budget 15.2 MB, idle CPU 0.10%, exe 1.16 MB. 142 tests.

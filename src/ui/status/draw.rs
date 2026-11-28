@@ -317,13 +317,15 @@ pub(super) fn draw_speaker(
     Ok(())
 }
 
-/// The battery's fill colour: green while plugged in, red at 10 % or less, amber at 20 % or
-/// less (on battery), white otherwise.
+/// The battery's fill colour: green while plugged in, red at 10 % or less (on battery), amber
+/// while energy saver is on (user, 5.4: as Windows shows it — it wins over "plugged in" too)
+/// or at 20 % or less, white otherwise.
 pub(super) fn battery_colour(battery: quick::Battery) -> (u32, f32) {
     match battery.percent {
-        _ if battery.plugged => GREEN,
-        0..=10 => RED,
-        11..=20 => AMBER,
+        _ if battery.plugged && !battery.saver => GREEN,
+        0..=10 if !battery.plugged => RED,
+        _ if battery.saver => AMBER,
+        0..=20 => AMBER,
         _ => INK,
     }
 }

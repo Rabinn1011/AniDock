@@ -210,6 +210,9 @@ pub(super) extern "system" fn wndproc(
                     // Battery percentage / plugged in or out (registered in ui/status/quick.rs).
                     // (Energy saver switches blur off: look::refresh.)
                     PBT_POWERSETTINGCHANGE | PBT_APMPOWERSTATUSCHANGE => {
+                        if wparam.0 as u32 == PBT_POWERSETTINGCHANGE {
+                            power::note_setting(lparam); // energy saver on / off (5.4)
+                        }
                         refresh_quick();
                         if look::refresh() {
                             request_frame();
@@ -248,7 +251,9 @@ pub(super) extern "system" fn wndproc(
                 if changed {
                     request_frame();
                 }
-                set_pointer(part.is_none().then_some(x));
+                // On the battery: its hover label (5.4).
+                let battery = STATUS.with(|s| s.try_borrow().is_ok_and(|s| s.on_battery(x, y)));
+                set_pointer_or(part.is_none().then_some(x), battery.then_some(BATTERY_KEY));
                 LRESULT(0)
             }
             // Also sent when the region shrinks away from under a still mouse.

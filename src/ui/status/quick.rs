@@ -83,6 +83,8 @@ pub struct Battery {
     pub percent: u8,
     /// Plugged in (and charging, or full).
     pub plugged: bool,
+    /// Energy saver is on (user, 5.4: the battery turns amber, as on Windows' own taskbar).
+    pub saver: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -117,7 +119,11 @@ impl Watchers {
     pub fn start(hwnd: HWND) -> Self {
         TARGET.store(hwnd.0 as isize, Ordering::SeqCst);
         let mut power = Vec::new();
-        for guid in [GUID_BATTERY_PERCENTAGE_REMAINING, GUID_ACDC_POWER_SOURCE] {
+        for guid in [
+            GUID_BATTERY_PERCENTAGE_REMAINING,
+            GUID_ACDC_POWER_SOURCE,
+            crate::shell::power::GUID_ENERGY_SAVER_STATUS,
+        ] {
             if let Ok(h) = unsafe {
                 RegisterPowerSettingNotification(HANDLE(hwnd.0), &guid, DEVICE_NOTIFY_WINDOW_HANDLE)
             } {
@@ -371,7 +377,42 @@ fn read_battery() -> Option<Battery> {
     Some(Battery {
         percent: status.BatteryLifePercent,
         plugged: status.ACLineStatus == 1,
+        saver: crate::shell::power::energy_saver_on(),
     })
+}
+
+/// The battery's hover label (user, 5.4: instead of a battery widget), read fresh: e.g.
+/// "Battery 76% · 3 h 12 min left · Energy saver on". `None` without a battery.
+pub fn battery_details() -> Option<String> {
+    let battery = read_battery()?;
+    let mut status = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut status).ok()? };
+    // Seconds left on battery; u32::MAX = unknown (on power, or just unplugged and Windows
+    // hasn't estimated yet).
+    let left = (status.BatteryLifeTime != u32::MAX).then_some(status.BatteryLifeTime);
+    Some(battery_label(battery, left))
+}
+
+pub(super) fn battery_label(battery: Battery, seconds_left: Option<u32>) -> String {
+    let mut label = format!("Battery {}%", battery.percent);
+    if battery.plugged {
+        label += if battery.percent >= 100 {
+            " · Fully charged"
+        } else {
+            " · Charging"
+        };
+    } else if let Some(secs) = seconds_left {
+        let minutes = secs / 60;
+        let (h, m) = (minutes / 60, minutes % 60);
+        label += &match h {
+            0 => format!(" · {m} min left"),
+            h => format!(" · {h} h {m} min left"),
+        };
+    }
+    if battery.saver {
+        label += " · Energy saver on";
+    }
+    label
 }
 
 /// What carries the internet right now.

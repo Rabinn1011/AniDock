@@ -31,7 +31,7 @@ use crate::apps::{jumplist, tracker, winops};
 use crate::config;
 use crate::render::look;
 use crate::shell::{
-    appbar, autostart, edge_guard, fullscreen, scene, taskbar, tray, trayicon, watchdog,
+    appbar, autostart, edge_guard, fullscreen, power, scene, taskbar, tray, trayicon, watchdog,
 };
 use crate::ui::status::{self, quick};
 use crate::ui::{corner, debug_overlay, dock, ghost, menu, namebox, preview};

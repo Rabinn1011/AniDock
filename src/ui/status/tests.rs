@@ -21,13 +21,53 @@ fn island() -> Status {
 
 #[test]
 fn battery_colours() {
-    let b = |percent, plugged| quick::Battery { percent, plugged };
+    let b = |percent, plugged| quick::Battery {
+        percent,
+        plugged,
+        saver: false,
+    };
+    let saver = |percent, plugged| quick::Battery {
+        saver: true,
+        ..b(percent, plugged)
+    };
     assert_eq!(battery_colour(b(5, true)), GREEN); // charging beats low
     assert_eq!(battery_colour(b(100, true)), GREEN);
     assert_eq!(battery_colour(b(10, false)), RED);
     assert_eq!(battery_colour(b(11, false)), AMBER);
     assert_eq!(battery_colour(b(20, false)), AMBER);
     assert_eq!(battery_colour(b(21, false)), INK);
+    // Energy saver: amber, even plugged in; a critical battery still shows red.
+    assert_eq!(battery_colour(saver(80, false)), AMBER);
+    assert_eq!(battery_colour(saver(80, true)), AMBER);
+    assert_eq!(battery_colour(saver(8, false)), RED);
+}
+
+#[test]
+fn battery_hover_says_whats_left() {
+    let b = |percent, plugged, saver| quick::Battery {
+        percent,
+        plugged,
+        saver,
+    };
+    let label = quick::battery_label;
+    assert_eq!(
+        label(b(76, false, false), Some(11_520)),
+        "Battery 76% · 3 h 12 min left"
+    );
+    assert_eq!(
+        label(b(9, false, false), Some(45 * 60 + 30)),
+        "Battery 9% · 45 min left"
+    );
+    assert_eq!(label(b(76, false, false), None), "Battery 76%");
+    assert_eq!(label(b(76, true, false), None), "Battery 76% · Charging");
+    assert_eq!(
+        label(b(100, true, false), None),
+        "Battery 100% · Fully charged"
+    );
+    assert_eq!(
+        label(b(50, false, true), Some(3600)),
+        "Battery 50% · 1 h 0 min left · Energy saver on"
+    );
 }
 
 #[test]
@@ -81,6 +121,7 @@ fn quick_group_grows_with_what_there_is() {
         battery: Some(quick::Battery {
             percent: 83,
             plugged: false,
+            saver: false,
         }),
     };
     assert!(s.set_quick(state));
@@ -89,4 +130,33 @@ fn quick_group_grows_with_what_there_is() {
     // Speaker + battery + "83%" make it wider; the right edge stays put.
     assert!(full > bare + ICON + BATTERY_W, "{bare} → {full}");
     assert!(s.battery_text.is_some());
+}
+
+#[test]
+fn the_battery_has_a_hover_spot_only_with_a_battery() {
+    let mut s = island();
+    let mid = s.rect().top + 10.0;
+    let state = quick::State {
+        net: Net::Wifi(4),
+        volume: Some((0.5, false)),
+        battery: None,
+    };
+    s.set_quick(state);
+    assert!(s.battery_label_spot().is_none());
+    s.set_quick(quick::State {
+        battery: Some(quick::Battery {
+            percent: 83,
+            plugged: false,
+            saver: false,
+        }),
+        ..state
+    });
+    let (x, bottom) = s.battery_label_spot().expect("a battery");
+    assert!(bottom < s.rect().top, "above the island");
+    assert!(s.on_battery(x, mid));
+    assert!(
+        !s.on_battery(s.rect().right - 5.0, mid),
+        "the clock isn't the battery"
+    );
+    assert!(!s.on_battery(x, s.rect().top - 5.0), "above the island");
 }

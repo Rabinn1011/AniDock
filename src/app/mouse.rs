@@ -161,15 +161,26 @@ pub(super) fn mouse_over(hwnd: HWND) -> bool {
     unsafe { GetCursorPos(&mut pos).is_ok() && WindowFromPoint(pos) == hwnd }
 }
 
+/// The hover key of the status island's battery (5.4): its label says what's left.
+pub(super) const BATTERY_KEY: &str = "status:battery";
+
 /// Tell the dock where the mouse is (`None` = it left): drives magnification and hover.
 pub(super) fn set_pointer(x: Option<f32>) {
+    set_pointer_or(x, None);
+}
+
+/// `set_pointer`, plus what the mouse is over outside the dock (`other`: the battery's key)
+/// for the hover label.
+pub(super) fn set_pointer_or(x: Option<f32>, other: Option<&str>) {
     let changed = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.set_pointer(x)));
     if changed {
         request_frame();
     }
     // Hover preview (3.8): only when what's under the mouse changes — an icon, or (4.3) a
     // folder or a divider, which show their section names.
-    let app = x.and_then(|x| DOCK.with(|d| d.try_borrow().ok()?.hover_key(x)));
+    let app = x
+        .and_then(|x| DOCK.with(|d| d.try_borrow().ok()?.hover_key(x)))
+        .or_else(|| other.map(str::to_owned));
     let changed = HOVER_APP.with(|h| {
         let mut h = h.borrow_mut();
         (*h != app).then(|| *h = app.clone()).is_some()
@@ -181,7 +192,21 @@ pub(super) fn set_pointer(x: Option<f32>) {
 
 /// The hover preview asks what's at an icon (see ui/preview). `None` = busy right now.
 pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
-    let facts = DOCK.with(|d| Some(d.try_borrow().ok()?.preview_facts(app_id)))?;
+    let facts = if app_id == BATTERY_KEY {
+        // The battery's label: read now, so the time left is fresh.
+        let spot = STATUS.with(|s| Some(s.try_borrow().ok()?.battery_label_spot()))?;
+        spot.and_then(|(x, bottom)| {
+            Some(dock::PreviewFacts {
+                name: status::quick::battery_details()?,
+                windows: Vec::new(), // no windows = just the label
+                pixels: None,
+                x,
+                bottom,
+            })
+        })
+    } else {
+        DOCK.with(|d| Some(d.try_borrow().ok()?.preview_facts(app_id)))?
+    };
     let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
     let dpi = unsafe { GetDpiForWindow(main) };
     let scale = dpi as f32 / 96.0;
