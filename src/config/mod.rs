@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::apps::pins;
 
+mod reload;
+pub use reload::{Reload, Watch, reload};
+
 #[derive(Serialize, Deserialize, Default, Debug)]
 pub struct Config {
     /// How the dock looks and behaves. `#[serde(default)]` = a config without a `[dock]`
@@ -244,7 +247,9 @@ pub fn pins_dir() -> Option<PathBuf> {
 }
 
 const HEADER: &str = "\
-# Kiradock config. Edit while Kiradock is closed (live reload comes later).
+# Kiradock config. Changes apply as soon as you save this file (a file with an error is
+# ignored until it's fixed). Kiradock rewrites it when you change things in the dock, so
+# comments you add here are lost.
 #
 # [dock] magnification = how big the icon under the mouse grows (1.0 = off, max 2.5).
 #        hover_trail = dust clouds behind the mouse when sweeping across the dock (true/false).
@@ -279,7 +284,11 @@ pub fn load_or_create() -> (Config, Option<Problem>) {
     let Some(path) = config_dir().map(|d| d.join("config.toml")) else {
         return (with_sections(Config::default()), None);
     };
-    match std::fs::read_to_string(&path) {
+    let read = std::fs::read_to_string(&path);
+    if let Ok(text) = &read {
+        reload::remember(text); // live reload: this is the file as we know it
+    }
+    match read {
         Ok(text) => match toml::from_str::<Config>(&text) {
             Ok(mut config) => {
                 if config.migrate() {
@@ -295,7 +304,11 @@ pub fn load_or_create() -> (Config, Option<Problem>) {
             }
             Err(e) => {
                 eprintln!("{} has an error, running without it:\n{e}", path.display());
-                let problem = parse_problem(&text, &e);
+                let problem = parse_problem(
+                    &text,
+                    &e,
+                    "Running without your pins; changes won't be saved until it's fixed.",
+                );
                 (with_sections(Config::default()), Some(problem))
             }
         },
@@ -321,17 +334,14 @@ pub fn load_or_create() -> (Config, Option<Problem>) {
     }
 }
 
-/// The file doesn't parse: say where and why, and what that means for the user.
-fn parse_problem(text: &str, e: &toml::de::Error) -> Problem {
+/// The file doesn't parse: say where and why, then what that means for the user (`then`).
+fn parse_problem(text: &str, e: &toml::de::Error, then: &str) -> Problem {
     // `span` = the byte range the error is about; its line = newlines before it + 1.
     let line = e.span().map(|s| text[..s.start].matches('\n').count() + 1);
     let at = line.map(|n| format!(" (line {n})")).unwrap_or_default();
     Problem {
         title: "Kiradock couldn't read config.toml".into(),
-        text: format!(
-            "{}{at}. Running without your pins; changes won't be saved until it's fixed.",
-            e.message().trim_end()
-        ),
+        text: format!("{}{at}. {then}", e.message().trim_end()),
     }
 }
 
@@ -410,120 +420,12 @@ fn save(config: &Config) -> std::io::Result<()> {
     let dir = config_dir().ok_or(std::io::ErrorKind::NotFound)?;
     std::fs::create_dir_all(&dir)?;
     let body = toml::to_string_pretty(config).map_err(std::io::Error::other)?;
-    std::fs::write(dir.join("config.toml"), format!("{HEADER}{body}"))
+    let text = format!("{HEADER}{body}");
+    std::fs::write(dir.join("config.toml"), &text)?;
+    // Our own save: the change notification that follows isn't news (see reload.rs).
+    reload::remember(&text);
+    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn old_pin_list_moves_into_an_apps_section() {
-        let old = r#"
-            [dock]
-            magnification = 1.5
-
-            [[pinned]]
-            name = "a"
-            exe = 'c:\a.exe'
-        "#;
-        let mut config: Config = toml::from_str(old).unwrap();
-        assert!(config.migrate());
-        assert_eq!(config.sections.len(), 1);
-        let apps = &config.sections[0];
-        assert!(apps.running);
-        assert_eq!(
-            apps.pins().map(|p| p.name.as_str()).collect::<Vec<_>>(),
-            ["a"]
-        );
-        assert!(!config.migrate(), "only once");
-    }
-
-    #[test]
-    fn sections_survive_a_save_and_load() {
-        let mut config = Config::default();
-        config.migrate();
-        config.sections[0].items.push(Item::App(Pin {
-            name: "a".into(),
-            exe: r"c:\a.exe".into(),
-            ..Default::default()
-        }));
-        config.sections.push(Section {
-            name: "Tools".into(),
-            running: false,
-            collapsed: true,
-            items: vec![Item::Widget(WidgetItem {
-                widget: "cpu".into(),
-            })],
-        });
-        let text = toml::to_string_pretty(&config).unwrap();
-        assert!(text.contains("[[section.item]]") && text.contains("kind = \"app\""));
-        assert!(text.contains("kind = \"widget\"") && text.contains("widget = \"cpu\""));
-        assert_eq!(
-            text.matches("collapsed = true").count(),
-            1,
-            "only where it's set"
-        );
-        assert!(!text.contains("pinned"));
-        let back: Config = toml::from_str(&text).unwrap();
-        assert_eq!(back.sections, config.sections);
-    }
-
-    /// The 2026-11-28 bug: a build that didn't know `kind = "widget"` rejected the whole file
-    /// and started with no pins. Now an unknown kind is skipped, kept, and written back.
-    #[test]
-    fn an_unknown_item_kind_doesnt_lose_the_rest() {
-        let text = r#"
-            [[section]]
-            name = "Apps"
-
-            [[section.item]]
-            kind = "app"
-            name = "a"
-            exe = 'c:\a.exe'
-
-            [[section.item]]
-            kind = "sticker"
-            image = "cat.png"
-
-            [[section.item]]
-            kind = "app"
-            exe = 'c:\no-name.exe'
-        "#;
-        let config: Config = toml::from_str(text).unwrap();
-        let items = &config.sections[0].items;
-        assert_eq!(
-            config.sections[0].pins().count(),
-            1,
-            "the good pin still loads"
-        );
-        assert_eq!(items.len(), 3);
-        assert!(matches!(&items[1], Item::Other(t) if t["kind"].as_str() == Some("sticker")));
-        assert!(matches!(&items[2], Item::Other(_)), "an app without a name");
-        assert!(unreadable_items(&config).is_some_and(|p| p.text.starts_with("2 items")));
-
-        let saved = toml::to_string_pretty(&config).unwrap();
-        assert!(saved.contains("kind = \"sticker\"") && saved.contains("image = \"cat.png\""));
-        let back: Config = toml::from_str(&saved).unwrap();
-        assert_eq!(back.sections, config.sections);
-    }
-
-    #[test]
-    fn an_empty_section_is_just_its_header() {
-        let mut config = Config::default();
-        config.migrate();
-        config.sections[0].items.clear();
-        let text = toml::to_string_pretty(&config).unwrap();
-        assert!(!text.contains("item"), "{text}");
-        let back: Config = toml::from_str(&text).unwrap();
-        assert_eq!(back.sections, config.sections);
-    }
-
-    #[test]
-    fn a_broken_file_says_which_line() {
-        let text = "[dock]\nmagnification = 1.5\nlook = \n";
-        let e = toml::from_str::<Config>(text).unwrap_err();
-        let problem = parse_problem(text, &e);
-        assert!(problem.text.contains("(line 3)"), "{}", problem.text);
-    }
-}
+mod tests;

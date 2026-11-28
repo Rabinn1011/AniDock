@@ -5,6 +5,7 @@
 //!   mouse.rs    hover, clicks, previews, dragging
 //!   menus.rs    right-click / Kiradock / tray menus
 //!   sections.rs the menus' section entries: add widget, new / rename / move / delete (4.4c)
+//!   reload.rs   live config reload (4.5)
 //!   events.rs   window events, flashing, desktop state, fullscreen, re-sync
 
 mod events;
@@ -12,6 +13,7 @@ mod frame;
 mod menus;
 mod mouse;
 pub(crate) mod profile;
+mod reload;
 mod sections;
 mod wndproc;
 
@@ -21,6 +23,7 @@ use events::*;
 use frame::*;
 use menus::*;
 use mouse::*;
+use reload::*;
 use sections::*;
 use wndproc::*;
 
@@ -132,6 +135,8 @@ thread_local! {
     static LAST_FRAME: Cell<Option<Instant>> = const { Cell::new(None) };
     /// A RESCAN_MSG is already on its way (many window events coalesce into one re-scan).
     static RESCAN_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// Windows' change notification on the config folder (4.5): the main loop waits on it.
+    static CONFIG_WATCH: RefCell<Option<config::Watch>> = const { RefCell::new(None) };
     /// Debug builds: frames drawn in the current burst, and when the burst began.
     static BURST: Cell<(u32, Option<Instant>)> = const { Cell::new((0, None)) };
 }
@@ -219,6 +224,8 @@ const FLASH_OFF_MS: u32 = 700;
 /// mind a 1 s reading taken 0.1 s late).
 const WIDGET_TIMER: usize = 7;
 const WIDGET_TOLERANCE_MS: u32 = 100;
+/// Timer ID (4.5): the config folder changed and has been quiet since (see reload.rs).
+const CONFIG_TIMER: usize = 8;
 
 /// Shell hook codes (wParam of the "SHELLHOOK" message) for flashing (3.10): `HSHELL_FLASH`
 /// = `HSHELL_REDRAW | HSHELL_HIGHBIT` (the `windows` crate only has the parts).
@@ -352,18 +359,12 @@ pub fn run(args: &[String]) -> Result<()> {
         DOCK.with(|d| {
             let mut dock = d.borrow_mut();
             dock.set_sections(config.sections);
-            dock.set_magnification(config.dock.magnification);
             look::set_animate(animations_enabled());
-            look::choose(config.dock.look);
-            look::set_overrides(config.dock.look_when);
-            TRAIL_SETTING.store(config.dock.hover_trail, Ordering::SeqCst);
-            dock.set_trail(config.dock.hover_trail && animations_enabled());
-            STATUS.with(|s| {
-                s.borrow_mut()
-                    .set_trail(config.dock.hover_trail && animations_enabled())
-            });
+            apply_settings(&mut dock, config.dock);
             dock.update(&tracker);
         });
+        // Live reload (4.5): from now on, saving config.toml updates the dock.
+        CONFIG_WATCH.with(|w| *w.borrow_mut() = config::Watch::start());
 
         // Reserve the edge, place the bar, then create the renderer and draw once.
         let dpi = GetDpiForWindow(hwnd);
@@ -414,17 +415,21 @@ pub fn run(args: &[String]) -> Result<()> {
             let want_frame = NEEDS_FRAME.get() || ANIMATING.get() || profile::spin();
             let waitable =
                 RENDERER.with(|r| r.try_borrow().ok()?.as_ref().map(Renderer::frame_waitable));
-            let handles: Vec<HANDLE> = waitable.filter(|_| want_frame).into_iter().collect();
+            let mut handles: Vec<HANDLE> = waitable.filter(|_| want_frame).into_iter().collect();
+            let frame = !handles.is_empty();
+            // The config folder's change handle (4.5) is always waited on, after the frame's.
+            let watch = CONFIG_WATCH.with(|w| w.borrow().as_ref().map(config::Watch::handle));
+            handles.extend(watch);
             let woke = MsgWaitForMultipleObjectsEx(
                 Some(&handles),
-                if handles.is_empty() {
-                    INFINITE
-                } else {
-                    FRAME_WAIT_MS
-                },
+                if frame { FRAME_WAIT_MS } else { INFINITE },
                 QS_ALLINPUT,
                 MWMO_INPUTAVAILABLE,
             );
+            if watch.is_some() && woke.0 == WAIT_OBJECT_0.0 + frame as u32 {
+                config_folder_changed(hwnd);
+                continue;
+            }
             // Safety net (found in 2.4): now and then the swap chain's "ready" signal never
             // came after an idle spell, so a requested frame was never drawn — e.g. the dock
             // stayed magnified after the mouse left. If it hasn't come within FRAME_WAIT_MS,
@@ -435,7 +440,7 @@ pub fn run(args: &[String]) -> Result<()> {
                     "frame: swap chain didn't signal ready in {FRAME_WAIT_MS} ms; drawing anyway"
                 );
             }
-            if !handles.is_empty() && (woke == WAIT_OBJECT_0 || timed_out) {
+            if frame && (woke == WAIT_OBJECT_0 || timed_out) {
                 render_frame();
                 continue;
             }

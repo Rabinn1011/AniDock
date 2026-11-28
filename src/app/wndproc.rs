@@ -177,6 +177,10 @@ pub(super) extern "system" fn wndproc(
                 tick_widgets(hwnd);
                 LRESULT(0)
             }
+            WM_TIMER if wparam.0 == CONFIG_TIMER => {
+                reload_config(hwnd);
+                LRESULT(0)
+            }
             // The system time was changed, or the PC woke up: the clock is stale.
             WM_TIMECHANGE => {
                 tick_clock(hwnd);

@@ -101,8 +101,9 @@ Repo stays **private** until this milestone is done.
     while dragging (user, 2026-11-28)
   - ✅ 4.4b Drag unpinned apps anywhere (stay unpinned; spot kept while open; off the dock = fly back)
   - ✅ 4.4c Right-click menus: add widget, new / rename / delete / move section
-- ☐ 4.5 Config hot reload (edit TOML → dock updates live)
-- Budget check: —
+- ✅ 4.5 Config hot reload (edit TOML → dock updates live)
+- Budget check: 14.8–15.0 MB + 1.1–1.2 MB watchdog, idle CPU 0.07% (the CPU widget's 1 s reading),
+  GPU 0.04%, exe 1.12 MB ✅
 
 ## Phase 5 — Built-in widgets
 - ☐ 5.1 CPU usage (number + mini sparkline)
@@ -639,3 +640,10 @@ Repo stays **private** until this milestone is done.
   `app/sections.rs`; `ui/namebox.rs` = modal Win32 popup with an EDIT control (Enter keeps, Esc cancels,
   click away keeps; dark, DWM-rounded; exists only while open). User: "works". 124 tests. Budget 14.8–15.0 +
   1.2 MB, idle CPU 0.07–0.12% (CPU widget ticks), GPU 0.04%, exe 1.11 MB.
+- 2026-11-28 — 4.5: `FindFirstChangeNotificationW` on %APPDATA%\Kiradock = a waitable handle that joins the
+  main loop's `MsgWaitForMultipleObjectsEx` (no thread, no polling); 300 ms settle timer, then `config::reload`
+  compares with the text we last read / wrote (own saves and repeat broken saves are ignored). Broken file →
+  toast with the line, dock keeps its state (toast now confirmed visible). Applies sections
+  (`Dock::replace_sections`, animated) and all `[dock]` settings (`app/reload.rs::apply_settings`, shared with
+  startup); waits while dragging / a menu is open. config.rs → `config/` (mod, reload, tests). Header text
+  updated (comments are still lost on the dock's own saves). User: "works". 128 tests.
