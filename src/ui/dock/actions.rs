@@ -101,6 +101,7 @@ impl Dock {
             section_at: g.section,
             sections: self.sections.len(),
             can_split: self.can_split(index),
+            graph: g.widget.as_ref().and_then(|w| w.live.widget.graph()),
             windows: g.windows.clone(),
             pinned: g.pin.is_some(),
             can_launch: g.launch_target().is_some(),

@@ -9,6 +9,8 @@ pub(super) const CMD_PIN: u32 = 2;
 pub(super) const CMD_UNPIN: u32 = 3;
 pub(super) const CMD_CLOSE: u32 = 4;
 // 5..=10 and 400.. are the section entries (sections.rs).
+/// "Show graph" on a CPU / RAM widget (5.3).
+pub(super) const CMD_GRAPH: u32 = 11;
 pub(super) const CMD_EXIT: u32 = 100;
 pub(super) const CMD_BOOT: u32 = 101;
 /// Jump-list entry number i (3.9) is CMD_JUMP + i.
@@ -122,6 +124,10 @@ pub(super) fn icon_menu(
             };
             m.item(CMD_CLOSE, close);
         }
+        m.separator();
+    }
+    if let Some(on) = facts.graph {
+        m.check_item(CMD_GRAPH, "Show graph", on);
         m.separator();
     }
     section_entries(&mut m, facts)?;
@@ -258,6 +264,12 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
                 // The windows as they were when the menu opened (what the item promised).
                 if let Some(f) = &facts {
                     f.windows.iter().copied().for_each(winops::close);
+                }
+            }
+            CMD_GRAPH => {
+                let sections = DOCK.with(|d| d.try_borrow_mut().ok()?.toggle_graph(i));
+                if let Some(sections) = sections {
+                    config::save_sections(&sections);
                 }
             }
             cmd => {

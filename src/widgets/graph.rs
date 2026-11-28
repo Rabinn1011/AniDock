@@ -24,8 +24,9 @@ pub const GREEN: (u32, f32) = (0x4CD964, 0.85);
 const TEXT_W: f32 = 36.0;
 const GAP: f32 = 4.0;
 const GRAPH_W: f32 = 40.0;
-/// Its whole width (`Widget::width`).
+/// Its whole width (`Widget::width`), with the graph and without.
 pub const READOUT_WIDTH: f32 = TEXT_W + GAP + GRAPH_W;
+pub const READOUT_NARROW: f32 = TEXT_W;
 /// The graph's inset from the top and bottom of the widget's rect (32 px: the icon row plus 4
 /// above and below): 20 px tall, about as tall as the two text lines, centred like them.
 const GRAPH_INSET: f32 = 6.0;
@@ -60,27 +61,28 @@ impl History {
 }
 
 impl Canvas<'_> {
-    /// A graphed readout in `rect` (`READOUT_WIDTH` wide): `label` over `percent` ("–" until
-    /// there's a reading), and `history` as `colour` bars beside them.
+    /// A readout in `rect`: `label` over `percent` ("–" until there's a reading), and with
+    /// `graph` (`READOUT_WIDTH` wide; else `READOUT_NARROW`) `history` as `colour` bars beside.
     pub fn readout(
         &self,
         label: &str,
         percent: Option<u32>,
-        history: &History,
-        colour: (u32, f32),
+        graph: Option<(&History, (u32, f32))>,
         rect: D2D_RECT_F,
     ) {
         let text = D2D_RECT_F {
             right: rect.left + TEXT_W,
             ..rect
         };
-        let graph = D2D_RECT_F {
-            left: text.right + GAP,
-            top: rect.top + GRAPH_INSET,
-            bottom: rect.bottom - GRAPH_INSET,
-            ..rect
-        };
-        self.bars(history, graph, colour);
+        if let Some((history, colour)) = graph {
+            let area = D2D_RECT_F {
+                left: text.right + GAP,
+                top: rect.top + GRAPH_INSET,
+                bottom: rect.bottom - GRAPH_INSET,
+                ..rect
+            };
+            self.bars(history, area, colour);
+        }
         let (label_at, value_at) = label_over_value(text);
         self.text(label, Text::Label, label_at);
         let value = percent.map_or_else(|| "–".to_owned(), |p| format!("{p}%"));

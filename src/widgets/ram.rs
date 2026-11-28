@@ -9,7 +9,7 @@ use std::time::Duration;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
-use super::graph::{GREEN, History, READOUT_WIDTH};
+use super::graph::{GREEN, History, READOUT_NARROW, READOUT_WIDTH};
 use super::{Canvas, Widget};
 use crate::apps::winops::Action;
 
@@ -21,6 +21,8 @@ pub struct Ram {
     used: u64,
     total: u64,
     history: History,
+    /// The mini graph is shown (5.3: off unless switched on).
+    graph: bool,
 }
 
 /// (percent in use, bytes in use, bytes in total), or `None` if Windows won't say.
@@ -50,21 +52,27 @@ impl Widget for Ram {
         let Some((percent, used, total)) = read() else {
             return false;
         };
+        let changed = self.percent != Some(percent);
         self.percent = Some(percent);
         self.used = used;
         self.total = total;
-        // Every reading moves the graph along: a frame a second while it's visible (shared with
-        // the CPU widget's, which updates in the same wake-up).
-        self.history.push(percent);
-        true
+        self.history.push(percent); // kept while hidden too
+        // A shown graph moves along with every reading: a frame a second while it's visible
+        // (shared with the CPU widget's, which updates in the same wake-up).
+        changed || self.graph
     }
 
     fn width(&self) -> f32 {
-        READOUT_WIDTH
+        if self.graph {
+            READOUT_WIDTH
+        } else {
+            READOUT_NARROW
+        }
     }
 
     fn draw(&self, canvas: &Canvas, rect: D2D_RECT_F) {
-        canvas.readout("RAM", self.percent, &self.history, GREEN, rect);
+        let graph = self.graph.then_some((&self.history, GREEN));
+        canvas.readout("RAM", self.percent, graph, rect);
     }
 
     fn hover(&self) -> Option<String> {
@@ -74,6 +82,14 @@ impl Widget for Ram {
             gb(self.used),
             gb(self.total)
         ))
+    }
+
+    fn graph(&self) -> Option<bool> {
+        Some(self.graph)
+    }
+
+    fn set_graph(&mut self, on: bool) {
+        self.graph = on;
     }
 
     fn click(&self) -> Option<Action> {

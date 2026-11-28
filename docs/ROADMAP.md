@@ -156,6 +156,8 @@ Repo stays **private** until this milestone is done.
 - ☐ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
 - ☐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar
 - ☐ 8.6 Final budget audit + README with screenshots
+- ☐ 8.7 Redraw only what changed (user, 5.3): dirty-rect presents, so a widget's once-a-second graph
+  doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off)
 - Budget check: —
 
 ---
@@ -688,3 +690,8 @@ Repo stays **private** until this milestone is done.
   / 0.11–0.12% CPU, without 15.1–15.4 MB / 0.10–0.14% → ≤ 0.3 MB, CPU no difference. Note: the whole dock now
   idles at ~0.1–0.14% (the CPU / RAM graphs draw a frame a second) — at the edge of measure.ps1's 0.1% line.
   139 tests.
+- 2026-11-28 — 5.3 follow-up (user): the CPU / RAM mini graph is a per-widget toggle — right-click → "Show graph"
+  (`Widget::graph` / `set_graph`, `Dock::toggle_graph`), saved as `graph = true` on the widget item; off by default
+  (user), new widgets too. Off = 36 px wide and a frame only when the % changes; readings are still kept, so
+  switching on shows history at once. A/B (30 s, alternating): graphs on 0.10–0.13% idle CPU, off 0.05–0.07%, RAM
+  the same. The proper fix (redraw only what changed) = new 8.7. 140 tests.

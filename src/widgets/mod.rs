@@ -66,6 +66,12 @@ pub trait Widget {
     fn on_device_change(&self) -> bool {
         false
     }
+    /// Whether its mini graph is shown; `None` = it has no graph (no "Show graph" menu item).
+    fn graph(&self) -> Option<bool> {
+        None
+    }
+    /// Show or hide the mini graph (from the config, or the menu).
+    fn set_graph(&mut self, _on: bool) {}
 }
 
 /// Every widget there is: (config name, menu label) — the "Add widget" menu (4.4c). Add new

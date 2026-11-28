@@ -31,12 +31,9 @@ impl Dock {
         };
         let section = self.sections.get_mut(s)?;
         let at = at.min(section.items.len());
-        section.items.insert(
-            at,
-            Item::Widget(WidgetItem {
-                widget: name.to_owned(),
-            }),
-        );
+        section
+            .items
+            .insert(at, Item::Widget(WidgetItem::new(name)));
         section.collapsed = false;
         self.rebuild();
         Some(self.sections.clone())
@@ -137,6 +134,18 @@ impl Dock {
             }
         });
         self.rebuild();
+        Some(self.sections.clone())
+    }
+
+    /// "Show graph" on a CPU / RAM widget (5.3): switch its mini graph on or off. Saved with
+    /// the widget (`graph = true`). Returns the sections to save.
+    pub fn toggle_graph(&mut self, index: usize) -> Option<Vec<Section>> {
+        let w = self.tiles.get_mut(index)?.widget.as_mut()?;
+        let on = !w.live.widget.graph()?;
+        w.live.widget.set_graph(on);
+        w.item.graph = on;
+        self.sections_from_tiles();
+        self.rebuild(); // its width changed: neighbours slide
         Some(self.sections.clone())
     }
 

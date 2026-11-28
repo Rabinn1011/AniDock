@@ -75,9 +75,7 @@ fn the_section_a_tile_left_can_take_it_back() {
             name: "system".into(),
             running: false,
             collapsed: false,
-            items: vec![Item::Widget(crate::config::WidgetItem {
-                widget: "cpu".into(),
-            })],
+            items: vec![Item::Widget(crate::config::WidgetItem::new("cpu"))],
         },
     ]);
     dock.update(&tracker(&[]));

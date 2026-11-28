@@ -139,6 +139,19 @@ impl Serialize for Item {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct WidgetItem {
     pub widget: String,
+    /// CPU / RAM: `graph = true` shows the mini graph. Off by default (user, 5.3): narrower,
+    /// and a frame only when the number changes instead of every second.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub graph: bool,
+}
+
+impl WidgetItem {
+    pub fn new(widget: &str) -> Self {
+        Self {
+            widget: widget.to_owned(),
+            graph: false,
+        }
+    }
 }
 
 fn is_false(b: &bool) -> bool {
@@ -268,7 +281,8 @@ const HEADER: &str = "\
 #        dock (reorder, across a divider, drag one off to unpin) and right-click → Pin / Unpin
 #        rewrite this file.
 #        kind = 'widget' is a widget: widget = 'cpu' or 'ram' (usage + graph; click it for Task
-#        Manager), 'net' (upload / download speed of the active connection) or 'bluetooth'
+#        Manager; graph = true adds a mini graph), 'net' (upload / download speed of the
+#        active connection) or 'bluetooth'
 #        (battery of connected Bluetooth devices; click for Bluetooth settings).
 #        Or right-click the dock → Add widget.
 

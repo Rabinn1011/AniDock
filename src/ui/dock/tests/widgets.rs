@@ -4,9 +4,7 @@ use super::*;
 use crate::config::WidgetItem;
 
 fn widget(name: &str) -> Item {
-    Item::Widget(WidgetItem {
-        widget: name.into(),
-    })
+    Item::Widget(WidgetItem::new(name))
 }
 
 /// A settled dock: section "apps" with pins a, b (gets the running apps) and section "system"

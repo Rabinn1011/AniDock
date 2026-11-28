@@ -291,6 +291,8 @@ pub struct MenuFacts {
     pub sections: usize,
     /// "Move to new section" makes sense (see `Dock::can_split`).
     pub can_split: bool,
+    /// A widget with a mini graph: whether it's shown ("Show graph" ✓, 5.3).
+    pub graph: Option<bool>,
     /// Its open windows (empty = not running).
     pub windows: Vec<HWND>,
     pub pinned: bool,

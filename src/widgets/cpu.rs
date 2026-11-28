@@ -7,7 +7,7 @@ use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::System::Threading::GetSystemTimes;
 
-use super::graph::{GREEN, History, READOUT_WIDTH};
+use super::graph::{GREEN, History, READOUT_NARROW, READOUT_WIDTH};
 use super::{Canvas, Widget};
 use crate::apps::winops::Action;
 
@@ -19,6 +19,8 @@ pub struct Cpu {
     percent: Option<u32>,
     /// The readings so far, for the graph.
     history: History,
+    /// The mini graph is shown (5.3: off unless switched on).
+    graph: bool,
 }
 
 /// Idle and total (kernel + user) time of all cores since boot. Windows counts idle time as
@@ -58,22 +60,37 @@ impl Widget for Cpu {
         if let Some(last) = self.last
             && let Some(percent) = usage(last, now)
         {
+            changed = self.percent != Some(percent);
             self.percent = Some(percent);
-            // Every reading moves the graph along, even when the number stays the same: a
-            // frame a second while the widget is visible.
+            // Kept even while the graph is hidden (switched on, it has its history at once).
             self.history.push(percent);
-            changed = true;
+            // A shown graph moves along with every reading, even when the number stays the
+            // same: a frame a second while it's visible. Hidden: only when the number changes.
+            changed |= self.graph;
         }
         self.last = Some(now);
         changed
     }
 
     fn width(&self) -> f32 {
-        READOUT_WIDTH
+        if self.graph {
+            READOUT_WIDTH
+        } else {
+            READOUT_NARROW
+        }
     }
 
     fn draw(&self, canvas: &Canvas, rect: D2D_RECT_F) {
-        canvas.readout("CPU", self.percent, &self.history, GREEN, rect);
+        let graph = self.graph.then_some((&self.history, GREEN));
+        canvas.readout("CPU", self.percent, graph, rect);
+    }
+
+    fn graph(&self) -> Option<bool> {
+        Some(self.graph)
+    }
+
+    fn set_graph(&mut self, on: bool) {
+        self.graph = on;
     }
 
     fn click(&self) -> Option<Action> {
