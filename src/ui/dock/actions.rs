@@ -140,7 +140,12 @@ impl Dock {
             app_id: g.app_id.clone(),
             app: g.widget.is_none() && g.folder.is_none(),
             section: section.map_or_else(String::new, |s| s.name.clone()),
-            collapsed: section.is_some_and(|s| s.collapsed),
+            collapsed: self.is_folded(g.section),
+            can_expand: !self.auto_folded.contains(&g.section) || self.can_open(g.section),
+            widget_fits: widgets::KNOWN
+                .iter()
+                .map(|(name, _)| self.fits_widget(g.section, widgets::new_width(name)))
+                .collect(),
             section_at: g.section,
             sections: self.sections.len(),
             can_split: self.can_split(index),

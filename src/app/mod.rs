@@ -114,6 +114,8 @@ thread_local! {
     static DRAGGING: Cell<bool> = const { Cell::new(false) };
     /// A fullscreen app is in front: the dock is hidden (3.5).
     static FULLSCREEN: Cell<bool> = const { Cell::new(false) };
+    /// Fullscreen re-checks still to go after the last focus change (see `FULLSCREEN_TIMER`).
+    static FULLSCREEN_LEFT: Cell<u8> = const { Cell::new(0) };
     /// The app whose icon is under the mouse (for the hover preview, 3.8).
     static HOVER_APP: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The click that closed an icon's menu (on that same icon): when it was, so the press
@@ -226,6 +228,13 @@ const WIDGET_TIMER: usize = 7;
 const WIDGET_TOLERANCE_MS: u32 = 100;
 /// Timer ID (4.5): the config folder changed and has been quiet since (see reload.rs).
 const CONFIG_TIMER: usize = 8;
+/// Timer ID (6.0, user): re-check for a fullscreen app a few times after the focus moved.
+/// A PowerPoint slideshow takes the focus *before* it has grown to cover the screen, and grows
+/// without another focus change — the dock stayed up over the show until something else
+/// (a screenshot) moved the focus. `FULLSCREEN_RECHECKS` checks, `FULLSCREEN_RECHECK_MS` apart.
+const FULLSCREEN_TIMER: usize = 9;
+const FULLSCREEN_RECHECK_MS: u32 = 250;
+const FULLSCREEN_RECHECKS: u8 = 4;
 
 /// Shell hook codes (wParam of the "SHELLHOOK" message) for flashing (3.10): `HSHELL_FLASH`
 /// = `HSHELL_REDRAW | HSHELL_HIGHBIT` (the `windows` crate only has the parts).

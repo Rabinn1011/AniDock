@@ -164,8 +164,14 @@ pub(super) extern "system" fn wndproc(
                 }
                 LRESULT(0)
             }
+            WM_TIMER if wparam.0 == FULLSCREEN_TIMER => {
+                fullscreen_recheck(hwnd);
+                LRESULT(0)
+            }
             WM_TIMER if wparam.0 == SCENE_TIMER => {
                 let _ = KillTimer(Some(hwnd), SCENE_TIMER);
+                // A window moved or resized: maybe it now covers the screen (6.0).
+                check_fullscreen(hwnd);
                 update_scene();
                 LRESULT(0)
             }

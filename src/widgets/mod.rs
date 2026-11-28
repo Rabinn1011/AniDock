@@ -124,6 +124,13 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("brightness", "Screen brightness"),
 ];
 
+/// How wide the widget `name` starts out (graphs off, one Bluetooth column) — for "Add
+/// widget ▸", greyed out when it wouldn't fit (6.0). Making one is cheap: widgets only start
+/// watching the system on their first update.
+pub fn new_width(name: &str) -> f32 {
+    create(name).width()
+}
+
 /// Make the widget called `name` in the config. Unknown names get a "?" stand-in, so a typo
 /// shows up in the dock (and stays in the file) instead of silently vanishing.
 pub fn create(name: &str) -> Box<dyn Widget> {

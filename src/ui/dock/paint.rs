@@ -15,8 +15,8 @@ impl Dock {
             right: ox + right,
             bottom: oy + bottom,
         };
-        // The bar widens by the magnified icons' extra width, half on each side.
-        let half_spread = self.spread / 2.0;
+        // The bar widens by the magnified icons' extra width (`spread_left` of it leftwards).
+        let (grow_left, grow_right) = (self.spread_left, self.spread - self.spread_left);
         let bar_width = self.rest_width;
         // With magnification on, the growing icon is the hover feedback; the highlight
         // rectangle is only for magnification = off.
@@ -28,9 +28,9 @@ impl Dock {
             let inset = 0.5; // keeps the 1px outline inside the bar, crisp
             let bar = D2D1_ROUNDED_RECT {
                 rect: at(
-                    inset - half_spread,
+                    inset - grow_left,
                     inset,
-                    bar_width + half_spread - inset,
+                    bar_width + grow_right - inset,
                     BAR_HEIGHT - inset,
                 ),
                 radiusX: BAR_RADIUS,

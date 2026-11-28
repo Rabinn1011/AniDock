@@ -14,6 +14,14 @@ pub(super) fn falloff(d: f32) -> f32 {
 
 impl Dock {
     /// Compute the shown (magnified) layout from the rest layout and the pointer.
+    ///
+    /// The magnification peaks at the spot of the *rest* layout that ends up under the pointer
+    /// once everything has grown (6.0) — so the biggest icon is always the one under the mouse,
+    /// wherever the dock grows to. Mid-dock in a centred dock that spot is just the pointer (the
+    /// growth is symmetric); near the ends, and in a dock pushed against the status island
+    /// (which grows leftwards only), the growth on one side would otherwise slide the big icon
+    /// away from the mouse — up to ~22 px pushed, enough to put the mouse over the neighbour.
+    /// Found by a few secant steps (each one a cheap pass over the tiles).
     pub(super) fn place(&mut self) {
         self.place_dividers();
         // Rest layout: each tile takes `presence` of a full slot (its width + spacing), so the
@@ -29,11 +37,38 @@ impl Dock {
 
         // Growth of an icon right under the pointer, e.g. 0.75 at 1.75× with the effect fully on.
         let growth = (self.magnification - 1.0) * self.magnify.value();
-        let pointer = self.pointer - self.bar_origin().0; // window → bar coordinates
+        let target = self.pointer - self.bar_origin().0; // window → bar coordinates
+        let room = self.room_right();
+        let mut at = target;
+        self.lay_out(growth, at, room);
+        if growth > 0.0 {
+            let mut last: Option<(f32, f32)> = None; // (at, error) of the previous try
+            for _ in 0..PEAK_STEPS {
+                let error = target - self.shown_x(at);
+                if error.abs() < 0.05 {
+                    break;
+                }
+                // Secant step (the error is a smooth, rising function of `at`); the first step
+                // just moves by the error.
+                let step = match last {
+                    Some((a, e)) if (e - error).abs() > 1e-4 => error * (at - a) / (e - error),
+                    _ => error,
+                };
+                last = Some((at, error));
+                at = (at + step).clamp(-MAGNIFY_REACH, self.rest_width + MAGNIFY_REACH);
+                self.lay_out(growth, at, room);
+            }
+        }
+    }
+
+    /// The magnified layout with the peak at `at` (bar coordinates, rest layout). The bar grows
+    /// by the icons' extra width: half on each side while there's room on the right, all of it
+    /// on the left once it would reach the status island (6.0, user's pick).
+    fn lay_out(&mut self, growth: f32, at: f32, room: f32) {
         self.shown.clear(); // keeps the Vec's memory
         let mut extra = 0.0; // how much the icons so far have grown in total
         // The Start button: first slot, magnifies like any icon.
-        let size = ICON * (1.0 + growth * falloff(SIDE_PAD + ICON / 2.0 - pointer));
+        let size = ICON * (1.0 + growth * falloff(SIDE_PAD + ICON / 2.0 - at));
         self.start.left = SIDE_PAD;
         self.start.size = size;
         extra += size - ICON;
@@ -54,7 +89,7 @@ impl Dock {
             let size = if g.widget.is_some() {
                 base
             } else {
-                base * (1.0 + growth * falloff(center - pointer))
+                base * (1.0 + growth * falloff(center - at))
             };
             // Every icon to the left grew by its share: shift right by all of that.
             self.shown.push(Place {
@@ -66,15 +101,56 @@ impl Dock {
             extra += size - base;
             rest_left += g.presence() * (g.width() + SPACING);
         }
-        // Then shift everything back by half the total, so the dock grows equally on both
-        // sides and stays centred. With the pointer mid-dock, the icons left and right of it
-        // grew by the same amount, so the one under the pointer ends up exactly where it was.
-        self.start.left -= extra / 2.0;
-        self.search_left -= extra / 2.0;
+        // Then shift everything back by the share that grows leftwards. Centred: half, so the
+        // dock grows equally on both sides. Near the island: whatever doesn't fit on the right.
+        let left = (extra / 2.0).max(extra - room).min(extra);
+        self.start.left -= left;
+        self.search_left -= left;
         for p in &mut self.shown {
-            p.left -= extra / 2.0;
+            p.left -= left;
         }
         self.spread = extra;
+        self.spread_left = left;
+    }
+
+    /// Where the rest layout's point `x` (bar coordinates) is drawn in the current shown
+    /// layout: moved by everything left of it that grew, part of the tile it's in, minus the
+    /// leftward shift.
+    pub(super) fn shown_x(&self, x: f32) -> f32 {
+        let part = |left: f32, base: f32, size: f32| {
+            if base > 0.0 {
+                (size - base) * ((x - left) / base).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        let mut shown = x - self.spread_left + part(SIDE_PAD, ICON, self.start.size);
+        for (g, p) in self.tiles.iter().zip(&self.shown) {
+            let base = g.width() * g.presence();
+            shown += part(g.rest_left + g.shift.value(), base, p.size);
+        }
+        shown
+    }
+
+    /// How far the bar's right edge may grow before it reaches the status island (logical
+    /// px; unlimited when nothing's set).
+    pub(super) fn room_right(&self) -> f32 {
+        match self.right_limit {
+            Some(limit) => (limit - (self.bar_origin().0 + self.rest_width)).max(0.0),
+            None => f32::INFINITY,
+        }
+    }
+
+    /// The status island's left edge (surface x), or `None`: the dock keeps `ISLAND_GAP` from
+    /// it (6.0).
+    pub fn set_island_left(&mut self, x: Option<f32>) {
+        let limit = x.map(|x| x - ISLAND_GAP);
+        if limit != self.right_limit {
+            self.right_limit = limit;
+            if self.refit() {
+                self.rebuild(); // fold / open sections for the new room
+            }
+        }
     }
 
     /// Where the dividers go (4.1): one where the icons of one section end and the next
@@ -105,10 +181,19 @@ impl Dock {
         }
     }
 
-    /// Top-left corner of the bar inside the surface (logical px): bottom-centre.
+    /// Top-left corner of the bar inside the surface (logical px): bottom-centre — or, when
+    /// centred would come closer than `ISLAND_GAP` to the status island, slid left just enough
+    /// (6.0), but not past `EDGE_MARGIN` from the screen's left edge.
     pub(super) fn bar_origin(&self) -> (f32, f32) {
         let (w, h) = self.surface;
-        (((w - self.rest_width) / 2.0).round(), h - BAR_HEIGHT)
+        let centred = ((w - self.rest_width) / 2.0).round();
+        let left = match self.right_limit {
+            Some(limit) => centred
+                .min((limit - self.rest_width).floor())
+                .max(EDGE_MARGIN.min(centred)),
+            None => centred,
+        };
+        (left, h - BAR_HEIGHT)
     }
 
     /// Which icon is at `x` (logical pixels from the window's left edge), as currently shown
@@ -159,11 +244,10 @@ impl Dock {
     /// magnified icons — where the renderer puts the blur (3.7).
     pub fn bar_rect(&self) -> D2D_RECT_F {
         let (ox, oy) = self.bar_origin();
-        let half_spread = self.spread / 2.0;
         D2D_RECT_F {
-            left: ox - half_spread,
+            left: ox - self.spread_left,
             top: oy,
-            right: ox + self.rest_width + half_spread,
+            right: ox + self.rest_width + self.spread - self.spread_left,
             bottom: oy + BAR_HEIGHT,
         }
     }
@@ -187,6 +271,8 @@ impl Dock {
         } else {
             (0.0, 1.0)
         };
+        // The most that can grow leftwards (as in `lay_out`, with the most growth there is).
+        let left = (spread / 2.0).max(spread - self.room_right()).min(spread);
         let lift = if self.tiles.iter().any(|g| g.bounce.is_some()) {
             BOUNCE_HEIGHT
         } else {
@@ -197,9 +283,9 @@ impl Dock {
         // Tallest icon top above the bar's top edge (icons grow up from their bottom).
         let rise = (ICON * scale * pop + lift - (ICON_TOP + ICON)).max(0.0);
         D2D_RECT_F {
-            left: ox - spread / 2.0,
+            left: ox - left,
             top: oy - rise,
-            right: ox + self.rest_width + spread / 2.0,
+            right: ox + self.rest_width + spread - left,
             bottom: oy + BAR_HEIGHT,
         }
     }

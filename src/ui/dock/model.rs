@@ -165,9 +165,13 @@ impl Dock {
 
         // Pins and widgets, section by section.
         let mut widget_names: Vec<&str> = Vec::new(); // to number repeats: cpu, cpu#2, ...
+        // Collapsed by the user (4.3) or folded for room (6.0).
+        let folded: Vec<bool> = (0..self.sections.len())
+            .map(|s| self.is_folded(s))
+            .collect();
         for (s, section) in self.sections.iter().enumerate() {
-            // A collapsed section starts with its folder tile (its items follow, folded).
-            if section.collapsed {
+            // A folded section starts with its folder tile (its items follow, folded).
+            if folded[s] {
                 let id = format!("folder:{s}");
                 let mut folder = reuse(&id).unwrap_or_else(|| Tile::folder(id));
                 folder.section = s;
@@ -258,7 +262,7 @@ impl Dock {
         // Everything in a collapsed section folds away behind its folder tile (4.3) —
         // including running apps that landed there and a pin dragged into it.
         for g in &mut self.tiles {
-            let collapsed = self.sections.get(g.section).is_some_and(|s| s.collapsed);
+            let collapsed = folded.get(g.section).copied().unwrap_or(false);
             g.folded = collapsed && g.folder.is_none();
         }
 
@@ -313,14 +317,23 @@ impl Dock {
             .iter()
             .map(|(id, _)| id)
             .eq(before.iter().map(|(id, _)| id));
-        if !same_icons {
+        let change = if !same_icons {
             self.hovered = None; // icons moved under the mouse; the next mouse move fixes it
             Change::Relayout
         } else if after != before || self.focused != focused_before {
             Change::Repaint
         } else {
             Change::None
+        };
+        // Tiles came or went: maybe sections must fold for room, or can open again (6.0).
+        // Once more with the new folding — that pass decides the same, so it stops there.
+        if !self.refitting && self.refit() {
+            self.refitting = true;
+            self.rebuild();
+            self.refitting = false;
+            return Change::Relayout;
         }
+        change
     }
 
     /// Point every animation at where things should end up now. The first time, jump there.

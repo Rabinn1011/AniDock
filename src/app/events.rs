@@ -57,6 +57,7 @@ pub(super) unsafe extern "system" fn on_window_event(
     // Focus changes are rare (one per user action) and always worth a look.
     if event == EVENT_SYSTEM_FOREGROUND {
         request_rescan();
+        recheck_fullscreen_soon();
         if is_taskbar(hwnd) {
             let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
             unsafe {
@@ -202,6 +203,26 @@ pub(super) fn check_fullscreen(hwnd: HWND) {
             request_frame();
             // The widgets paused while we were hidden: catch up now.
             tick_widgets(hwnd);
+        }
+    }
+}
+
+/// The focus moved: look for a fullscreen app again a few times over the next second, while
+/// the new window may still be growing to cover the screen (see `FULLSCREEN_TIMER`).
+pub(super) fn recheck_fullscreen_soon() {
+    FULLSCREEN_LEFT.set(FULLSCREEN_RECHECKS);
+    let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    unsafe { SetTimer(Some(main), FULLSCREEN_TIMER, FULLSCREEN_RECHECK_MS, None) };
+}
+
+/// `FULLSCREEN_TIMER` fired: check, and stop once the re-checks are used up.
+pub(super) fn fullscreen_recheck(hwnd: HWND) {
+    check_fullscreen(hwnd);
+    let left = FULLSCREEN_LEFT.get().saturating_sub(1);
+    FULLSCREEN_LEFT.set(left);
+    if left == 0 {
+        unsafe {
+            let _ = KillTimer(Some(hwnd), FULLSCREEN_TIMER);
         }
     }
 }

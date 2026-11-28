@@ -130,15 +130,17 @@ Repo stays **private** until this milestone is done.
   for widgets / island / Search pill, dust trail from pre-drawn disc images — sweep 3.7% → 2.1% of all cores;
   and the real culprit of the 15%: frames drawn while a right-click menu was open skipped the swap chain's
   "ready" wait, so every menu left Present spinning (~16 ms CPU a frame) for the rest of the dock's life
-- ☐ 6.0 The dock never overlaps the status island (user, 5.13): it's centred and grows both ways, but the island
-  takes ~290 px on the right only, so a wide dock (all Phase 5 widgets) runs into it. Stay centred while it fits;
-  then slide left just enough to keep a gap from the island; past that, shrink/overflow (decide with the user).
-  Related: widgets left of Start + Search (7.3).
+- ✅ 6.0 The dock never overlaps the status island (user, 5.13): centred while it fits, then slides left keeping an
+  8 px gap and grows leftwards there; no room even then → sections fold into their folders (last first, not
+  saved); "Add widget ▸" greys out what wouldn't fit ("dock is full"). Related: widgets left of Start + Search (7.3).
 - ☐ 6.1 Theme engine: token files (colors, radius, sizes, fonts, effect preset), hot reload
 - ☐ 6.2 Default theme polish (light + dark)
 - ☐ 6.2b Readability over light backgrounds (user, 2026-11-28): the 3.8 halo was removed (it doubled the
   cost of every animation frame). Find a cheap way — e.g. content colour that follows what's behind the
-  bar, sampled rarely, not per frame.
+  bar, sampled rarely, not per frame. User, 6.0 (white PowerPoint slide behind the dock: "literally
+  unreadable"): flip the content colours (dark icons / text) over light backgrounds — sample the brightness
+  only when the scene changes (focus, window moved, wallpaper), and the cached drawings (6.0a) make the
+  switch one redraw.
 - ☐ 6.3 FX core: fixed-capacity particle pool, effect timelines, reduce-motion support
 - ☐ 6.4 Effects: squash & stretch, impact flash, speed lines
 - ☐ 6.5 Effects: shard burst, sparkles/glints, smoke & dust puffs
@@ -788,3 +790,20 @@ Repo stays **private** until this milestone is done.
   the long-running dock's 10.7%. Fix: `Renderer::draw_with` takes the frame's slot itself (`take_frame_slot`: waits
   ≤ 50 ms unless the loop already did — `frame_ready` — then drains spare signals, which also heals a counter that is
   off). User re-tested: stays 2–3% in Task Manager; log: draw 1–2 ms/frame, sweeps 2.2–2.5% of all cores.
+- 2026-11-28 — 6.0 done (user's picks: grow leftwards when pushed; fold sections when there's no room; then — after
+  seeing an opened section overlap the island — a "dock is full" rule). `Dock::set_island_left` each frame (island
+  rect − `ISLAND_GAP` 8); `bar_origin` = centred, or slid left to the limit, not past `EDGE_MARGIN` 6. Leftward share
+  of the growth = max(half, total − room on the right) (`spread_left`; bar, hot rect and paint use it). Growing one
+  way slid the magnified icon ~22 px off the pointer (onto the neighbour): `place` now magnifies around the *rest*
+  point that lands under the pointer (`shown_x`, ≤ 6 secant steps, usually 2–3) — a sweep test proves the hovered icon
+  is always the biggest (it failed before even for a centred dock near its ends). Folding (folders.rs): `auto_folded`
+  (runtime only) = fewest sections from the last one whose folding makes it fit, decided from final widths
+  (`width_with`), re-fitted at the end of `rebuild` and when the island moves; a click opens one (`opened`) only if it
+  fits with the others folded, else its label says "no room to open" and "Expand" is greyed; open apps that overflow
+  release it. "Add widget ▸" greys each widget that wouldn't fit in that section (`widgets::new_width` = a fresh
+  widget's width — cheap: watchers start on the first update). Also (user): a PowerPoint slideshow kept the dock up
+  until a screenshot moved the focus — fullscreen is now re-checked 4× 250 ms after every focus change and when a
+  moved window settles (a test window going fullscreen 0.7 s after taking focus was already caught by
+  ABN_FULLSCREENAPP in 7–20 ms on both builds, so PowerPoint's path is unverified). Hover A/B: 2.17% vs 1.88% median
+  (noise). Idle 16.3 MB + 1.2 MB watchdog, 0.09% CPU, GPU 0.02%, exe 1.25 MB. 169 tests (+10). Test-script lesson: an
+  `$env:APPDATA` set in a script leaked into the user's restarted dock (a scratch config showed up) — scripts restore it.

@@ -127,6 +127,14 @@ pub(super) fn render_frame() {
         DOCK.with(|d| {
             let mut dock = d.try_borrow_mut().ok()?;
             dock.set_surface(renderer.size());
+            // The dock slides left rather than run into the status island (6.0). The island's
+            // width changes rarely (clock text, battery), so reading it per frame is plenty.
+            let island = STATUS.with(|s| {
+                let mut status = s.try_borrow_mut().ok()?;
+                status.set_surface(renderer.size());
+                Some(status.rect().left)
+            });
+            dock.set_island_left(island);
             let mut moving = profile::timed("tick", || dock.tick(dt));
             moving |= look::tick(dt); // fading from one look to another
             STATUS.with(|s| {

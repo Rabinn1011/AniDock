@@ -25,9 +25,19 @@ pub(super) const CMD_ADD_WIDGET: u32 = 400;
 pub(super) fn section_entries(m: &mut menu::Menu, facts: &dock::MenuFacts) -> Result<()> {
     let add = menu::Menu::new()?;
     for (i, (_, label)) in widgets::KNOWN.iter().enumerate() {
-        add.item(CMD_ADD_WIDGET + i as u32, label);
+        // Greyed out when it wouldn't fit next to the status island (6.0).
+        let fits = facts.widget_fits.get(i).copied().unwrap_or(true);
+        add.item_if(CMD_ADD_WIDGET + i as u32, label, fits);
     }
-    m.submenu("Add widget", add);
+    let full = !facts.widget_fits.is_empty() && facts.widget_fits.iter().all(|f| !f);
+    m.submenu(
+        if full {
+            "Add widget (dock is full)"
+        } else {
+            "Add widget"
+        },
+        add,
+    );
     m.item_if(CMD_SPLIT, "Move to new section…", facts.can_split);
 
     // `&` marks a shortcut letter in menu text; a name's own `&` must be doubled.
@@ -39,7 +49,11 @@ pub(super) fn section_entries(m: &mut menu::Menu, facts: &dock::MenuFacts) -> Re
         "Collapse"
     };
     let what = if name.is_empty() { "section" } else { &name };
-    section.item(CMD_SECTION, &format!("{verb} {what}"));
+    if facts.can_expand {
+        section.item(CMD_SECTION, &format!("{verb} {what}"));
+    } else {
+        section.item_if(CMD_SECTION, &format!("{verb} {what} (no room)"), false);
+    }
     section.item(CMD_RENAME, "Rename…");
     section.item_if(CMD_MOVE_LEFT, "Move left", facts.section_at > 0);
     section.item_if(

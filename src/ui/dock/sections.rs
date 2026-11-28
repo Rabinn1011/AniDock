@@ -35,6 +35,9 @@ impl Dock {
             .items
             .insert(at, Item::Widget(WidgetItem::new(name)));
         section.collapsed = false;
+        if self.auto_folded.contains(&s) {
+            self.opened = Some(s); // folded for room (6.0): show it, others fold instead
+        }
         self.rebuild();
         Some(self.sections.clone())
     }

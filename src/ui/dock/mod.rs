@@ -92,6 +92,13 @@ pub const BAR_RADIUS: f32 = 18.0;
 pub const HEADROOM: f32 = 32.0;
 pub(crate) const ICON: f32 = 24.0; // like Windows 11's taskbar (was 32 until 2.2)
 const SPACING: f32 = 14.0; // between icons
+/// Room between the dock and the status island when the dock has to slide left (6.0).
+const ISLAND_GAP: f32 = 8.0;
+/// The closest the dock comes to the screen's left edge (6.0).
+const EDGE_MARGIN: f32 = 6.0;
+/// Most secant steps when finding the magnification peak under the pointer (`place`); it
+/// usually settles in 2–3.
+const PEAK_STEPS: usize = 6;
 const SIDE_PAD: f32 = 12.0; // bar edge to first/last icon
 const ICON_TOP: f32 = 10.0; // icon occupies 10..34; the pill sits below it
 const PILL_CENTER_Y: f32 = 41.0;
@@ -288,6 +295,10 @@ pub struct MenuFacts {
     /// Its section's name, and whether that's collapsed ("Collapse Dev" / "Expand Dev").
     pub section: String,
     pub collapsed: bool,
+    /// "Expand" can open it (a section folded for room may have no room to open, 6.0).
+    pub can_expand: bool,
+    /// Per `widgets::KNOWN` entry: it would fit in this section ("Add widget ▸", 6.0).
+    pub widget_fits: Vec<bool>,
     /// Which section it is (0 = first) and how many there are: "Move left / right",
     /// "Delete section" (4.4c).
     pub section_at: usize,
@@ -441,8 +452,19 @@ pub struct Dock {
     /// Shown (magnified) layout, one per tile; rebuilt by `place`. Kept between frames so
     /// its memory is reused (no allocation per frame).
     shown: Vec<Place>,
-    /// Total extra width of the magnified icons: the bar grows by this, half on each side.
+    /// Total extra width of the magnified icons: the bar grows by this...
     spread: f32,
+    /// ...this much of it to the left (half while centred; all of it against the island, 6.0).
+    spread_left: f32,
+    /// The bar's right edge must stay left of this (surface x): the status island minus a gap
+    /// (6.0). `None` = no limit (tests, or no island).
+    right_limit: Option<f32>,
+    /// Sections folded because the dock didn't fit (6.0; see folders.rs). Not saved.
+    auto_folded: Vec<usize>,
+    /// A folded-for-room section the user opened with a click: kept open (folders.rs).
+    opened: Option<usize>,
+    /// `rebuild` is re-running itself after a re-fit (stops it recursing further).
+    refitting: bool,
     /// The mouse is over the dock right now.
     inside: bool,
     /// Hover trail (dust puffs behind a sweeping mouse) switched on.
@@ -493,6 +515,11 @@ impl Default for Dock {
             magnify: Spring::new(0.0, 300.0, 1.0, 0.005),
             shown: Vec::new(),
             spread: 0.0,
+            spread_left: 0.0,
+            right_limit: None,
+            auto_folded: Vec::new(),
+            opened: None,
+            refitting: false,
             inside: false,
             trail: false,
             puffs: Puffs::default(),

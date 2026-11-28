@@ -6,6 +6,18 @@
 //!
 //! Also the section names on hover: over a folder, its section's name; over a divider, the
 //! names on both sides ("Apps | Dev"), in the hover preview's label.
+//!
+//! **Folding for room (6.0, user's pick).** When the dock doesn't fit between the screen's left
+//! edge and the status island even slid all the way left, sections fold into their folder
+//! tiles by themselves, the last one first, until it fits — and open again once there's room.
+//! That's runtime only (`auto_folded`, never saved). Clicking such a folder opens it
+//! (`opened`) if it fits with the others folded — then they fold instead; if it doesn't, it
+//! stays shut ("no room to open"). It's forgotten once everything fits again, or when open
+//! apps leave no room for it after all.
+//!
+//! **The dock is full** (user, 6.0): "Add widget ▸" greys out each widget that wouldn't fit
+//! even with every other section folded — so the dock never runs into the island by adding.
+//! Open apps can't be refused; if they overflow it, folding is all there is.
 
 use super::*;
 
@@ -14,6 +26,19 @@ impl Dock {
     /// the sections to save.
     pub fn toggle_section(&mut self, index: usize) -> Option<Vec<Section>> {
         let s = self.tiles.get(index).filter(|g| !g.hidden())?.section;
+        // Folded for room (6.0): open it, fold others instead (nothing to save) — if that
+        // makes room; otherwise nothing happens (its hover label says why).
+        if self.auto_folded.contains(&s) {
+            if !self.can_open(s) {
+                return None;
+            }
+            self.opened = Some(s);
+            self.rebuild();
+            return Some(self.sections.clone());
+        }
+        if self.opened == Some(s) {
+            self.opened = None; // collapsed by hand now: no longer held open
+        }
         let section = self.sections.get_mut(s)?;
         section.collapsed = !section.collapsed;
         self.rebuild();
@@ -67,7 +92,14 @@ impl Dock {
         let (name, x) = if key.starts_with("folder:") {
             let g = self.tiles.iter().find(|g| g.app_id == key && !g.leaving)?;
             let (x, _, _) = self.slot_center(key)?;
-            (name(g.section)?.to_owned(), x)
+            let name = name(g.section)?;
+            let shut = self.auto_folded.contains(&g.section) && !self.can_open(g.section);
+            let label = if shut {
+                format!("{name}  ·  no room to open")
+            } else {
+                name.to_owned()
+            };
+            (label, x)
         } else {
             let s: usize = key.strip_prefix("divider:")?.parse().ok()?;
             let i = self
@@ -88,6 +120,113 @@ impl Dock {
             x,
             bottom: self.preview_bottom(),
         })
+    }
+
+    /// Is section `s` folded into its folder tile: collapsed by the user (4.3) or for room
+    /// (6.0)?
+    pub(super) fn is_folded(&self, s: usize) -> bool {
+        self.sections.get(s).is_some_and(|x| x.collapsed) || self.auto_folded.contains(&s)
+    }
+
+    /// Re-decide which sections fold for room. Returns whether that changed (→ rebuild).
+    pub(super) fn refit(&mut self) -> bool {
+        // Everything fits open: a section held open by a click is forgotten again.
+        if self.opened.is_some() && self.width_folding(&[]).is_some_and(|w| w <= self.room()) {
+            self.opened = None;
+        }
+        let mut wanted = self.sections_to_fold();
+        // Held open, but open apps have since taken the room: let go, fold as usual.
+        let fits = |fold: &[usize]| self.width_folding(fold).is_none_or(|w| w <= self.room());
+        if self.opened.is_some() && !fits(&wanted) {
+            self.opened = None;
+            wanted = self.sections_to_fold();
+        }
+        if wanted == self.auto_folded {
+            return false;
+        }
+        self.auto_folded = wanted;
+        true
+    }
+
+    /// The width the dock may take: from the screen's left edge margin to the island's gap
+    /// (unlimited without an island).
+    fn room(&self) -> f32 {
+        self.right_limit
+            .map_or(f32::INFINITY, |limit| limit - EDGE_MARGIN)
+    }
+
+    /// The fewest sections, from the last one backwards, to fold so the dock fits. Only ones
+    /// that would get narrower (a folder is one icon wide), not the user's collapsed ones
+    /// (already folded) nor the one held open by a click.
+    fn sections_to_fold(&self) -> Vec<usize> {
+        let mut fold = Vec::new();
+        let room = self.room();
+        for s in (0..self.sections.len()).rev() {
+            if self.width_folding(&fold).is_none_or(|w| w <= room) {
+                break;
+            }
+            let held = self.opened == Some(s) || self.sections[s].collapsed;
+            if !held && self.section_width(s) > ICON + SPACING {
+                fold.push(s);
+            }
+        }
+        fold
+    }
+
+    /// Section `s`'s tiles' width when open, at their final size (rest layout, slot each).
+    fn section_width(&self, s: usize) -> f32 {
+        self.tiles
+            .iter()
+            .filter(|g| g.section == s && g.folder.is_none() && !g.leaving)
+            .map(|g| g.width() + SPACING)
+            .sum()
+    }
+
+    /// The dock's rest width (as `place` computes it, at final sizes) with the user's
+    /// collapsed sections and `fold` folded. `None` before the dock knows its tiles.
+    fn width_folding(&self, fold: &[usize]) -> Option<f32> {
+        self.width_with(
+            |s| self.sections[s].collapsed || fold.contains(&s),
+            (0, 0.0),
+        )
+    }
+
+    /// The dock's rest width with the sections `folded` says folded, and `extra` = (section,
+    /// width) more in a section (a widget about to be added; that section counts as open).
+    fn width_with(&self, folded: impl Fn(usize) -> bool, extra: (usize, f32)) -> Option<f32> {
+        let mut width = SIDE_PAD * 2.0 + SLOT + SEARCH_W;
+        let mut runs = 0; // sections that take room: one divider between each two
+        for s in 0..self.sections.len() {
+            let open = self.section_width(s) + if extra.0 == s { extra.1 } else { 0.0 };
+            if folded(s) {
+                width += ICON + SPACING;
+            } else if open > 0.0 {
+                width += open;
+            } else {
+                continue;
+            }
+            runs += 1;
+        }
+        (runs > 0).then_some(width + DIVIDER * (runs - 1) as f32)
+    }
+
+    /// Would section `s` fit open, with every other section that can fold folded?
+    pub(super) fn can_open(&self, s: usize) -> bool {
+        self.fits_with_open(s, 0.0)
+    }
+
+    /// Would a new widget `width` wide fit in section `s` ("Add widget ▸", 6.0)? Counting
+    /// that section open (adding opens it) and every other section that can fold folded.
+    pub(super) fn fits_widget(&self, s: usize, width: f32) -> bool {
+        self.fits_with_open(s, width + SPACING)
+    }
+
+    fn fits_with_open(&self, s: usize, extra: f32) -> bool {
+        let foldable =
+            |t: usize| self.sections[t].collapsed || self.section_width(t) > ICON + SPACING;
+        let folded = |t: usize| t != s && foldable(t);
+        self.width_with(folded, (s, extra))
+            .is_none_or(|w| w <= self.room())
     }
 
     /// Before painting: each folder's pictures = the first four tiles of its section (icons;

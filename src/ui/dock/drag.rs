@@ -134,8 +134,8 @@ impl Dock {
                 Slot::Spot { section, at }
             }
         };
-        // Over a collapsed section's folder (4.3): into it, at the end.
-        if self.sections.get(section).is_some_and(|s| s.collapsed) {
+        // Over a folded section's folder (4.3, 6.0): into it, at the end.
+        if self.is_folded(section) {
             let at = self
                 .tiles
                 .iter()
