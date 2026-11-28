@@ -107,7 +107,7 @@ Repo stays **private** until this milestone is done.
 
 ## Phase 5 — Built-in widgets
 - ✅ 5.1 CPU usage (number + mini sparkline)
-- ☐ 5.2 RAM usage
+- ✅ 5.2 RAM usage
 - ☐ 5.3 Network up/down speed
 - ☐ 5.4 Battery (percent, charging state, time left)
 - ☐ 5.5 Disk free space
@@ -675,3 +675,8 @@ Repo stays **private** until this milestone is done.
   via a new `Text::Icon` widget style. `widgets/bluetooth/` = mod, read, kind, tests. A/B on the same build
   (30 s runs, alternating): with the widget 15.4–15.7 MB / 0.09–0.12% CPU, without 15.1–15.3 MB / 0.07–0.10% →
   ~0.35 MB (icon font + cfgmgr32), CPU within noise. 134 tests.
+- 2026-11-28 — 5.2: `widgets/ram.rs` — "RAM" over Windows' memory load % (`GlobalMemoryStatusEx`, once a second,
+  same wake-up and frame as CPU) and 20 green bars like CPU (user); hover "Memory: 9.8 of 16.0 GB in use"; click
+  = Task Manager. The label + number + graph drawing moved into `graph.rs` (`Canvas::readout`, `READOUT_WIDTH`,
+  `GREEN`), shared by CPU and RAM. A/B (30 s, alternating): with 15.3 MB / 0.08–0.10% CPU, without 15.2–15.3 MB /
+  0.07% → ~0.05 MB, ≤ +0.02% CPU. 136 tests.

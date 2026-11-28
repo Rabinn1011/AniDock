@@ -267,8 +267,9 @@ const HEADER: &str = "\
 #        `app_id` / `exe` are how running windows are matched to it. Dragging pins in the
 #        dock (reorder, across a divider, drag one off to unpin) and right-click → Pin / Unpin
 #        rewrite this file.
-#        kind = 'widget' is a widget: widget = 'cpu' (CPU usage; click it for Task Manager) or
-#        'bluetooth' (battery of connected Bluetooth devices; click for Bluetooth settings).
+#        kind = 'widget' is a widget: widget = 'cpu' or 'ram' (usage + graph; click it for Task
+#        Manager) or 'bluetooth' (battery of connected Bluetooth devices; click for Bluetooth
+#        settings).
 #        Or right-click the dock → Add widget.
 
 ";

@@ -18,11 +18,13 @@
 //!   bluetooth.rs battery of connected Bluetooth devices (5.14)
 //!   cpu.rs      CPU usage
 //!   graph.rs    mini graphs: a short history of readings, drawn as thin bars (5.1)
+//!   ram.rs      RAM usage (5.2)
 //!   unknown.rs  stands in for a widget name this version doesn't know (a typo in the config)
 
 mod bluetooth;
 mod cpu;
 mod graph;
+mod ram;
 mod unknown;
 
 use std::time::{Duration, Instant};
@@ -66,16 +68,21 @@ pub trait Widget {
 
 /// Every widget there is: (config name, menu label) — the "Add widget" menu (4.4c). Add new
 /// widgets here *and* in `create`.
-pub const KNOWN: &[(&str, &str)] = &[("cpu", "CPU"), ("bluetooth", "Bluetooth battery")];
+pub const KNOWN: &[(&str, &str)] = &[
+    ("cpu", "CPU"),
+    ("ram", "RAM"),
+    ("bluetooth", "Bluetooth battery"),
+];
 
 /// Make the widget called `name` in the config. Unknown names get a "?" stand-in, so a typo
 /// shows up in the dock (and stays in the file) instead of silently vanishing.
 pub fn create(name: &str) -> Box<dyn Widget> {
     match name {
         "cpu" => Box::new(cpu::Cpu::default()),
+        "ram" => Box::new(ram::Ram::default()),
         "bluetooth" => Box::new(bluetooth::Bluetooth::default()),
         _ => {
-            eprintln!("unknown widget {name:?} in the config (known: cpu, bluetooth)");
+            eprintln!("unknown widget {name:?} in the config (known: cpu, ram, bluetooth)");
             Box::new(unknown::Unknown)
         }
     }

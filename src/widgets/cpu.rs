@@ -7,8 +7,8 @@ use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::System::Threading::GetSystemTimes;
 
-use super::graph::History;
-use super::{Canvas, Text, Widget, label_over_value};
+use super::graph::{GREEN, History, READOUT_WIDTH};
+use super::{Canvas, Widget};
 use crate::apps::winops::Action;
 
 #[derive(Default)]
@@ -20,16 +20,6 @@ pub struct Cpu {
     /// The readings so far, for the graph.
     history: History,
 }
-
-/// The number's column (fits "100%"), the gap, and the graph.
-const TEXT_W: f32 = 36.0;
-const GAP: f32 = 4.0;
-const GRAPH_W: f32 = 40.0;
-/// The graph's inset from the top and bottom of the widget's rect (32 px: the icon row plus 4
-/// above and below): 20 px tall, about as tall as the two text lines, centred like them.
-const GRAPH_INSET: f32 = 6.0;
-/// The bars: green (user, 5.1). A theme token in 6.1.
-const GRAPH_COLOUR: (u32, f32) = (0x4CD964, 0.85);
 
 /// Idle and total (kernel + user) time of all cores since boot. Windows counts idle time as
 /// kernel time, so total = kernel + user, and busy = total − idle.
@@ -79,27 +69,11 @@ impl Widget for Cpu {
     }
 
     fn width(&self) -> f32 {
-        TEXT_W + GAP + GRAPH_W
+        READOUT_WIDTH
     }
 
     fn draw(&self, canvas: &Canvas, rect: D2D_RECT_F) {
-        let text = D2D_RECT_F {
-            right: rect.left + TEXT_W,
-            ..rect
-        };
-        let graph = D2D_RECT_F {
-            left: text.right + GAP,
-            top: rect.top + GRAPH_INSET,
-            bottom: rect.bottom - GRAPH_INSET,
-            ..rect
-        };
-        canvas.bars(&self.history, graph, GRAPH_COLOUR);
-        let (label, value) = label_over_value(text);
-        canvas.text("CPU", Text::Label, label);
-        let text = self
-            .percent
-            .map_or_else(|| "–".to_owned(), |p| format!("{p}%"));
-        canvas.text(&text, Text::Value, value);
+        canvas.readout("CPU", self.percent, &self.history, GREEN, rect);
     }
 
     fn click(&self) -> Option<Action> {

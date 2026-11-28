@@ -6,7 +6,7 @@
 
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use super::Canvas;
+use super::{Canvas, Text, label_over_value};
 use crate::render::rgba;
 
 /// How many readings a graph shows: at one a second, the last 20 seconds.
@@ -17,6 +17,18 @@ const BAR_SHARE: f32 = 0.7;
 /// The graph's empty track behind the bars (theme token in 6.1). Each widget picks its bars'
 /// colour.
 const TRACK: (u32, f32) = (0xFFFFFF, 0.07);
+/// Green bars (user, 5.1: CPU; 5.2: RAM too). A theme token in 6.1.
+pub const GREEN: (u32, f32) = (0x4CD964, 0.85);
+
+/// A graphed readout (CPU, RAM): the number's column (fits "100%"), a gap, the graph.
+const TEXT_W: f32 = 36.0;
+const GAP: f32 = 4.0;
+const GRAPH_W: f32 = 40.0;
+/// Its whole width (`Widget::width`).
+pub const READOUT_WIDTH: f32 = TEXT_W + GAP + GRAPH_W;
+/// The graph's inset from the top and bottom of the widget's rect (32 px: the icon row plus 4
+/// above and below): 20 px tall, about as tall as the two text lines, centred like them.
+const GRAPH_INSET: f32 = 6.0;
 
 /// The last `SAMPLES` readings, 0–100 each. A *ring buffer*: a new reading overwrites the
 /// oldest one, so it never grows.
@@ -48,6 +60,33 @@ impl History {
 }
 
 impl Canvas<'_> {
+    /// A graphed readout in `rect` (`READOUT_WIDTH` wide): `label` over `percent` ("–" until
+    /// there's a reading), and `history` as `colour` bars beside them.
+    pub fn readout(
+        &self,
+        label: &str,
+        percent: Option<u32>,
+        history: &History,
+        colour: (u32, f32),
+        rect: D2D_RECT_F,
+    ) {
+        let text = D2D_RECT_F {
+            right: rect.left + TEXT_W,
+            ..rect
+        };
+        let graph = D2D_RECT_F {
+            left: text.right + GAP,
+            top: rect.top + GRAPH_INSET,
+            bottom: rect.bottom - GRAPH_INSET,
+            ..rect
+        };
+        self.bars(history, graph, colour);
+        let (label_at, value_at) = label_over_value(text);
+        self.text(label, Text::Label, label_at);
+        let value = percent.map_or_else(|| "–".to_owned(), |p| format!("{p}%"));
+        self.text(&value, Text::Value, value_at);
+    }
+
     /// `history` as thin bars in `rect`, newest on the right (a young history fills in from
     /// the right, as the readings arrive), over a faint track. `colour` = (RGB, opacity).
     pub fn bars(&self, history: &History, rect: D2D_RECT_F, colour: (u32, f32)) {
