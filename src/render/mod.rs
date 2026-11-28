@@ -19,6 +19,7 @@
 //! "accent policy" TranslucentTB uses ignored our window shape and blurred the whole strip).
 //! The blur layers sit in the same tree as our drawing, so they always line up with it.
 
+pub mod cache;
 pub mod look;
 
 use windows::UI::Composition::Desktop::DesktopWindowTarget;

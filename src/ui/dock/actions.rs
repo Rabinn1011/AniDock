@@ -58,8 +58,10 @@ impl Dock {
     /// that take it react (volume, 5.7). Returns whether it did something (→ redraw).
     pub fn scroll(&mut self, index: usize, notches: i32) -> bool {
         let tile = self.tiles.get_mut(index).filter(|t| !t.leaving);
-        tile.and_then(|t| t.widget.as_mut())
-            .is_some_and(|w| w.live.widget.scroll(notches))
+        tile.and_then(|t| t.widget.as_mut()).is_some_and(|w| {
+            w.live.touch();
+            w.live.widget.scroll(notches)
+        })
     }
 
     /// `click`, knowing where: `x` = the mouse's x in window coordinates (`None` = not a mouse
@@ -75,6 +77,8 @@ impl Dock {
                 let scale = (p.size / width * p.pop).max(0.01);
                 (x - centre) / scale + width / 2.0
             });
+            // A click may flip what it shows (keep-awake on/off, play/pause): redraw it.
+            w.live.touch();
             return w.live.widget.click(local);
         }
         if group.folder.is_some() {

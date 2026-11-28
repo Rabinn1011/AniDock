@@ -126,6 +126,8 @@ Repo stays **private** until this milestone is done.
   brightness): 12.8–15.7 MB + 1.2 MB watchdog, idle CPU 0.03–0.07% (graphs on or off), exe 1.23 MB ✅
 
 ## Phase 6 — Themes & anime effects
+- ✅ 6.0a Hover cost (user, 2026-11-28: Task Manager showed up to 15% while sweeping the dock): cached pictures
+  for widgets / island / Search pill, dust trail from pre-drawn disc images — sweep 3.7% → 2.1% of all cores
 - ☐ 6.0 The dock never overlaps the status island (user, 5.13): it's centred and grows both ways, but the island
   takes ~290 px on the right only, so a wide dock (all Phase 5 widgets) runs into it. Stay centred while it fits;
   then slide left just enough to keep a gap from the island; past that, shrink/overflow (decide with the user).
@@ -164,7 +166,9 @@ Repo stays **private** until this milestone is done.
 - ☐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar
 - ☐ 8.6 Final budget audit + README with screenshots
 - ☐ 8.7 Redraw only what changed (user, 5.3): dirty-rect presents, so a widget's once-a-second graph
-  doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off)
+  doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off). 6.0a measured: what's
+  left per frame is fixed overhead (an empty frame costs ~60% of a full one), so this mostly saves GPU /
+  compositor work, not dock CPU — decide with the user whether it's still worth it
 - Budget check: —
 
 ## After v1.0 — nice to have
@@ -756,3 +760,21 @@ Repo stays **private** until this milestone is done.
   by changing it via WMI: the widget followed). Scroll ±5 % on the 5 % grid, click = Display settings. A/B: 15.59 vs
   15.62 MB, 0.091% vs 0.088% — no measurable cost. 157 tests. **Phase 5 done** (5.8–5.10 moved after v1.0). User found:
   a wide dock covers the status island → 6.0.
+- 2026-11-28 — **Phase 5 merged** (PR #6). 6.0a hover cost (user: Task Manager up to 15% while sweeping; under 5% is
+  fine). Measured with scripted sweeps (CPU time of all 8 cores + CPU *cycles* via QueryProcessCycleTime — this
+  laptop's clock wanders, cycles don't): the dock that had run for hours swept at **10.7%**, a fresh one at 3.1–3.7%
+  (fast sweeps), lingering with previews 1–4.7%. Not reproduced: 30 config reloads, display off/on, gaming GPU (3.4%),
+  software rendering (7–8.5%), Acrylic vs Mica (user uses Acrylic everywhere). Open question — the user's dock now
+  runs with KIRADOCK_PROFILE=1 to catch it. Cost hunt: an empty frame = 1.0–1.5 ms CPU vs 3–3.9 ms full; skipping
+  parts one at a time (lap timers inside a Direct2D frame mislead — work lands at flush points): the hover dust was
+  ~40% of a sweep (216 ellipses a frame, 72 stroked), everything else drawn ~15%, the rest fixed per-frame cost.
+  **Fixes:** `render/cache.rs` `Cached<K>` = a GPU bitmap at screen DPI, pasted at whole pixels (1:1, pixel-diffed
+  against the old build), redrawn when its key changes — widgets (key = `Live::revision`, moved on every re-read,
+  click, scroll, graph/drive change), the island's content (key = time, date, quick state, width; background +
+  hover highlights stay live), the Search pill's magnifier + label. Dust: the ink outline is a filled disc ½
+  outline bigger (same pixels as a stroke under the shade fill), and `Puffs::paint_gpu` pastes pre-drawn disc
+  images (4 sizes, so no disc shrinks by over 2× — one 48 px disc looked jagged) — filmstrip-checked against the
+  old trail. Bug found on the way: a Direct2D context keeps its own DPI when its target changes (`paint_into` now
+  switches to the bitmap's). Updating the blur layer every frame costs nothing measurable. **Result** (alternating
+  A/B, 4 rounds): sweep 3.71% → 2.10% of all cores, 686 → 367 Mcycles/s; idle 16.1–16.5 MB + 1.2 MB watchdog
+  (same as before), 0.02–0.08% CPU, GPU 0.02%, exe 1.24 MB. 159 tests (+2).

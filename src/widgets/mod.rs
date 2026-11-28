@@ -43,6 +43,7 @@ mod ram;
 mod unknown;
 mod volume;
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -151,12 +152,30 @@ pub fn create(name: &str) -> Box<dyn Widget> {
 pub struct Live {
     pub widget: Box<dyn Widget>,
     due: Instant,
+    /// Goes up whenever what the widget shows may have changed: it was re-read, scrolled,
+    /// clicked or re-configured. The dock keeps a cached picture of each widget (6.0a) and
+    /// redraws it only when this moved. A `Cell` so it can go up through `&self` too (a click
+    /// only borrows the dock).
+    revision: Cell<u64>,
 }
 
 impl Live {
     /// Due right away: a new widget gets its first reading at the next scheduler run.
     pub fn new(widget: Box<dyn Widget>, now: Instant) -> Self {
-        Self { widget, due: now }
+        Self {
+            widget,
+            due: now,
+            revision: Cell::new(0),
+        }
+    }
+
+    /// What the widget shows may have changed: its cached picture is redrawn.
+    pub fn touch(&self) {
+        self.revision.set(self.revision.get() + 1);
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision.get()
     }
 
     /// Update it by `at` at the latest (e.g. devices changed: re-read soon).
@@ -210,6 +229,10 @@ pub fn run_due<'a>(
     let mut next: Option<Instant> = None;
     for live in widgets {
         if live.due <= now + SLACK {
+            // Touched even if `update` says "no change": a re-read is the moment a widget's
+            // state can move, so the cache never trusts a widget's own bookkeeping. (An
+            // unchanged widget asks for no frame, so its redraw waits for one anyway.)
+            live.touch();
             changed |= live.widget.update();
             live.due = now + live.widget.every();
         }

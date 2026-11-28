@@ -48,6 +48,7 @@ impl Tile {
             widget: Some(WidgetTile {
                 item: item.clone(),
                 live,
+                cache: Cached::default(),
             }),
             ..Self::new(id, String::new(), None)
         }

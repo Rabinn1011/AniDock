@@ -8,7 +8,6 @@ impl Status {
             return Ok(());
         }
         let r = self.rect();
-        let mid = r.top + BAR_HEIGHT / 2.0;
         unsafe {
             let brush = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 1.0), None)?;
             // Same look as the dock's bar (theme engine comes in 6.1).
@@ -30,7 +29,7 @@ impl Status {
             dc.DrawRoundedRectangle(&island, &brush, 1.0, None);
 
             // Hover-trail dust: on the island, behind the highlights and icons (as on the dock).
-            self.puffs.paint(dc, &brush);
+            self.puffs.paint_gpu(dc, &brush);
 
             // Hover highlights, one per part, inset from the island's edge.
             let (tray_end, split) = (self.tray_end(), self.split());
@@ -57,20 +56,46 @@ impl Status {
                 }
             }
 
+            // Everything else — `^`, Wi-Fi, speaker, battery, clock — from the cache (6.0a):
+            // redrawn only when the time, the quick state or the size changed, not on every
+            // hover frame.
+            let key = (
+                self.time.clone(),
+                self.date.clone(),
+                self.quick,
+                (r.right - r.left),
+            );
+            self.content
+                .borrow_mut()
+                .draw(dc, r, key, |dc, r| self.paint_content(dc, &brush, r))?;
+        }
+        Ok(())
+    }
+
+    /// The island's chevron, quick icons and clock, laid out in `r` (the island's rect, or
+    /// the same size moved into the cache's bitmap).
+    fn paint_content(
+        &self,
+        dc: &ID2D1DeviceContext,
+        brush: &ID2D1SolidColorBrush,
+        r: D2D_RECT_F,
+    ) -> Result<()> {
+        let mid = r.top + BAR_HEIGHT / 2.0;
+        unsafe {
             // The tray's `^`.
             brush.SetColor(&rgba(INK.0, INK.1));
             let cx = r.left + PAD + CHEVRON_W / 2.0;
             dc.DrawLine(
                 point(cx - 4.5, mid + 2.5),
                 point(cx, mid - 2.5),
-                &brush,
+                brush,
                 1.5,
                 None,
             );
             dc.DrawLine(
                 point(cx, mid - 2.5),
                 point(cx + 4.5, mid + 2.5),
-                &brush,
+                brush,
                 1.5,
                 None,
             );
@@ -78,16 +103,16 @@ impl Status {
             // Quick group, left to right.
             let factory = dc.GetFactory()?;
             let mut x = r.left + PAD + CHEVRON_W + ICON_GAP;
-            draw_net(dc, &factory, &brush, self.quick.net, x + ICON / 2.0, mid)?;
+            draw_net(dc, &factory, brush, self.quick.net, x + ICON / 2.0, mid)?;
             x += ICON;
             if let Some((level, muted)) = self.quick.volume {
                 x += ICON_GAP;
-                draw_speaker(dc, &factory, &brush, level, muted, x + ICON / 2.0, mid)?;
+                draw_speaker(dc, &factory, brush, level, muted, x + ICON / 2.0, mid)?;
                 x += ICON;
             }
             if let Some(battery) = self.quick.battery {
                 x += ICON_GAP;
-                draw_battery(dc, &factory, &brush, battery, x, mid)?;
+                draw_battery(dc, &factory, brush, battery, x, mid)?;
                 x += BATTERY_W;
                 if let Some((layout, _)) = &self.battery_text {
                     // The percentage turns amber / red with the battery when it's low.
@@ -101,7 +126,7 @@ impl Status {
                         X: x + TEXT_GAP,
                         Y: mid - LINE / 2.0,
                     };
-                    dc.DrawTextLayout(origin, layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    dc.DrawTextLayout(origin, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
                 }
             }
 
@@ -113,7 +138,7 @@ impl Status {
                     X: r.right - PAD - width,
                     Y: top + i as f32 * LINE,
                 };
-                dc.DrawTextLayout(origin, layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                dc.DrawTextLayout(origin, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
             }
         }
         Ok(())

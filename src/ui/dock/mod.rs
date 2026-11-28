@@ -75,6 +75,7 @@ use crate::apps::icons::{self, Pixels};
 use crate::apps::tracker::{AppWindow, Tracker, is_path_id};
 use crate::apps::winops::Action;
 use crate::config::{Item, Pin, Section, WidgetItem};
+use crate::render::cache::Cached;
 use crate::render::rgba;
 use crate::ui::ghost;
 use crate::widgets;
@@ -232,6 +233,8 @@ struct Tile {
 struct WidgetTile {
     item: WidgetItem,
     live: widgets::Live,
+    /// Its last drawing (6.0a), redrawn when `live.revision()` moves.
+    cache: Cached<u64>,
 }
 
 /// A collapsed section's tile (4.3): a mini grid of the section's first four tiles. The
@@ -406,6 +409,8 @@ pub struct Dock {
     search_left: f32,
     search_hover: Tween,
     search_font: Option<IDWriteTextFormat>,
+    /// The Search pill's magnifier and label, drawn once (6.0a).
+    search_cache: Cached<()>,
     /// The widgets' shared fonts (made on first paint, like `search_font`).
     widget_fonts: Option<widgets::Fonts>,
     /// Bar width at rest (logical px): follows the icons' presence, so it animates with them.
@@ -471,6 +476,7 @@ impl Default for Dock {
             search_left: SIDE_PAD + SLOT,
             search_hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
             search_font: None,
+            search_cache: Cached::default(),
             widget_fonts: None,
             rest_width: SIDE_PAD * 2.0 + ICON,
             started: false,

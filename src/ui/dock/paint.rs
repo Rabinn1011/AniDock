@@ -55,7 +55,7 @@ impl Dock {
 
             // Hover-trail puffs: on the bar but behind the icons (and pills), so the icons
             // stay crisp and the dust reads as kicked up behind them.
-            self.puffs.paint(dc, &brush);
+            self.puffs.paint_gpu(dc, &brush);
 
             // The Start button (3.1): our own "kira" sparkle in the accent colour.
             let s = self.start;
@@ -142,18 +142,13 @@ impl Dock {
                     continue;
                 }
                 let x = place.left;
-                if let Some(w) = &group.widget {
+                let hover = group.hover.value();
+                if let Some(w) = &mut group.widget {
                     if let Some(fonts) = &self.widget_fonts {
-                        let canvas = widgets::Canvas {
-                            dc,
-                            brush: &brush,
-                            fonts,
-                        };
-                        paint_widget(&canvas, w, group.hover.value(), place, &at);
+                        paint_widget(dc, &brush, fonts, w, hover, place, &at);
                     }
                     continue;
                 }
-                let hover = group.hover.value();
                 if hover > 0.0 && highlight {
                     brush.SetColor(&rgba(HOVER.0, HOVER.1 * hover));
                     let hover = D2D1_ROUNDED_RECT {
@@ -275,53 +270,64 @@ impl Dock {
             radiusX: SEARCH_H / 2.0,
             radiusY: SEARCH_H / 2.0,
         };
-        let mid = top + SEARCH_H / 2.0;
         unsafe {
             brush.SetColor(&rgba(0xFFFFFF, 0.07 + 0.07 * hover));
             dc.FillRoundedRectangle(&box_, brush);
             brush.SetColor(&rgba(0xFFFFFF, 0.12));
             dc.DrawRoundedRectangle(&box_, brush, 1.0, None);
-            // Magnifier: a ring and a short handle down-right.
-            let (cx, cy, r) = (left + 15.0, mid - 1.0, 4.5);
-            brush.SetColor(&rgba(0xFFFFFF, 0.8));
-            let ring = D2D1_ELLIPSE {
-                point: Vector2 { X: cx, Y: cy },
-                radiusX: r,
-                radiusY: r,
-            };
-            dc.DrawEllipse(&ring, brush, 1.5, None);
-            let d = r * 0.72;
-            dc.DrawLine(
-                Vector2 {
-                    X: cx + d,
-                    Y: cy + d,
-                },
-                Vector2 {
-                    X: cx + d + 3.5,
-                    Y: cy + d + 3.5,
-                },
-                brush,
-                1.6,
-                None,
-            );
-            if let Some(font) = &self.search_font {
-                brush.SetColor(&rgba(0xFFFFFF, 0.7));
-                let text = windows::core::HSTRING::from("Search");
-                let rect = D2D_RECT_F {
-                    left: left + 27.0,
-                    top,
-                    right: left + SEARCH_W - 8.0,
-                    bottom: top + SEARCH_H,
+        }
+        // The magnifier and "Search" never change: drawn once into a cache (6.0a).
+        let font = self.search_font.clone();
+        let drawn = self
+            .search_cache
+            .draw(dc, box_.rect, (), |dc, rect| unsafe {
+                let (left, top) = (rect.left, rect.top);
+                let mid = top + SEARCH_H / 2.0;
+                // Magnifier: a ring and a short handle down-right.
+                let (cx, cy, r) = (left + 15.0, mid - 1.0, 4.5);
+                brush.SetColor(&rgba(0xFFFFFF, 0.8));
+                let ring = D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: r,
+                    radiusY: r,
                 };
-                dc.DrawText(
-                    &text,
-                    font,
-                    &rect,
+                dc.DrawEllipse(&ring, brush, 1.5, None);
+                let d = r * 0.72;
+                dc.DrawLine(
+                    Vector2 {
+                        X: cx + d,
+                        Y: cy + d,
+                    },
+                    Vector2 {
+                        X: cx + d + 3.5,
+                        Y: cy + d + 3.5,
+                    },
                     brush,
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                    DWRITE_MEASURING_MODE_NATURAL,
+                    1.6,
+                    None,
                 );
-            }
+                if let Some(font) = &font {
+                    brush.SetColor(&rgba(0xFFFFFF, 0.7));
+                    let text = windows::core::HSTRING::from("Search");
+                    let rect = D2D_RECT_F {
+                        left: left + 27.0,
+                        top,
+                        right: left + SEARCH_W - 8.0,
+                        bottom: top + SEARCH_H,
+                    };
+                    dc.DrawText(
+                        &text,
+                        font,
+                        &rect,
+                        brush,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                }
+                Ok(())
+            });
+        if let Err(e) = drawn {
+            eprintln!("search pill draw failed: {e}");
         }
     }
 }
@@ -349,8 +355,10 @@ pub(super) fn search_font() -> Result<IDWriteTextFormat> {
 /// its rect. While its slot grows in or shrinks out, the widget is scaled to match (and pops a
 /// little, like an icon).
 pub(super) fn paint_widget(
-    canvas: &widgets::Canvas,
-    w: &WidgetTile,
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    fonts: &widgets::Fonts,
+    w: &mut WidgetTile,
     hover: f32,
     place: &Place,
     at: &impl Fn(f32, f32, f32, f32) -> D2D_RECT_F,
@@ -361,7 +369,6 @@ pub(super) fn paint_widget(
     if scale < 0.01 {
         return;
     }
-    let (dc, brush) = (canvas.dc, canvas.brush);
     let left = place.left + (place.size - width) / 2.0;
     let rect = at(left, ICON_TOP - 4.0, left + width, ICON_TOP + ICON + 4.0);
     let (cx, cy) = (
@@ -395,7 +402,17 @@ pub(super) fn paint_widget(
             };
             dc.FillRoundedRectangle(&plate, brush);
         }
-        w.live.widget.draw(canvas, rect);
+        // The widget's own drawing comes from its cache (6.0a): redrawn only when the widget
+        // was re-read, clicked, scrolled or re-configured, not on every animation frame.
+        let live = &w.live;
+        let drawn = w.cache.draw(dc, rect, live.revision(), |dc, rect| {
+            let canvas = widgets::Canvas { dc, brush, fonts };
+            live.widget.draw(&canvas, rect);
+            Ok(())
+        });
+        if let Err(e) = drawn {
+            eprintln!("widget draw failed: {e}");
+        }
         if scaled {
             dc.SetTransform(&Matrix3x2::identity());
         }

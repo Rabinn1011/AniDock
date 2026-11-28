@@ -13,10 +13,16 @@
 //! Memory: a fixed array of puffs made once — nothing is allocated while effects play
 //! (PROJECT_SCOPE §4). When it's full, the oldest puff is reused.
 
-use windows::Win32::Graphics::Direct2D::{D2D1_ELLIPSE, ID2D1RenderTarget, ID2D1SolidColorBrush};
+use std::cell::RefCell;
+
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_LINEAR, ID2D1Bitmap1, ID2D1DeviceContext,
+    ID2D1RenderTarget, ID2D1SolidColorBrush,
+};
 use windows_numerics::Vector2;
 
-use crate::render::rgba;
+use crate::render::{cache, rgba};
 
 /// Most puffs alive at once. A fast sweep spawns ~55 a second, each lives ~0.4 s.
 const CAPACITY: usize = 24;
@@ -256,12 +262,10 @@ impl Puffs {
         self.slots.iter().any(Puff::alive)
     }
 
-    /// Draw the live puffs: every outline first, then every fill on top (see module docs).
-    ///
-    /// Takes any Direct2D render target: the dock's GPU context (an `ID2D1DeviceContext` *is*
-    /// a render target — Rust converts the reference automatically) or the drag window's
-    /// software one (ghost.rs).
-    pub fn paint(&self, dc: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush) {
+    /// Every disc of every live puff, in drawing order: all ink outlines first, then all
+    /// shade fills, then all light discs (see module docs). `f` gets (layer 0..3 = ink /
+    /// shade / light, centre x, centre y, radius).
+    fn each_disc(&self, mut f: impl FnMut(usize, f32, f32, f32)) {
         let live = || self.slots.iter().filter(|p| p.alive());
         // Each lobe as a circle: (centre x, centre y, radius).
         let circles = |p: &Puff| {
@@ -269,35 +273,140 @@ impl Puffs {
             p.lobes
                 .map(|(dx, dy, k)| (p.x + dx * r, p.y + dy * r, k * r))
         };
-        let ellipse = |(x, y, r): (f32, f32, f32)| D2D1_ELLIPSE {
-            point: Vector2 { X: x, Y: y },
-            radiusX: r,
-            radiusY: r,
-        };
-        unsafe {
-            brush.SetColor(&rgba(INK.0, INK.1));
-            for p in live() {
-                for c in circles(p) {
-                    // Outline grows with the puff, so tiny new puffs don't look all ink.
-                    let width = OUTLINE * p.scale().min(1.0);
-                    dc.DrawEllipse(&ellipse(c), brush, width, None);
-                }
+        // The ink outline, as a *filled* disc reaching half an outline width past the lobe: the
+        // shade fill on top covers its inner part, which leaves exactly the outline a stroke
+        // would — and a stroked ellipse is the expensive kind (6.0a).
+        for p in live() {
+            // Outline grows with the puff, so tiny new puffs don't look all ink.
+            let half = OUTLINE * p.scale().min(1.0) / 2.0;
+            for (x, y, r) in circles(p) {
+                f(0, x, y, r + half);
             }
-            brush.SetColor(&rgba(SHADE.0, SHADE.1));
-            for p in live() {
-                for c in circles(p) {
-                    dc.FillEllipse(&ellipse(c), brush);
-                }
+        }
+        for p in live() {
+            for (x, y, r) in circles(p) {
+                f(1, x, y, r);
             }
-            brush.SetColor(&rgba(LIGHT.0, LIGHT.1));
-            for p in live() {
-                for (x, y, r) in circles(p) {
-                    let shift = r * HIGHLIGHT_SHIFT;
-                    dc.FillEllipse(&ellipse((x - shift, y - shift, r * HIGHLIGHT)), brush);
-                }
+        }
+        for p in live() {
+            for (x, y, r) in circles(p) {
+                let shift = r * HIGHLIGHT_SHIFT;
+                f(2, x - shift, y - shift, r * HIGHLIGHT);
             }
         }
     }
+
+    /// Draw the live puffs as Direct2D ellipses, on any render target — used by the drag
+    /// window (ghost.rs), whose software target can't use the GPU discs of `paint_gpu`.
+    pub fn paint(&self, dc: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush) {
+        let mut layer = usize::MAX;
+        self.each_disc(|l, x, y, r| unsafe {
+            if l != layer {
+                layer = l;
+                brush.SetColor(&rgba(COLOURS[l].0, COLOURS[l].1));
+            }
+            let ellipse = D2D1_ELLIPSE {
+                point: Vector2 { X: x, Y: y },
+                radiusX: r,
+                radiusY: r,
+            };
+            dc.FillEllipse(&ellipse, brush);
+        });
+    }
+
+    /// Draw the live puffs on the dock's GPU context (dock and island): each disc is a
+    /// pre-drawn disc image pasted at its size (6.0a). Up to 24 puffs × 3 lobes × 3 layers =
+    /// 216 ellipses a frame were ~40% of the dock's CPU while sweeping; pasted images cost
+    /// the CPU next to nothing (Direct2D batches them). Same colours, same order, same look.
+    pub fn paint_gpu(&self, dc: &ID2D1DeviceContext, brush: &ID2D1SolidColorBrush) {
+        if !self.any() {
+            return;
+        }
+        DISCS.with(|d| {
+            let mut discs = d.borrow_mut();
+            if discs.is_none() {
+                *discs = Discs::new(dc)
+                    .inspect_err(|e| eprintln!("dust discs: {e}"))
+                    .ok();
+            }
+            let Some(discs) = &*discs else {
+                return self.paint(dc, brush); // couldn't make them: ellipses still work
+            };
+            let (mut dpi, mut _dpi_y) = (96.0, 96.0);
+            unsafe { dc.GetDpi(&mut dpi, &mut _dpi_y) };
+            let k = dpi / 96.0;
+            self.each_disc(|l, x, y, r| unsafe {
+                // The smallest disc at least this big (in screen pixels): shrinking by less
+                // than 2x keeps the edge smooth; one big disc shrunk 6x looked jagged.
+                let level = DISC_RADII
+                    .iter()
+                    .position(|&radius| radius >= r * k)
+                    .unwrap_or(DISC_RADII.len() - 1);
+                // The image is a bit bigger than its disc (room for the antialiased edge).
+                let h = r * disc_side(level) as f32 / 2.0 / DISC_RADII[level];
+                let rect = D2D_RECT_F {
+                    left: x - h,
+                    top: y - h,
+                    right: x + h,
+                    bottom: y + h,
+                };
+                dc.DrawBitmap(
+                    &discs.0[level][l],
+                    Some(&rect),
+                    1.0,
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                    None,
+                    None,
+                );
+            });
+        });
+    }
+}
+
+/// The three layers' colours, in drawing order (see `Puffs::each_disc`).
+const COLOURS: [(u32, f32); 3] = [INK, SHADE, LIGHT];
+/// The disc images' radii in pixels, smallest first (like a texture's mipmaps): puff discs
+/// are 2–15 px on screen, each drawn from the next bigger image.
+const DISC_RADII: [f32; 4] = [2.5, 5.0, 10.0, 20.0];
+
+/// A disc image's side in pixels: the disc plus a pixel of room for its antialiased edge.
+fn disc_side(level: usize) -> u32 {
+    (DISC_RADII[level] * 2.0).ceil() as u32 + 2
+}
+
+/// Antialiased disc images, per size and layer colour, made once on the dock's GPU context
+/// (12 images, ~7 KB in all).
+struct Discs([[ID2D1Bitmap1; 3]; DISC_RADII.len()]);
+
+impl Discs {
+    fn new(dc: &ID2D1DeviceContext) -> windows::core::Result<Self> {
+        let disc = |level: usize, colour: (u32, f32)| -> windows::core::Result<ID2D1Bitmap1> {
+            let side = disc_side(level);
+            // 96 DPI: one logical unit = one pixel of the image.
+            let bitmap = cache::target_bitmap(dc, (side, side), 96.0)?;
+            cache::paint_into(dc, &bitmap, |dc| unsafe {
+                let brush = dc.CreateSolidColorBrush(&rgba(colour.0, colour.1), None)?;
+                let c = side as f32 / 2.0;
+                let ellipse = D2D1_ELLIPSE {
+                    point: Vector2 { X: c, Y: c },
+                    radiusX: DISC_RADII[level],
+                    radiusY: DISC_RADII[level],
+                };
+                dc.FillEllipse(&ellipse, &brush);
+                Ok(())
+            })?;
+            Ok(bitmap)
+        };
+        let level = |l| -> windows::core::Result<[ID2D1Bitmap1; 3]> {
+            Ok([disc(l, INK)?, disc(l, SHADE)?, disc(l, LIGHT)?])
+        };
+        Ok(Self([level(0)?, level(1)?, level(2)?, level(3)?]))
+    }
+}
+
+thread_local! {
+    /// Shared by the dock's and the island's trails (they draw on the same GPU context).
+    static DISCS: RefCell<Option<Discs>> = const { RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -361,5 +470,24 @@ mod tests {
         assert!(live.iter().any(|p| p.y < 90.0) && live.iter().any(|p| p.y > 105.0));
         while puffs.step(1.0 / 60.0) {}
         assert!(!puffs.any());
+    }
+
+    #[test]
+    fn discs_come_ink_then_shade_then_light() {
+        let mut puffs = Puffs::default();
+        puffs.spawn(100.0, 40.0, 1.0, 1.0);
+        puffs.spawn(140.0, 40.0, 1.0, 1.0);
+        puffs.step(0.1); // grown in
+        let mut discs = Vec::new();
+        puffs.each_disc(|layer, x, y, r| discs.push((layer, x, y, r)));
+        // 2 puffs x 3 lobes, per layer, layers in order (so fills cover inner outlines).
+        assert_eq!(discs.len(), 18);
+        let layers: Vec<usize> = discs.iter().map(|d| d.0).collect();
+        assert!(layers.is_sorted(), "{layers:?}");
+        // The ink disc reaches past its lobe's shade disc by half an outline: that ring is
+        // the outline left showing.
+        let (ink, shade) = (discs[0], discs[6]);
+        assert_eq!((ink.1, ink.2), (shade.1, shade.2));
+        assert!(ink.3 > shade.3 && ink.3 - shade.3 <= OUTLINE / 2.0 + 1e-4);
     }
 }

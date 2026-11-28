@@ -29,6 +29,8 @@ mod tests;
 pub use clock::ms_to_next_minute;
 use clock::*;
 
+use std::cell::RefCell;
+
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Globalization::{
     DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
@@ -42,6 +44,7 @@ use windows_numerics::Vector2;
 
 use crate::anim::dust;
 use crate::anim::{Tween, ease_out_cubic};
+use crate::render::cache::Cached;
 use crate::render::rgba;
 use crate::ui::dock::BAR_HEIGHT;
 use quick::Net;
@@ -106,6 +109,9 @@ pub struct Status {
     pointer: Option<f32>,
     sweep: dust::Sweep,
     puffs: dust::Puffs,
+    /// The island's content, drawn once per change (6.0a). Key: (time, date, quick state,
+    /// width). A `RefCell` because painting only borrows the island.
+    content: RefCell<Cached<(String, String, quick::State, f32)>>,
 }
 
 impl Default for Status {
@@ -129,6 +135,7 @@ impl Default for Status {
             pointer: None,
             sweep: dust::Sweep::default(),
             puffs: dust::Puffs::default(),
+            content: RefCell::default(),
         };
         status.measure_quick();
         status

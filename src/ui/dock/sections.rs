@@ -143,6 +143,7 @@ impl Dock {
         let w = self.tiles.get_mut(index)?.widget.as_mut()?;
         let on = !w.live.widget.graph()?;
         w.live.widget.set_graph(on);
+        w.live.touch();
         w.item.graph = on;
         self.sections_from_tiles();
         self.rebuild(); // its width changed: neighbours slide
@@ -155,6 +156,7 @@ impl Dock {
         let w = self.tiles.get_mut(index)?.widget.as_mut()?;
         w.live.widget.drive()?;
         w.live.widget.set_drive(letter);
+        w.live.touch();
         w.live.due_by(std::time::Instant::now());
         w.item.drive = letter.to_owned();
         self.sections_from_tiles();
