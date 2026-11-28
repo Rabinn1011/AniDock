@@ -32,7 +32,7 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_DRAW_TEXT_OPTIONS_CLIP, ID2D1RenderTarget, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::*;
-use windows::core::{HSTRING, Result, w};
+use windows::core::{BOOL, HSTRING, PCWSTR, Result, w};
 
 use crate::apps::winops::Action;
 use crate::render::rgba;
@@ -126,24 +126,34 @@ pub fn run_due<'a>(
 pub enum Text {
     Label,
     Value,
+    /// An icon: a character of Windows' icon font (e.g. a headphones sign), label-sized.
+    Icon,
 }
 
 const LABEL_COLOUR: (u32, f32) = (0xFFFFFF, 0.6);
 const VALUE_COLOUR: (u32, f32) = (0xFFFFFF, 0.95);
+const ICON_COLOUR: (u32, f32) = (0xFFFFFF, 0.8);
 
 /// The widgets' fonts (DirectWrite text formats), made once by the dock on its first paint.
 pub struct Fonts {
     label: IDWriteTextFormat,
     value: IDWriteTextFormat,
+    icon: IDWriteTextFormat,
 }
 
 impl Fonts {
     pub fn new() -> Result<Self> {
         unsafe {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let format = |weight, size| -> Result<IDWriteTextFormat> {
+            // Windows 11's icon font; Windows 10 has the same icons under another name.
+            let icons = if has_font(&dwrite, w!("Segoe Fluent Icons")) {
+                w!("Segoe Fluent Icons")
+            } else {
+                w!("Segoe MDL2 Assets")
+            };
+            let format = |family, weight, size| -> Result<IDWriteTextFormat> {
                 let f = dwrite.CreateTextFormat(
-                    w!("Segoe UI"),
+                    family,
                     None,
                     weight,
                     DWRITE_FONT_STYLE_NORMAL,
@@ -157,10 +167,25 @@ impl Fonts {
                 Ok(f)
             };
             Ok(Self {
-                label: format(DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.0)?,
-                value: format(DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?,
+                label: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.0)?,
+                value: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?,
+                icon: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 11.0)?,
             })
         }
+    }
+}
+
+/// Whether the system has the font `family` installed.
+fn has_font(dwrite: &IDWriteFactory, family: PCWSTR) -> bool {
+    unsafe {
+        let mut fonts = None;
+        if dwrite.GetSystemFontCollection(&mut fonts, false).is_err() {
+            return false;
+        }
+        let (mut index, mut exists) = (0u32, BOOL::default());
+        fonts.is_some_and(|f| {
+            f.FindFamilyName(family, &mut index, &mut exists).is_ok() && exists.as_bool()
+        })
     }
 }
 
@@ -183,6 +208,7 @@ impl Canvas<'_> {
         let (format, colour) = match style {
             Text::Label => (&self.fonts.label, LABEL_COLOUR),
             Text::Value => (&self.fonts.value, VALUE_COLOUR),
+            Text::Icon => (&self.fonts.icon, ICON_COLOUR),
         };
         self.text_in(text, format, rgba(colour.0, colour.1), rect);
     }
@@ -192,6 +218,7 @@ impl Canvas<'_> {
         let format = match style {
             Text::Label => &self.fonts.label,
             Text::Value => &self.fonts.value,
+            Text::Icon => &self.fonts.icon,
         };
         self.text_in(text, format, rgba(colour.0, colour.1), rect);
     }

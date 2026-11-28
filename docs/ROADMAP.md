@@ -668,3 +668,10 @@ Repo stays **private** until this milestone is done.
   (`{83DA6326-…} 15`) sits on each kind's main entry → a level counts only if its own kind (classic / LE) is
   connected. Windows has one level per device, not per bud. Cost: RAM 14.8–15.3 MB (was 14.9–15.2), idle CPU
   0.05–0.13% (noise range as before). 132 tests.
+- 2026-11-28 — 5.14 follow-up (user): a device-kind icon instead of "BT", one column per connected device (up to
+  3, side by side; the widget widens / narrows as devices come and go). Kind from `DEVPKEY_Bluetooth_ClassOfDevice`
+  (major / minor class → headphones, speaker, mouse, keyboard, gamepad, phone, computer; LE-only → Bluetooth
+  sign; the user's speakers report "headset"); icons = characters of Segoe Fluent Icons (MDL2 Assets fallback)
+  via a new `Text::Icon` widget style. `widgets/bluetooth/` = mod, read, kind, tests. A/B on the same build
+  (30 s runs, alternating): with the widget 15.4–15.7 MB / 0.09–0.12% CPU, without 15.1–15.3 MB / 0.07–0.10% →
+  ~0.35 MB (icon font + cfgmgr32), CPU within noise. 134 tests.
