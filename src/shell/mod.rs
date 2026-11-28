@@ -1,12 +1,14 @@
 //! Standing in for Windows' taskbar: claiming the screen edge (appbar), hiding and restoring the
 //! real taskbar (taskbar, edge_guard, watchdog), stepping aside for fullscreen apps, starting
-//! with Windows, reading what the desktop is doing (scene), and the notification area (tray =
-//! opening Windows' tray flyout, trayicon = Kiradock's own icon in it).
+//! with Windows, reading what the desktop is doing (scene), the notification area (tray =
+//! opening Windows' tray flyout, trayicon = Kiradock's own icon in it), and finding the
+//! internet connection (network).
 
 pub mod appbar;
 pub mod autostart;
 pub mod edge_guard;
 pub mod fullscreen;
+pub mod network;
 pub mod scene;
 pub mod taskbar;
 pub mod tray;

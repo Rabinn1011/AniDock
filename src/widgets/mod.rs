@@ -18,12 +18,14 @@
 //!   bluetooth.rs battery of connected Bluetooth devices (5.14)
 //!   cpu.rs      CPU usage
 //!   graph.rs    mini graphs: a short history of readings, drawn as thin bars (5.1)
+//!   net.rs      network up / down speed of the active connection (5.3)
 //!   ram.rs      RAM usage (5.2)
 //!   unknown.rs  stands in for a widget name this version doesn't know (a typo in the config)
 
 mod bluetooth;
 mod cpu;
 mod graph;
+mod net;
 mod ram;
 mod unknown;
 
@@ -71,6 +73,7 @@ pub trait Widget {
 pub const KNOWN: &[(&str, &str)] = &[
     ("cpu", "CPU"),
     ("ram", "RAM"),
+    ("net", "Network speed"),
     ("bluetooth", "Bluetooth battery"),
 ];
 
@@ -80,9 +83,10 @@ pub fn create(name: &str) -> Box<dyn Widget> {
     match name {
         "cpu" => Box::new(cpu::Cpu::default()),
         "ram" => Box::new(ram::Ram::default()),
+        "net" => Box::new(net::Net::default()),
         "bluetooth" => Box::new(bluetooth::Bluetooth::default()),
         _ => {
-            eprintln!("unknown widget {name:?} in the config (known: cpu, ram, bluetooth)");
+            eprintln!("unknown widget {name:?} in the config (known: cpu, ram, net, bluetooth)");
             Box::new(unknown::Unknown)
         }
     }
@@ -135,17 +139,21 @@ pub enum Text {
     Value,
     /// An icon: a character of Windows' icon font (e.g. a headphones sign), label-sized.
     Icon,
+    /// A smaller value, for two values stacked (network ↑ / ↓).
+    Small,
 }
 
 const LABEL_COLOUR: (u32, f32) = (0xFFFFFF, 0.6);
 const VALUE_COLOUR: (u32, f32) = (0xFFFFFF, 0.95);
 const ICON_COLOUR: (u32, f32) = (0xFFFFFF, 0.8);
+const SMALL_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
 
 /// The widgets' fonts (DirectWrite text formats), made once by the dock on its first paint.
 pub struct Fonts {
     label: IDWriteTextFormat,
     value: IDWriteTextFormat,
     icon: IDWriteTextFormat,
+    small: IDWriteTextFormat,
 }
 
 impl Fonts {
@@ -177,6 +185,7 @@ impl Fonts {
                 label: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.0)?,
                 value: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?,
                 icon: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 11.0)?,
+                small: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5)?,
             })
         }
     }
@@ -216,6 +225,7 @@ impl Canvas<'_> {
             Text::Label => (&self.fonts.label, LABEL_COLOUR),
             Text::Value => (&self.fonts.value, VALUE_COLOUR),
             Text::Icon => (&self.fonts.icon, ICON_COLOUR),
+            Text::Small => (&self.fonts.small, SMALL_COLOUR),
         };
         self.text_in(text, format, rgba(colour.0, colour.1), rect);
     }
@@ -226,6 +236,7 @@ impl Canvas<'_> {
             Text::Label => &self.fonts.label,
             Text::Value => &self.fonts.value,
             Text::Icon => &self.fonts.icon,
+            Text::Small => &self.fonts.small,
         };
         self.text_in(text, format, rgba(colour.0, colour.1), rect);
     }

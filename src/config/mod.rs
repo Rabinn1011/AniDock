@@ -268,8 +268,8 @@ const HEADER: &str = "\
 #        dock (reorder, across a divider, drag one off to unpin) and right-click → Pin / Unpin
 #        rewrite this file.
 #        kind = 'widget' is a widget: widget = 'cpu' or 'ram' (usage + graph; click it for Task
-#        Manager) or 'bluetooth' (battery of connected Bluetooth devices; click for Bluetooth
-#        settings).
+#        Manager), 'net' (upload / download speed of the active connection) or 'bluetooth'
+#        (battery of connected Bluetooth devices; click for Bluetooth settings).
 #        Or right-click the dock → Add widget.
 
 ";

@@ -108,7 +108,7 @@ Repo stays **private** until this milestone is done.
 ## Phase 5 — Built-in widgets
 - ✅ 5.1 CPU usage (number + mini sparkline)
 - ✅ 5.2 RAM usage
-- ☐ 5.3 Network up/down speed
+- ✅ 5.3 Network up/down speed
 - ☐ 5.4 Battery (percent, charging state, time left)
 - ☐ 5.5 Disk free space
 - ☐ 5.6 Now playing + media controls
@@ -680,3 +680,11 @@ Repo stays **private** until this milestone is done.
   = Task Manager. The label + number + graph drawing moved into `graph.rs` (`Canvas::readout`, `READOUT_WIDTH`,
   `GREEN`), shared by CPU and RAM. A/B (30 s, alternating): with 15.3 MB / 0.08–0.10% CPU, without 15.2–15.3 MB /
   0.07% → ~0.05 MB, ≤ +0.02% CPU. 136 tests.
+- 2026-11-28 — 5.3 (user's picks: two small numbers, active connection only): `widgets/net.rs` — "↑ 12 KB/s" over
+  "↓ 1.2 MB/s" (new `Text::Small`, 10.5 px) for the interface Windows routes internet traffic through
+  (`shell/network.rs::internet_interface`, moved out of quick.rs, shared with the status island's icon);
+  `GetIfEntry2` byte counters once a second; a frame only when the text changes; the connection changing resets
+  the reading; hover = connection name + speeds; click = Task Manager. A/B (30 s, alternating): with 15.4–15.5 MB
+  / 0.11–0.12% CPU, without 15.1–15.4 MB / 0.10–0.14% → ≤ 0.3 MB, CPU no difference. Note: the whole dock now
+  idles at ~0.1–0.14% (the CPU / RAM graphs draw a frame a second) — at the edge of measure.ps1's 0.1% line.
+  139 tests.

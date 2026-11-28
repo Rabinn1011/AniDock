@@ -22,11 +22,9 @@ use windows::Win32::Media::Audio::{
     IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator, eConsole, eRender,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
-    CancelMibChangeNotify2, GetBestInterface, GetIfEntry2, IF_TYPE_IEEE80211, MIB_IF_ROW2,
-    MIB_IPFORWARD_ROW2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, NotifyIpInterfaceChange,
-    NotifyRouteChange2,
+    CancelMibChangeNotify2, IF_TYPE_IEEE80211, MIB_IPFORWARD_ROW2, MIB_IPINTERFACE_ROW,
+    MIB_NOTIFICATION_TYPE, NotifyIpInterfaceChange, NotifyRouteChange2,
 };
-use windows::Win32::NetworkManagement::Ndis::{IfOperStatusUp, MediaConnectStateConnected};
 use windows::Win32::NetworkManagement::WiFi::*;
 use windows::Win32::Networking::WinSock::AF_UNSPEC;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
@@ -376,26 +374,6 @@ fn read_battery() -> Option<Battery> {
     })
 }
 
-/// The interface carrying internet traffic: the one Windows would route a packet to a public
-/// address through (nothing is sent — it's a routing-table lookup) — if its link is really up.
-fn internet_interface() -> Option<MIB_IF_ROW2> {
-    let mut index = 0u32;
-    let public = u32::from_ne_bytes([8, 8, 8, 8]);
-    if unsafe { GetBestInterface(public, &mut index) } != 0 {
-        return None;
-    }
-    let mut row = MIB_IF_ROW2 {
-        InterfaceIndex: index,
-        ..Default::default()
-    };
-    let ok = unsafe { GetIfEntry2(&mut row) }.is_ok();
-    // A route can outlive its link for a while (Wi-Fi switched off): only a link that's up
-    // and connected counts.
-    let up =
-        row.OperStatus == IfOperStatusUp && row.MediaConnectState == MediaConnectStateConnected;
-    (ok && up).then_some(row)
-}
-
 /// What carries the internet right now.
 #[derive(Debug, PartialEq)]
 enum Link {
@@ -407,7 +385,7 @@ enum Link {
 }
 
 fn read_net(wlan: Option<HANDLE>) -> Link {
-    let Some(row) = internet_interface() else {
+    let Some(row) = crate::shell::network::internet_interface() else {
         return Link::None;
     };
     if row.Type != IF_TYPE_IEEE80211 {
