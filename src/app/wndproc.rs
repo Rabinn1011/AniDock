@@ -186,6 +186,21 @@ pub(super) extern "system" fn wndproc(
                 tick_clock(hwnd);
                 LRESULT(0)
             }
+            // Devices were added, removed or changed (e.g. earbuds connected): widgets that
+            // show devices re-read in a second — one read for the whole burst (5.14).
+            WM_DEVICECHANGE => {
+                if wparam.0 == DBT_DEVNODES_CHANGED as usize {
+                    let soon = Instant::now() + Duration::from_secs(1);
+                    let any = DOCK.with(|d| {
+                        d.try_borrow_mut()
+                            .is_ok_and(|mut d| d.devices_changed(soon))
+                    });
+                    if any {
+                        tick_widgets(hwnd); // re-arms the widget timer for `soon`
+                    }
+                }
+                LRESULT(1)
+            }
             WM_POWERBROADCAST => {
                 match wparam.0 as u32 {
                     PBT_APMRESUMEAUTOMATIC => {

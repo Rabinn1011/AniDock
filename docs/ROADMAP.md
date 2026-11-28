@@ -119,7 +119,7 @@ Repo stays **private** until this milestone is done.
 - ☐ 5.11 Keep-awake toggle (`SetThreadExecutionState`) (user, 5.1)
 - ☐ 5.12 Mic mute indicator + toggle (default capture device, Core Audio) (user, 5.1)
 - ☐ 5.13 Laptop screen brightness (scroll to change) (user, 5.1)
-- ☐ 5.14 Bluetooth device battery (e.g. earbuds) — try it; devices differ in what they report (user, 5.1)
+- ✅ 5.14 Bluetooth device battery (e.g. earbuds) — try it; devices differ in what they report (user, 5.1)
 - Budget check: —
 
 ## Phase 6 — Themes & anime effects
@@ -659,3 +659,12 @@ Repo stays **private** until this milestone is done.
   measurable difference. User's widget wishlist (5.11–5.14) added after a review of an AI-suggested list;
   skipped: clipboard history (Win+V), window switcher (the dock), virtual desktops (undocumented COM that
   breaks across builds), calculator (Search does maths). 129 tests.
+- 2026-11-28 — 5.14 (done early, user's buds at hand): `widgets/bluetooth.rs` — "BT" over the lowest level of
+  connected devices (amber ≤ 20%, red ≤ 10%), hover lists them (new `Widget::hover`, shown in the preview
+  label), click = ms-settings:bluetooth. Reads the battery device property (`{104EA319-…} 2`, what Settings
+  shows) with cfgmgr32 every 30 s and 1 s after `WM_DEVICECHANGE`/DBT_DEVNODES_CHANGED (`Widget::on_device_change`,
+  `Dock::devices_changed`). Entries grouped by container ID. Found live: the classic hands-free entry has the
+  live level (83% both buds in, 100% right only), two LE entries held stale 99/100%; the connected flag
+  (`{83DA6326-…} 15`) sits on each kind's main entry → a level counts only if its own kind (classic / LE) is
+  connected. Windows has one level per device, not per bud. Cost: RAM 14.8–15.3 MB (was 14.9–15.2), idle CPU
+  0.05–0.13% (noise range as before). 132 tests.

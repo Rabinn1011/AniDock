@@ -15,10 +15,12 @@
 //! hidden behind a fullscreen app.
 //!
 //! Files:
+//!   bluetooth.rs battery of connected Bluetooth devices (5.14)
 //!   cpu.rs      CPU usage
 //!   graph.rs    mini graphs: a short history of readings, drawn as thin bars (5.1)
 //!   unknown.rs  stands in for a widget name this version doesn't know (a typo in the config)
 
+mod bluetooth;
 mod cpu;
 mod graph;
 mod unknown;
@@ -52,19 +54,28 @@ pub trait Widget {
     fn click(&self) -> Option<Action> {
         None
     }
+    /// The hover label (`None` = no label): details that don't fit in the tile.
+    fn hover(&self) -> Option<String> {
+        None
+    }
+    /// Re-read soon after Windows says devices changed (connected, removed).
+    fn on_device_change(&self) -> bool {
+        false
+    }
 }
 
 /// Every widget there is: (config name, menu label) — the "Add widget" menu (4.4c). Add new
 /// widgets here *and* in `create`.
-pub const KNOWN: &[(&str, &str)] = &[("cpu", "CPU")];
+pub const KNOWN: &[(&str, &str)] = &[("cpu", "CPU"), ("bluetooth", "Bluetooth battery")];
 
 /// Make the widget called `name` in the config. Unknown names get a "?" stand-in, so a typo
 /// shows up in the dock (and stays in the file) instead of silently vanishing.
 pub fn create(name: &str) -> Box<dyn Widget> {
     match name {
         "cpu" => Box::new(cpu::Cpu::default()),
+        "bluetooth" => Box::new(bluetooth::Bluetooth::default()),
         _ => {
-            eprintln!("unknown widget {name:?} in the config (known: cpu)");
+            eprintln!("unknown widget {name:?} in the config (known: cpu, bluetooth)");
             Box::new(unknown::Unknown)
         }
     }
@@ -80,6 +91,11 @@ impl Live {
     /// Due right away: a new widget gets its first reading at the next scheduler run.
     pub fn new(widget: Box<dyn Widget>, now: Instant) -> Self {
         Self { widget, due: now }
+    }
+
+    /// Update it by `at` at the latest (e.g. devices changed: re-read soon).
+    pub fn due_by(&mut self, at: Instant) {
+        self.due = self.due.min(at);
     }
 }
 
@@ -167,6 +183,15 @@ impl Canvas<'_> {
         let (format, colour) = match style {
             Text::Label => (&self.fonts.label, LABEL_COLOUR),
             Text::Value => (&self.fonts.value, VALUE_COLOUR),
+        };
+        self.text_in(text, format, rgba(colour.0, colour.1), rect);
+    }
+
+    /// `text` in one of the shared styles but another colour (e.g. a low battery in amber).
+    pub fn text_tinted(&self, text: &str, style: Text, colour: (u32, f32), rect: D2D_RECT_F) {
+        let format = match style {
+            Text::Label => &self.fonts.label,
+            Text::Value => &self.fonts.value,
         };
         self.text_in(text, format, rgba(colour.0, colour.1), rect);
     }

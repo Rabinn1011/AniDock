@@ -74,6 +74,23 @@ impl Dock {
         widgets::run_due(live, now)
     }
 
+    /// Windows says devices changed: widgets that care re-read within `soon` (devices
+    /// change in bursts — one read for the whole burst). Returns whether any cares.
+    pub fn devices_changed(&mut self, soon: std::time::Instant) -> bool {
+        let mut any = false;
+        for t in &mut self.tiles {
+            if let Some(w) = t
+                .widget
+                .as_mut()
+                .filter(|w| w.live.widget.on_device_change())
+            {
+                w.live.due_by(soon);
+                any = true;
+            }
+        }
+        any
+    }
+
     pub fn set_magnification(&mut self, magnification: f32) {
         let (lo, hi) = MAGNIFICATION_RANGE;
         // `clamp` would panic on NaN (e.g. `nan` in the config); `max/min` just ignore it.

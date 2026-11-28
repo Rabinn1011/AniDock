@@ -115,6 +115,23 @@ impl Dock {
         if let Some(label) = self.section_label(app_id) {
             return Some(label);
         }
+        // A widget: its own hover text, if it has one (5.14).
+        if let Some(w) = self
+            .tiles
+            .iter()
+            .find(|g| g.app_id == app_id && !g.hidden())
+            .and_then(|g| g.widget.as_ref())
+        {
+            let name = w.live.widget.hover()?;
+            let (x, _, _) = self.slot_center(app_id)?;
+            return Some(PreviewFacts {
+                name,
+                windows: Vec::new(), // no windows = just the label
+                pixels: None,
+                x,
+                bottom: self.preview_bottom(),
+            });
+        }
         let g = self
             .tiles
             .iter()
