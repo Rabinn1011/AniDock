@@ -1,0 +1,208 @@
+//! Icons coming and going, the launch bounce, pin matching.
+
+use super::*;
+
+#[test]
+fn closed_apps_shrink_away_in_place_then_go() {
+    let mut dock = Dock::default();
+    dock.update(&tracker(&["a", "b", "c"]));
+    settle(&mut dock);
+    let c_before = dock.shown[2].left;
+
+    dock.update(&tracker(&["a", "c"])); // b closed
+    assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\b.exe", r"c:\c.exe"]);
+    assert!(dock.tiles[1].leaving);
+    assert_eq!(
+        dock.hit_test(dock.bar_origin().0 + dock.shown[1].left + 1.0),
+        None
+    );
+    dock.tick(0.1);
+    assert!(dock.tiles[1].presence() < 1.0, "shrinking");
+    assert!(dock.shown[2].left < c_before, "c slides into the gap");
+    settle(&mut dock);
+    assert_eq!(dock.tiles[1].presence(), 0.0);
+    assert_eq!(dock.tiles[1].pill_width.value(), 0.0, "no pill left behind");
+
+    dock.update(&tracker(&["a", "c"])); // next update drops it
+    assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\c.exe"]);
+}
+
+#[test]
+fn new_apps_grow_in_and_reopened_ones_grow_back() {
+    let mut dock = Dock::default();
+    dock.update(&tracker(&["a", "b"]));
+    assert_eq!(
+        dock.tiles[1].presence(),
+        1.0,
+        "first update: no intro animation"
+    );
+    settle(&mut dock);
+
+    dock.update(&tracker(&["a", "b", "c"]));
+    assert_eq!(dock.tiles[2].presence(), 0.0, "starts invisible");
+    let width_before = dock.rest_width;
+    settle(&mut dock);
+    assert_eq!(dock.tiles[2].presence(), 1.0);
+    assert!(dock.rest_width > width_before);
+
+    dock.update(&tracker(&["a", "c"])); // b closes...
+    dock.tick(0.05);
+    dock.update(&tracker(&["a", "b", "c"])); // ...and reopens mid-shrink
+    assert!(!dock.tiles.iter().any(|g| g.leaving));
+    settle(&mut dock);
+    assert_eq!(dock.tiles[1].presence(), 1.0);
+}
+
+#[test]
+fn new_icons_pop_in_visibly() {
+    let mut dock = Dock::default();
+    dock.update(&tracker(&["a"]));
+    dock.update(&tracker(&["a", "b"]));
+    let (mut peak, mut frames_to_full): (f32, Option<i32>) = (0.0, None);
+    for frame in 1..=60 {
+        dock.tick(1.0 / 60.0);
+        let pop = dock.shown[1].pop;
+        peak = peak.max(pop);
+        if frames_to_full.is_none() && pop >= 1.0 {
+            frames_to_full = Some(frame);
+        }
+    }
+    // Long enough to see (the first version was done in ~0.25 s, unnoticed)...
+    assert!(frames_to_full.unwrap() >= 10, "{frames_to_full:?}");
+    // ...with a visible overshoot, and settled after a second.
+    assert!(peak > 1.1 && peak < 1.25, "peak {peak}");
+    settle(&mut dock);
+    assert_eq!(dock.shown[1].pop, 1.0);
+}
+
+#[test]
+fn launch_bounce_hops_until_the_window_appears() {
+    let mut dock = Dock::default();
+    dock.update(&tracker(&["a"]));
+    assert!(dock.launching(0));
+    let mut highest: f32 = 0.0;
+    for _ in 0..60 {
+        dock.tick(1.0 / 60.0); // one second: still waiting for the app
+        highest = highest.max(dock.shown[0].lift);
+    }
+    assert!(dock.tiles[0].bounce.is_some());
+    assert!(highest > BOUNCE_HEIGHT * 0.95 && highest <= BOUNCE_HEIGHT);
+    // The bounce reaches above the bar, so the hot rect must too.
+    assert!(dock.hot_rect().top < dock.bar_origin().1);
+
+    dock.update(&tracker(&["a", "a2"])); // unrelated app: still bouncing
+    assert!(!dock.tiles[0].bounce.as_ref().unwrap().done);
+    let mut t = tracker(&["a", "a"]); // a second "a" window: launched
+    t.windows[1].hwnd = HWND(9 as *mut _);
+    dock.update(&t);
+    // Finishes the current hop (lands), then stops — within one hop.
+    let mut frames = 0;
+    while dock.tiles[0].bounce.is_some() {
+        dock.tick(1.0 / 60.0);
+        frames += 1;
+        assert!(frames <= (BOUNCE_PERIOD * 60.0) as i32 + 1, "didn't land");
+    }
+    assert!(dock.tiles[0].lift() == 0.0);
+}
+
+#[test]
+fn growing_and_bouncing_icons_stay_inside_the_hot_rect() {
+    for presence in [0.15, 0.5, 0.85] {
+        let mut dock = magnified_dock(7, 0.0);
+        for i in [2, 3, 5] {
+            dock.tiles[i].presence.snap(presence);
+        }
+        dock.launching(4);
+        let (ox, oy) = dock.bar_origin();
+        let mut x = ox - 100.0;
+        while x < ox + 500.0 {
+            dock.pointer = x;
+            dock.tick(1.0 / 60.0); // advances the bounce, re-places
+            let hot = dock.hot_rect();
+            let (ox, oy2) = dock.bar_origin();
+            assert_eq!(oy, oy2);
+            let eps = 0.01;
+            for p in &dock.shown {
+                assert!(ox + p.left >= hot.left - eps, "p={presence} x={x}");
+                assert!(
+                    ox + p.left + p.size <= hot.right + eps,
+                    "p={presence} x={x}"
+                );
+                assert!(oy + p.top() >= hot.top - eps, "p={presence} x={x}");
+            }
+            x += 0.5;
+        }
+    }
+}
+
+#[test]
+fn bounce_gives_up_after_the_timeout() {
+    let mut b = Bounce {
+        t: 0.0,
+        done: false,
+        windows_at_start: 0,
+        focused_at_start: false,
+    };
+    let mut frames = 0;
+    while b.step(1.0 / 60.0) {
+        frames += 1;
+        assert!(frames < 60 * 10);
+    }
+    assert!(b.t >= BOUNCE_TIMEOUT && b.t < BOUNCE_TIMEOUT + BOUNCE_PERIOD + 0.02);
+}
+
+#[test]
+fn squirrel_pins_match_their_versioned_app() {
+    let discord = Pin {
+        name: "Discord".into(),
+        exe: r"C:\Users\u\AppData\Local\Discord\Update.exe".into(),
+        args: "--processStart Discord.exe".into(),
+        ..Default::default()
+    };
+    let local = r"c:\users\u\appdata\local";
+    assert!(pin_runs(
+        &discord,
+        &format!(r"{local}\discord\app-1.0.9270\discord.exe")
+    ));
+    assert!(pin_runs(&discord, &format!(r"{local}\discord\update.exe")));
+    // Not: another program, another app's folder, or outside a version folder.
+    assert!(!pin_runs(
+        &discord,
+        &format!(r"{local}\discord\app-1.0.9270\other.exe")
+    ));
+    assert!(!pin_runs(
+        &discord,
+        &format!(r"{local}\slack\app-4.0\discord.exe")
+    ));
+    assert!(!pin_runs(
+        &discord,
+        &format!(r"{local}\discord\discord.exe")
+    ));
+    assert_eq!(
+        squirrel_target(r#"--processStart "Slack.exe""#).as_deref(),
+        Some("slack.exe")
+    );
+    assert_eq!(
+        squirrel_target("--processStart=Teams.exe").as_deref(),
+        Some("teams.exe")
+    );
+    assert_eq!(squirrel_target("--other x"), None);
+    // An ordinary pin still matches only its own exe.
+    let explorer = Pin {
+        exe: r"C:\WINDOWS\explorer.exe".into(),
+        ..Default::default()
+    };
+    assert!(pin_runs(&explorer, r"c:\windows\explorer.exe"));
+    assert!(!pin_runs(&explorer, r"c:\windows\system32\notepad.exe"));
+}
+
+#[test]
+fn magnification_setting_is_clamped() {
+    let mut dock = Dock::default();
+    dock.set_magnification(9.0);
+    assert_eq!(dock.magnification, 2.5);
+    dock.set_magnification(f32::NAN);
+    assert_eq!(dock.magnification, 1.0);
+}
+
+// ---- Dragging (2.5) ----

@@ -1,0 +1,304 @@
+//! Frames and the window: when to draw (`request_frame`), drawing one (`render_frame`),
+//! the clickable region, the window's size and place on screen, the clock and widget ticks.
+
+use super::*;
+
+/// Reserve the bottom strip (bar + gap above and below) and place our window over it.
+///
+/// The window is deliberately bigger than the strip we reserve (1.9 spike, option "one tall
+/// window"): full monitor width, and `HEADROOM` taller than the bar, so magnified icons can
+/// grow up and out without being cut off. Only the strip is reserved — the AppBar API takes
+/// whatever rectangle we give it, regardless of our window's real size — so maximized windows
+/// still stop at the strip. The extra area is transparent, and the window region (set in
+/// `update_region`, after each frame) makes it click-through.
+///
+/// A fixed-size window also means opening/closing apps never resizes the GPU surface.
+/// Returns the window size in physical pixels, and whether its placement changed.
+pub(super) fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
+    let scale = |v: f32| (v * dpi as f32 / 96.0).round() as i32;
+    let bar_height = scale(dock::BAR_HEIGHT);
+    let gap = scale(GAP as f32);
+
+    let strip = appbar::reserve_bottom(hwnd, bar_height + 2 * gap);
+    let bar_bottom = strip.bottom - gap;
+    let height = bar_height + scale(dock::HEADROOM);
+    let (x, y, width) = (strip.left, bar_bottom - height, strip.right - strip.left);
+    let moved = LAST_PLACEMENT.replace((x, y, width, height, dpi)) != (x, y, width, height, dpi);
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )?;
+    }
+    if moved {
+        LAST_REGION.set(None); // force the region to be re-set
+    }
+    // The guard fills the gap under the bar, full width, down to the screen edge.
+    edge_guard::place(RECT {
+        top: bar_bottom,
+        ..strip
+    });
+    // Show-desktop sliver in the bottom-right corner, the strip's full height (placed after
+    // the guard, so it's on top of it).
+    corner::place(RECT {
+        left: strip.right - scale(corner::WIDTH),
+        ..strip
+    });
+    Ok((width, height, moved))
+}
+
+/// Re-run layout after something changed (taskbar moved, resolution or scaling changed,
+/// apps opened/closed). If the bar's placement changed, resize the surface and redraw.
+/// Returns whether it did.
+///
+/// The no-change check matters: Explorer sends a burst of ABN_POSCHANGED while the taskbar
+/// animates (e.g. right after we switch on auto-hide), and redrawing for each one showed up
+/// as idle CPU.
+pub(super) fn relayout(hwnd: HWND, dpi: u32) -> bool {
+    if IN_LAYOUT.get() {
+        return false;
+    }
+    IN_LAYOUT.set(true);
+    let redrawn = match layout(hwnd, dpi) {
+        Ok((_, _, false)) => false, // same place, same size: nothing to do
+        Ok((width, height, true)) => {
+            // Borrow the renderer only after layout is done (it can trigger nested messages).
+            // If it's busy (we were re-entered mid-paint), forget the placement and retry
+            // once the paint is over.
+            let resized = RENDERER.with(|r| {
+                let Ok(mut r) = r.try_borrow_mut() else {
+                    return false;
+                };
+                if let Some(renderer) = r.as_mut()
+                    && let Err(e) = renderer.resize(width as u32, height as u32, dpi as f32)
+                {
+                    eprintln!("resize failed: {e}");
+                }
+                true
+            });
+            if resized {
+                request_frame();
+            } else {
+                LAST_PLACEMENT.set((0, 0, 0, 0, 0));
+                unsafe {
+                    let _ = PostMessageW(Some(hwnd), RELAYOUT_LATER_MSG, WPARAM(0), LPARAM(0));
+                }
+            }
+            resized
+        }
+        Err(e) => {
+            eprintln!("layout failed: {e}");
+            false
+        }
+    };
+    IN_LAYOUT.set(false);
+    redrawn
+}
+
+/// Something visible changed: draw a frame at the next screen refresh. (Cheap — just a flag;
+/// many changes in one go still cost one frame. Safe to call from anywhere, even re-entrantly.)
+pub(super) fn request_frame() {
+    NEEDS_FRAME.set(true);
+}
+
+/// Advance animations and draw one frame. Called only from the message loop, so nothing else
+/// is borrowed here (painting may still re-enter `wndproc` via icon loading — those handlers
+/// use `try_borrow` and treat "busy" as "skip").
+pub(super) fn render_frame() {
+    let now = Instant::now();
+    // Time since the previous frame, while animating. After idle there's no previous frame
+    // worth measuring from, so assume one 60 Hz frame. Capped so a hiccup (or waking from
+    // sleep) doesn't fling animations forward.
+    let dt = match LAST_FRAME.get() {
+        Some(last) if ANIMATING.get() => (now - last).as_secs_f32().min(1.0 / 30.0),
+        _ => 1.0 / 60.0,
+    };
+    LAST_FRAME.set(Some(now));
+    NEEDS_FRAME.set(false);
+
+    let drawn = RENDERER.with(|r| {
+        let mut r = r.try_borrow_mut().ok()?;
+        let renderer = r.as_mut()?;
+        DOCK.with(|d| {
+            let mut dock = d.try_borrow_mut().ok()?;
+            dock.set_surface(renderer.size());
+            let mut moving = profile::timed("tick", || dock.tick(dt));
+            moving |= look::tick(dt); // fading from one look to another
+            STATUS.with(|s| {
+                let mut status = s.try_borrow_mut().ok()?;
+                status.set_surface(renderer.size());
+                moving |= profile::timed("tick", || status.tick(dt));
+                // The region clips drawing too, so set it *before* this frame goes on screen:
+                // otherwise a growing icon would be cut off for one frame.
+                profile::timed("region", || update_region(&dock, &status));
+                // The blur under the bar and the island (Acrylic / Mica), in step with them.
+                let shapes = [Some(dock.bar_rect()), Some(status.rect())];
+                let style = look::style();
+                let (blur, opacity) = (style.blur, style.blur_opacity);
+                let placed = profile::timed("backdrops", || {
+                    renderer.set_backdrops(blur, opacity, shapes, dock::BAR_RADIUS)
+                });
+                if let Err(e) = placed {
+                    eprintln!("backdrop failed: {e}");
+                }
+                Some(())
+            })?;
+            // "draw" = paint + EndDraw (Direct2D sends the work to the GPU) + Present.
+            let drawn = profile::timed("draw", || {
+                renderer.draw_with(|dc, _| {
+                    profile::timed("paint", || {
+                        dock.paint(dc)?;
+                        STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))
+                    })
+                })
+            });
+            update_ghost(&dock);
+            Some((drawn, moving, dock.ghost_view().is_some()))
+        })
+    });
+    // The lifted icon has landed / poofed: close the drag window (outside the dock borrow —
+    // destroying a window sends messages).
+    if let Some((_, _, false)) = drawn {
+        GHOST.with(|g| g.try_borrow_mut().map(|mut g| g.take()).ok());
+    }
+    let drawn = drawn.map(|(result, moving, _)| (result, moving));
+    match drawn {
+        Some((Ok(()), moving)) => {
+            profile::end_frame();
+            let was = ANIMATING.replace(moving);
+            if cfg!(debug_assertions) {
+                count_frame(was, moving, now);
+            }
+        }
+        Some((Err(e), _)) => eprintln!("draw failed: {e}"),
+        None => request_frame(), // busy (re-entered): try again next frame
+    }
+}
+
+/// Debug builds: print how many frames each burst of animation took, to prove the loop goes
+/// idle again (no message = no frames).
+pub(super) fn count_frame(was_animating: bool, animating: bool, now: Instant) {
+    let (mut frames, mut start) = BURST.get();
+    if !was_animating {
+        (frames, start) = (0, Some(now));
+    }
+    frames += 1;
+    if !animating && frames > 1 {
+        let ms = start.map_or(0, |s| now.duration_since(s).as_millis());
+        eprintln!("anim: {frames} frames in {ms} ms, now idle");
+    }
+    BURST.set((frames, start));
+}
+
+/// Make only the dock's "hot" part (see `Dock::hot_rect`) take mouse input; the rest of our
+/// tall window lets clicks through to whatever is behind it.
+///
+/// A window region is a shape Windows uses for hit-testing — and it also clips what
+/// DirectComposition shows of us. Regions are in physical pixels relative to the window. Once
+/// set, Windows owns the region object (we must not delete it). Setting one costs ~1.3 ms, so
+/// we skip it when nothing changed (most frames).
+pub(super) fn update_region(dock: &Dock, status: &status::Status) {
+    let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    // Round outwards, so the region never clips the antialiased edge of what we draw.
+    let physical = |r: D2D_RECT_F| RECT {
+        left: (r.left * scale).floor() as i32,
+        top: (r.top * scale).floor() as i32,
+        right: (r.right * scale).ceil() as i32,
+        bottom: (r.bottom * scale).ceil() as i32,
+    };
+    // The dock and the status island (3.2): two rectangles, joined.
+    let rects = (physical(dock.hot_rect()), physical(status.rect()));
+    if LAST_REGION.replace(Some(rects)) == Some(rects) {
+        return;
+    }
+    let started = Instant::now();
+    unsafe {
+        let (a, b) = rects;
+        let region = CreateRectRgn(a.left, a.top, a.right, a.bottom);
+        let island = CreateRectRgn(b.left, b.top, b.right, b.bottom);
+        CombineRgn(Some(region), Some(region), Some(island), RGN_OR);
+        let _ = DeleteObject(island.into()); // copied into `region`; ours to free
+        // `false` = don't repaint: DirectComposition draws us, not WM_PAINT.
+        SetWindowRgn(hwnd, Some(region), false);
+    }
+    if cfg!(debug_assertions) && std::env::var_os("KIRADOCK_LOG_REGION").is_some() {
+        eprintln!("region: {rects:?} in {:?}", started.elapsed());
+    }
+}
+
+/// Re-read network / volume / battery and redraw the island if they changed.
+pub(super) fn refresh_quick() {
+    let state = QUICK.with(|q| Some(q.try_borrow_mut().ok()?.as_mut()?.read()));
+    let changed = state.is_some_and(|state| {
+        STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.set_quick(state)))
+    });
+    if cfg!(debug_assertions) {
+        eprintln!("{} quick: {state:?} changed {changed}", log_time());
+    }
+    if changed {
+        request_frame();
+    }
+}
+
+/// Widgets (4.2): update the ones that are due, redraw if one changed what it shows, and set
+/// the timer for the next. One timer for all widgets — the dock sleeps in between.
+///
+/// Paused while a fullscreen app hides the dock (no timer at all; the dock calls this again
+/// when it comes back). No widgets = no timer either.
+pub(super) fn tick_widgets(hwnd: HWND) {
+    if FULLSCREEN.get() {
+        unsafe {
+            let _ = KillTimer(Some(hwnd), WIDGET_TIMER);
+        }
+        return;
+    }
+    let now = Instant::now();
+    let Some((changed, next)) = DOCK.with(|d| Some(d.try_borrow_mut().ok()?.update_widgets(now)))
+    else {
+        // The dock is busy (we were re-entered mid-paint): try again in a moment.
+        unsafe { SetTimer(Some(hwnd), WIDGET_TIMER, 50, None) };
+        return;
+    };
+    if changed {
+        request_frame();
+    }
+    unsafe {
+        match next {
+            Some(next) => {
+                // Round up, so we never wake just before it's due.
+                let ms = next
+                    .saturating_duration_since(now)
+                    .as_micros()
+                    .div_ceil(1000) as u32;
+                SetCoalescableTimer(
+                    Some(hwnd),
+                    WIDGET_TIMER,
+                    ms.max(USER_TIMER_MINIMUM),
+                    None,
+                    WIDGET_TOLERANCE_MS,
+                );
+            }
+            None => {
+                let _ = KillTimer(Some(hwnd), WIDGET_TIMER);
+            }
+        }
+    }
+}
+
+/// Clock: re-read the time (redraw if the text changed) and wake again just after the next
+/// minute turns. Also called when the time, the locale or the power state changed.
+pub(super) fn tick_clock(hwnd: HWND) {
+    let changed = STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.refresh()));
+    if changed {
+        request_frame();
+    }
+    unsafe {
+        SetTimer(Some(hwnd), CLOCK_TIMER, status::ms_to_next_minute(), None);
+    }
+}

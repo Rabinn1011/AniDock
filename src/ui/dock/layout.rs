@@ -1,0 +1,285 @@
+//! Where everything goes: the rest layout, magnification, dividers between sections, and
+//! hit-testing / the window region.
+
+use super::*;
+
+/// How strongly an icon `d` px from the pointer is magnified: 1 right under it, fading to
+/// exactly 0 at `MAGNIFY_REACH`. A raised cosine ("bell"): flat at the top, so the hovered
+/// icon doesn't twitch with small mouse moves, and smooth at the edge, so far icons don't
+/// pop when they start to grow.
+pub(super) fn falloff(d: f32) -> f32 {
+    let t = (d.abs() / MAGNIFY_REACH).min(1.0);
+    0.5 + 0.5 * (std::f32::consts::PI * t).cos()
+}
+
+impl Dock {
+    /// Compute the shown (magnified) layout from the rest layout and the pointer.
+    pub(super) fn place(&mut self) {
+        self.place_dividers();
+        // Rest layout: each tile takes `presence` of a full slot (its width + spacing), so the
+        // bar width follows tiles growing in and shrinking out. Plus one slot for the Start
+        // button (an empty dock is just that), and the dividers' extra room.
+        let tiles: f32 = self
+            .tiles
+            .iter()
+            .map(|t| t.presence() * (t.width() + SPACING))
+            .sum();
+        let dividers: f32 = self.dividers.iter().map(|&(_, w)| w).sum::<f32>() * DIVIDER;
+        self.rest_width = SIDE_PAD * 2.0 + SLOT + tiles - SPACING + SEARCH_W + SPACING + dividers;
+
+        // Growth of an icon right under the pointer, e.g. 0.75 at 1.75× with the effect fully on.
+        let growth = (self.magnification - 1.0) * self.magnify.value();
+        let pointer = self.pointer - self.bar_origin().0; // window → bar coordinates
+        self.shown.clear(); // keeps the Vec's memory
+        let mut extra = 0.0; // how much the icons so far have grown in total
+        // The Start button: first slot, magnifies like any icon.
+        let size = ICON * (1.0 + growth * falloff(SIDE_PAD + ICON / 2.0 - pointer));
+        self.start.left = SIDE_PAD;
+        self.start.size = size;
+        extra += size - ICON;
+        // The Search pill: doesn't grow, just moves over as Start does.
+        self.search_left = SIDE_PAD + SLOT + extra;
+        let mut rest_left = FIRST_APP_LEFT; // where this icon sits unmagnified
+        let mut dividers = self.dividers.iter().peekable();
+        for (i, g) in self.tiles.iter_mut().enumerate() {
+            // A divider before this icon: its room comes first.
+            if let Some(&(_, weight)) = dividers.next_if(|&&(at, _)| at == i) {
+                rest_left += weight * DIVIDER;
+            }
+            g.rest_left = rest_left;
+            let base = g.width() * g.presence();
+            // An icon sliding to a new place (`shift`) magnifies by where it's drawn. Widgets
+            // keep their size (user, 4.2) and just move over as icons before them grow.
+            let center = rest_left + g.shift.value() + base / 2.0;
+            let size = if g.widget.is_some() {
+                base
+            } else {
+                base * (1.0 + growth * falloff(center - pointer))
+            };
+            // Every icon to the left grew by its share: shift right by all of that.
+            self.shown.push(Place {
+                left: rest_left + g.shift.value() + extra,
+                size,
+                lift: g.lift(),
+                pop: g.pop.value().max(0.0),
+            });
+            extra += size - base;
+            rest_left += g.presence() * (g.width() + SPACING);
+        }
+        // Then shift everything back by half the total, so the dock grows equally on both
+        // sides and stays centred. With the pointer mid-dock, the icons left and right of it
+        // grew by the same amount, so the one under the pointer ends up exactly where it was.
+        self.start.left -= extra / 2.0;
+        self.search_left -= extra / 2.0;
+        for p in &mut self.shown {
+            p.left -= extra / 2.0;
+        }
+        self.spread = extra;
+    }
+
+    /// Where the dividers go (4.1): one where the icons of one section end and the next
+    /// section's begin. Each comes and goes smoothly with the icons around it: it's as present
+    /// as the *less* present of (its section's most present icon) and (the most present icon
+    /// anywhere before it). So when a section's last icon shrinks away, the divider shrinks
+    /// with it — and a section's own icons coming and going don't touch it while one stays.
+    /// Empty sections have no icons, so they take no room and get no divider.
+    pub(super) fn place_dividers(&mut self) {
+        self.dividers.clear();
+        let mut before = 0.0f32; // most present icon so far, in earlier sections
+        let mut i = 0;
+        while i < self.tiles.len() {
+            // One run: this icon and the ones after it in the same section.
+            let section = self.tiles[i].section;
+            let mut end = i;
+            let mut most = 0.0f32;
+            while end < self.tiles.len() && self.tiles[end].section == section {
+                most = most.max(self.tiles[end].presence());
+                end += 1;
+            }
+            let weight = most.min(before);
+            if weight > 0.0 {
+                self.dividers.push((i, weight));
+            }
+            before = before.max(most);
+            i = end;
+        }
+    }
+
+    /// Top-left corner of the bar inside the surface (logical px): bottom-centre.
+    pub(super) fn bar_origin(&self) -> (f32, f32) {
+        let (w, h) = self.surface;
+        (((w - self.rest_width) / 2.0).round(), h - BAR_HEIGHT)
+    }
+
+    /// Which icon is at `x` (logical pixels from the window's left edge), as currently shown
+    /// (magnified)? Each icon owns the space halfway to its neighbours, so there are no dead
+    /// gaps between icons. Icons on their way out can't be clicked.
+    pub fn hit_test(&self, x: f32) -> Option<usize> {
+        let x = x - self.bar_origin().0;
+        self.shown.iter().zip(&self.tiles).position(|(p, g)| {
+            !g.leaving && x >= p.left - SPACING / 2.0 && x < p.left + p.size + SPACING / 2.0
+        })
+    }
+
+    /// Is `x` (window coordinates) on the Start button? It owns the space halfway to the first
+    /// icon, like the icons do.
+    pub fn start_hit(&self, x: f32) -> bool {
+        let x = x - self.bar_origin().0;
+        let s = &self.start;
+        x >= s.left - SPACING / 2.0 && x < s.left + s.size + SPACING / 2.0
+    }
+
+    /// Is `x` (window coordinates) on the Search pill?
+    pub fn search_hit(&self, x: f32) -> bool {
+        let x = x - self.bar_origin().0;
+        x >= self.search_left - SPACING / 2.0 && x < self.search_left + SEARCH_W + SPACING / 2.0
+    }
+
+    /// The part of the window that takes the mouse (logical px). Everything else is
+    /// click-through — and, because the window region also clips drawing, invisible (app/frame.rs
+    /// turns this into the window region).
+    ///
+    /// At rest that's just the bar. While magnifying, it's the biggest the magnified dock can
+    /// get (see `max_growth`): fixed while the mouse moves, so the region changes twice per
+    /// hover (in, and out once the shrink finishes) instead of every frame — setting a
+    /// region costs ~1.3 ms, too much at 60 frames a second. While hovering, the thin band
+    /// above the bar belongs to the dock, so drifting above a shorter icon doesn't drop out.
+    ///
+    /// A launch bounce lifts icons too, so while one bounces the rect also reaches that high
+    /// (again changing only when the bounce starts and ends).
+    ///
+    /// While dragging (and until the icons have stopped sliding), the whole window: icons
+    /// sliding past each other can momentarily need more room than the bound above allows,
+    /// and the mouse is captured anyway.
+    pub fn hot_rect(&self) -> D2D_RECT_F {
+        self.hot_rect_inner()
+    }
+
+    /// The bar as drawn by the last `paint` (surface coordinates, logical px), widened by the
+    /// magnified icons — where the renderer puts the blur (3.7).
+    pub fn bar_rect(&self) -> D2D_RECT_F {
+        let (ox, oy) = self.bar_origin();
+        let half_spread = self.spread / 2.0;
+        D2D_RECT_F {
+            left: ox - half_spread,
+            top: oy,
+            right: ox + self.rest_width + half_spread,
+            bottom: oy + BAR_HEIGHT,
+        }
+    }
+
+    pub(super) fn hot_rect_inner(&self) -> D2D_RECT_F {
+        let busy = self.drag.is_some()
+            || self.drag_icon.is_some()
+            || self.tiles.iter().any(|g| g.shift.is_moving());
+        if busy {
+            return D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: self.surface.0,
+                bottom: self.surface.1,
+            };
+        }
+        let (ox, oy) = self.bar_origin();
+        let magnifying = self.magnify.value() > 0.0 || self.magnify.target() > 0.0;
+        let (spread, scale) = if magnifying {
+            (self.max_spread(), self.magnification)
+        } else {
+            (0.0, 1.0)
+        };
+        let lift = if self.tiles.iter().any(|g| g.bounce.is_some()) {
+            BOUNCE_HEIGHT
+        } else {
+            0.0
+        };
+        // An icon popping in overshoots its size for a moment.
+        let pop = self.tiles.iter().map(|g| g.pop.value()).fold(1.0, f32::max);
+        // Tallest icon top above the bar's top edge (icons grow up from their bottom).
+        let rise = (ICON * scale * pop + lift - (ICON_TOP + ICON)).max(0.0);
+        D2D_RECT_F {
+            left: ox - spread / 2.0,
+            top: oy - rise,
+            right: ox + self.rest_width + spread / 2.0,
+            bottom: oy + BAR_HEIGHT,
+        }
+    }
+
+    /// The most extra width the magnified dock can need.
+    ///
+    /// Each icon grows by `ICON × (magnification − 1) × falloff`, and the falloffs of all
+    /// icons add up to at most `MAGNIFY_REACH / slot` (= 2.5). That's exact, not a guess:
+    /// the bell is a raised cosine 5 slots wide, and 5 evenly spaced samples of a full cosine
+    /// period sum to 0 — so mid-dock the total is the same wherever the pointer is; near the
+    /// ends some samples fall outside the dock and it's less. (A unit test checks this.)
+    /// Icons that are only partly present grow less, so they stay inside it too.
+    pub(super) fn max_spread(&self) -> f32 {
+        ICON * (self.magnification - 1.0) * MAGNIFY_REACH / (ICON + SPACING)
+    }
+
+    /// Where the icon of `app_id` is drawn right now: centre (window coordinates) and size.
+    pub(super) fn slot_center(&self, app_id: &str) -> Option<(f32, f32, f32)> {
+        let i = self
+            .tiles
+            .iter()
+            .position(|g| g.app_id == app_id && !g.leaving)?;
+        let (ox, oy) = self.bar_origin();
+        let (l, t, r, b) = self.shown.get(i)?.drawn();
+        Some((ox + (l + r) / 2.0, oy + (t + b) / 2.0, r - l))
+    }
+
+    /// The mouse moved over the dock (`x` = logical px from the window's left edge) or left
+    /// it (`None`). Returns true if that needs a redraw.
+    pub fn set_pointer(&mut self, x: Option<f32>) -> bool {
+        let magnifying = self.magnification > 1.0;
+        let mut changed = false;
+        self.inside = x.is_some();
+        if let Some(x) = x {
+            // Magnification and the hover trail both follow every move.
+            changed |= (magnifying || self.trail) && x != self.pointer;
+            self.pointer = x;
+        }
+        let amount = if magnifying && x.is_some() { 1.0 } else { 0.0 };
+        if self.magnify.target() != amount {
+            self.magnify.set_target(amount);
+            changed = true;
+        }
+        // The Search pill doesn't magnify, so it always lights up when hovered.
+        let target = if x.is_some_and(|x| self.search_hit(x)) {
+            1.0
+        } else {
+            0.0
+        };
+        if self.search_hover.target() != target {
+            self.search_hover.set_target(target);
+            changed = true;
+        }
+        let hovered = x.and_then(|x| self.hit_test(x));
+        if magnifying {
+            // The growing icon is the hover feedback; the highlight (and its fade frames)
+            // is only for magnification = off — except on widgets, which don't grow (like
+            // the Search pill).
+            let widget = hovered.filter(|&i| self.tiles[i].widget.is_some());
+            return changed | self.set_hovered(widget);
+        }
+        let on_start = x.is_some_and(|x| self.start_hit(x));
+        let target = if on_start { 1.0 } else { 0.0 };
+        if self.start_hover.target() != target {
+            self.start_hover.set_target(target);
+            changed = true;
+        }
+        // `|` (not `||`): always update the hover state, even if we already know to redraw.
+        changed | self.set_hovered(hovered)
+    }
+
+    /// Set the hovered icon. Returns true if that changed (so the bar needs a repaint).
+    pub(super) fn set_hovered(&mut self, hovered: Option<usize>) -> bool {
+        if std::mem::replace(&mut self.hovered, hovered) == hovered {
+            return false;
+        }
+        for (i, g) in self.tiles.iter_mut().enumerate() {
+            g.hover
+                .set_target(if hovered == Some(i) { 1.0 } else { 0.0 });
+        }
+        true
+    }
+}

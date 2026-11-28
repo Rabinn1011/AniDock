@@ -1,0 +1,398 @@
+//! Drawing the status island: clock, Wi-Fi / Ethernet, speaker, battery, tray chevron.
+
+use super::*;
+
+impl Status {
+    pub fn paint(&self, dc: &ID2D1DeviceContext) -> Result<()> {
+        if self.lines.is_empty() {
+            return Ok(());
+        }
+        let r = self.rect();
+        let mid = r.top + BAR_HEIGHT / 2.0;
+        unsafe {
+            let brush = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 1.0), None)?;
+            // Same look as the dock's bar (theme engine comes in 6.1).
+            let inset = 0.5;
+            let island = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: r.left + inset,
+                    top: r.top + inset,
+                    right: r.right - inset,
+                    bottom: r.bottom - inset,
+                },
+                radiusX: 18.0,
+                radiusY: 18.0,
+            };
+            let look = crate::render::look::style();
+            brush.SetColor(&look.fill);
+            dc.FillRoundedRectangle(&island, &brush);
+            brush.SetColor(&look.outline);
+            dc.DrawRoundedRectangle(&island, &brush, 1.0, None);
+
+            // Hover-trail dust: on the island, behind the highlights and icons (as on the dock).
+            self.puffs.paint(dc, &brush);
+
+            // Hover highlights, one per part, inset from the island's edge.
+            let (tray_end, split) = (self.tray_end(), self.split());
+            let parts = [
+                (r.left + 5.0, tray_end),
+                (tray_end, split),
+                (split, r.right - 5.0),
+            ];
+            for ((left, right), tween) in parts.into_iter().zip(&self.hover) {
+                let hover = tween.value();
+                if hover > 0.0 {
+                    brush.SetColor(&rgba(0xFFFFFF, 0.09 * hover));
+                    let highlight = D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left,
+                            top: r.top + 6.0,
+                            right,
+                            bottom: r.bottom - 6.0,
+                        },
+                        radiusX: 13.0,
+                        radiusY: 13.0,
+                    };
+                    dc.FillRoundedRectangle(&highlight, &brush);
+                }
+            }
+
+            // The tray's `^`.
+            brush.SetColor(&rgba(INK.0, INK.1));
+            let cx = r.left + PAD + CHEVRON_W / 2.0;
+            dc.DrawLine(
+                point(cx - 4.5, mid + 2.5),
+                point(cx, mid - 2.5),
+                &brush,
+                1.5,
+                None,
+            );
+            dc.DrawLine(
+                point(cx, mid - 2.5),
+                point(cx + 4.5, mid + 2.5),
+                &brush,
+                1.5,
+                None,
+            );
+
+            // Quick group, left to right.
+            let factory = dc.GetFactory()?;
+            let mut x = r.left + PAD + CHEVRON_W + ICON_GAP;
+            draw_net(dc, &factory, &brush, self.quick.net, x + ICON / 2.0, mid)?;
+            x += ICON;
+            if let Some((level, muted)) = self.quick.volume {
+                x += ICON_GAP;
+                draw_speaker(dc, &factory, &brush, level, muted, x + ICON / 2.0, mid)?;
+                x += ICON;
+            }
+            if let Some(battery) = self.quick.battery {
+                x += ICON_GAP;
+                draw_battery(dc, &factory, &brush, battery, x, mid)?;
+                x += BATTERY_W;
+                if let Some((layout, _)) = &self.battery_text {
+                    // The percentage turns amber / red with the battery when it's low.
+                    let (c, a) = match battery_colour(battery) {
+                        RED => RED,
+                        AMBER => AMBER,
+                        _ => INK,
+                    };
+                    brush.SetColor(&rgba(c, a));
+                    let origin = Vector2 {
+                        X: x + TEXT_GAP,
+                        Y: mid - LINE / 2.0,
+                    };
+                    dc.DrawTextLayout(origin, layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                }
+            }
+
+            // Clock: two lines, right-aligned like Windows 11's, centred vertically.
+            brush.SetColor(&rgba(INK.0, INK.1));
+            let top = r.top + (BAR_HEIGHT - LINE * self.lines.len() as f32) / 2.0;
+            for (i, (layout, width)) in self.lines.iter().enumerate() {
+                let origin = Vector2 {
+                    X: r.right - PAD - width,
+                    Y: top + i as f32 * LINE,
+                };
+                dc.DrawTextLayout(origin, layout, &brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn point(x: f32, y: f32) -> Vector2 {
+    Vector2 { X: x, Y: y }
+}
+
+/// A pie slice ("fan") from `apex`, radius `r`, between two angles (degrees; 0 = right,
+/// −90 = up). Filled.
+pub(super) fn fan(
+    factory: &ID2D1Factory,
+    apex: Vector2,
+    r: f32,
+    from: f32,
+    to: f32,
+) -> Result<ID2D1PathGeometry> {
+    let at = |deg: f32| {
+        let (sin, cos) = deg.to_radians().sin_cos();
+        point(apex.X + r * cos, apex.Y + r * sin)
+    };
+    unsafe {
+        let geometry = factory.CreatePathGeometry()?;
+        let sink = geometry.Open()?;
+        sink.BeginFigure(apex, D2D1_FIGURE_BEGIN_FILLED);
+        sink.AddLine(at(from));
+        sink.AddArc(&D2D1_ARC_SEGMENT {
+            point: at(to),
+            size: D2D_SIZE_F {
+                width: r,
+                height: r,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            arcSize: D2D1_ARC_SIZE_SMALL,
+        });
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        Ok(geometry)
+    }
+}
+
+/// An open arc around `center` (for the speaker's sound waves). Stroked.
+pub(super) fn arc(
+    factory: &ID2D1Factory,
+    center: Vector2,
+    r: f32,
+    from: f32,
+    to: f32,
+) -> Result<ID2D1PathGeometry> {
+    let at = |deg: f32| {
+        let (sin, cos) = deg.to_radians().sin_cos();
+        point(center.X + r * cos, center.Y + r * sin)
+    };
+    unsafe {
+        let geometry = factory.CreatePathGeometry()?;
+        let sink = geometry.Open()?;
+        sink.BeginFigure(at(from), D2D1_FIGURE_BEGIN_HOLLOW);
+        sink.AddArc(&D2D1_ARC_SEGMENT {
+            point: at(to),
+            size: D2D_SIZE_F {
+                width: r,
+                height: r,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            arcSize: D2D1_ARC_SIZE_SMALL,
+        });
+        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+        sink.Close()?;
+        Ok(geometry)
+    }
+}
+
+/// A small "×" centred on (x, y), for "not connected" / "muted".
+pub(super) fn cross(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    x: f32,
+    y: f32,
+    size: f32,
+) {
+    unsafe {
+        dc.DrawLine(
+            point(x - size, y - size),
+            point(x + size, y + size),
+            brush,
+            1.4,
+            None,
+        );
+        dc.DrawLine(
+            point(x - size, y + size),
+            point(x + size, y - size),
+            brush,
+            1.4,
+            None,
+        );
+    }
+}
+
+/// Wi-Fi: a fan whose lit part grows with the signal (4 steps); Ethernet: a small screen with
+/// a cable; nothing: an unlit fan with a cross.
+pub(super) fn draw_net(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory,
+    brush: &ID2D1SolidColorBrush,
+    net: Net,
+    cx: f32,
+    cy: f32,
+) -> Result<()> {
+    unsafe {
+        if net == Net::Ethernet {
+            brush.SetColor(&rgba(INK.0, INK.1));
+            let screen = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: cx - 7.0,
+                    top: cy - 6.0,
+                    right: cx + 7.0,
+                    bottom: cy + 3.0,
+                },
+                radiusX: 1.5,
+                radiusY: 1.5,
+            };
+            dc.DrawRoundedRectangle(&screen, brush, 1.4, None);
+            dc.DrawLine(point(cx, cy + 3.0), point(cx, cy + 6.5), brush, 1.4, None);
+            dc.DrawLine(
+                point(cx - 3.5, cy + 6.5),
+                point(cx + 3.5, cy + 6.5),
+                brush,
+                1.4,
+                None,
+            );
+            return Ok(());
+        }
+        let apex = point(cx, cy + 6.0);
+        let full = 11.0;
+        brush.SetColor(&rgba(DIM.0, DIM.1));
+        dc.FillGeometry(&fan(factory, apex, full, -135.0, -45.0)?, brush, None);
+        match net {
+            Net::Wifi(bars) => {
+                // 4 steps, like the bars Windows shows.
+                let steps = bars.clamp(1, 4) as f32;
+                brush.SetColor(&rgba(INK.0, INK.1));
+                let lit = fan(factory, apex, full * steps / 4.0, -135.0, -45.0)?;
+                dc.FillGeometry(&lit, brush, None);
+            }
+            _ => {
+                // Not connected: the cross in red, so it stands out from a working network.
+                brush.SetColor(&rgba(RED.0, RED.1));
+                cross(dc, brush, cx + 5.0, cy + 3.5, 2.5);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Speaker with 0–3 sound waves by volume, or a cross when muted / at zero.
+pub(super) fn draw_speaker(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory,
+    brush: &ID2D1SolidColorBrush,
+    level: f32,
+    muted: bool,
+    cx: f32,
+    cy: f32,
+) -> Result<()> {
+    unsafe {
+        brush.SetColor(&rgba(INK.0, INK.1));
+        let left = cx - 7.0;
+        let geometry = factory.CreatePathGeometry()?;
+        let sink = geometry.Open()?;
+        sink.BeginFigure(point(left, cy - 2.5), D2D1_FIGURE_BEGIN_FILLED);
+        for p in [
+            (left + 3.0, cy - 2.5),
+            (left + 7.0, cy - 6.0),
+            (left + 7.0, cy + 6.0),
+            (left + 3.0, cy + 2.5),
+            (left, cy + 2.5),
+        ] {
+            sink.AddLine(point(p.0, p.1));
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        dc.FillGeometry(&geometry, brush, None);
+
+        if muted || level <= 0.0 {
+            cross(dc, brush, cx + 4.0, cy, 2.5);
+            return Ok(());
+        }
+        let waves = (level * 3.0).ceil().clamp(1.0, 3.0) as usize;
+        let center = point(left + 7.0, cy);
+        for (i, r) in [3.0, 5.5, 8.0].into_iter().enumerate() {
+            let lit = i < waves;
+            let (c, a) = if lit { INK } else { DIM };
+            brush.SetColor(&rgba(c, a));
+            dc.DrawGeometry(&arc(factory, center, r, -50.0, 50.0)?, brush, 1.4, None);
+        }
+    }
+    Ok(())
+}
+
+/// The battery's fill colour: green while plugged in, red at 10 % or less, amber at 20 % or
+/// less (on battery), white otherwise.
+pub(super) fn battery_colour(battery: quick::Battery) -> (u32, f32) {
+    match battery.percent {
+        _ if battery.plugged => GREEN,
+        0..=10 => RED,
+        11..=20 => AMBER,
+        _ => INK,
+    }
+}
+
+/// Battery outline with a fill for the charge (coloured by `battery_colour`) and a lightning
+/// bolt while plugged in. `left` = its left edge.
+pub(super) fn draw_battery(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory,
+    brush: &ID2D1SolidColorBrush,
+    battery: quick::Battery,
+    left: f32,
+    cy: f32,
+) -> Result<()> {
+    let body_w = BATTERY_W - 2.5;
+    unsafe {
+        brush.SetColor(&rgba(INK.0, INK.1));
+        let body = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left,
+                top: cy - 4.5,
+                right: left + body_w,
+                bottom: cy + 4.5,
+            },
+            radiusX: 2.0,
+            radiusY: 2.0,
+        };
+        dc.DrawRoundedRectangle(&body, brush, 1.2, None);
+        let nub = D2D_RECT_F {
+            left: left + body_w + 0.8,
+            top: cy - 2.0,
+            right: left + BATTERY_W,
+            bottom: cy + 2.0,
+        };
+        dc.FillRectangle(&nub, brush);
+
+        let (c, a) = battery_colour(battery);
+        brush.SetColor(&rgba(c, a));
+        let inner = body_w - 4.0;
+        let fill = D2D_RECT_F {
+            left: left + 2.0,
+            top: cy - 2.5,
+            right: left + 2.0 + inner * (battery.percent as f32 / 100.0).max(0.06),
+            bottom: cy + 2.5,
+        };
+        dc.FillRectangle(&fill, brush);
+
+        if battery.plugged {
+            // A bolt in the bar's colour with a light edge: readable over fill and empty.
+            let bx = left + body_w / 2.0;
+            let geometry = factory.CreatePathGeometry()?;
+            let sink = geometry.Open()?;
+            sink.BeginFigure(point(bx + 1.2, cy - 6.0), D2D1_FIGURE_BEGIN_FILLED);
+            for p in [
+                (bx - 3.0, cy + 0.8),
+                (bx - 0.3, cy + 0.8),
+                (bx - 1.2, cy + 6.0),
+                (bx + 3.0, cy - 0.8),
+                (bx + 0.3, cy - 0.8),
+            ] {
+                sink.AddLine(point(p.0, p.1));
+            }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            sink.Close()?;
+            brush.SetColor(&rgba(0x1E1E2A, 1.0));
+            dc.FillGeometry(&geometry, brush, None);
+            brush.SetColor(&rgba(INK.0, INK.1));
+            dc.DrawGeometry(&geometry, brush, 0.9, None);
+        }
+    }
+    Ok(())
+}

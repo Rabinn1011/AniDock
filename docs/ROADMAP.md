@@ -93,12 +93,17 @@ Repo stays **private** until this milestone is done.
 - ☐ P.5 Release build + GitHub Release; flip repo to public
 
 ## Phase 4 — Sections & widget framework
-- ☐ 4.1 Layout model: dock → sections → items (apps or widgets), stored in config
-- ☐ 4.2 `Widget` trait: update cadence, measure, draw, click; shared low-rate scheduler
-- ☐ 4.3 Section headers/dividers; collapse/expand a section
-- ☐ 4.4 Add/remove/reorder widgets and sections via right-click menu (pre-settings UI)
-- ☐ 4.5 Config hot reload (edit TOML → dock updates live)
-- Budget check: —
+- ✅ 4.1 Layout model: dock → sections → items (apps or widgets), stored in config
+- ✅ 4.2 `Widget` trait: update cadence, measure, draw, click; shared low-rate scheduler
+- ✅ 4.3 Section headers/dividers; collapse/expand a section
+- ✅ 4.4 Add/remove/reorder widgets and sections via right-click menu (pre-settings UI)
+  - ✅ 4.4a Drag widgets like pins (anywhere; off the dock = remove); empty sections open a drop slot
+    while dragging (user, 2026-11-28)
+  - ✅ 4.4b Drag unpinned apps anywhere (stay unpinned; spot kept while open; off the dock = fly back)
+  - ✅ 4.4c Right-click menus: add widget, new / rename / delete / move section
+- ✅ 4.5 Config hot reload (edit TOML → dock updates live)
+- Budget check: 14.8–15.0 MB + 1.1–1.2 MB watchdog, idle CPU 0.07% (the CPU widget's 1 s reading),
+  GPU 0.04%, exe 1.12 MB ✅
 
 ## Phase 5 — Built-in widgets
 - ☐ 5.1 CPU usage (number + mini sparkline)
@@ -116,6 +121,9 @@ Repo stays **private** until this milestone is done.
 ## Phase 6 — Themes & anime effects
 - ☐ 6.1 Theme engine: token files (colors, radius, sizes, fonts, effect preset), hot reload
 - ☐ 6.2 Default theme polish (light + dark)
+- ☐ 6.2b Readability over light backgrounds (user, 2026-11-28): the 3.8 halo was removed (it doubled the
+  cost of every animation frame). Find a cheap way — e.g. content colour that follows what's behind the
+  bar, sampled rarely, not per frame.
 - ☐ 6.3 FX core: fixed-capacity particle pool, effect timelines, reduce-motion support
 - ☐ 6.4 Effects: squash & stretch, impact flash, speed lines
 - ☐ 6.5 Effects: shard burst, sparkles/glints, smoke & dust puffs
@@ -128,7 +136,12 @@ Repo stays **private** until this milestone is done.
 ## Phase 7 — Settings window
 - ☐ 7.1 Decide: WebView2 (`wry`) vs native for the on-demand settings process
 - ☐ 7.2 General: position, size, auto-hide, taskbar hide mode, start with Windows
-- ☐ 7.3 Sections & widgets editor (drag & drop)
+- ☐ 7.3 Sections & widgets editor (drag & drop) (user, 4.2): create / rename / delete / reorder your own
+  sections; put widgets anywhere — any section, any position, including the very left of the dock
+  (before Start + Search, which today are fixed first: make them movable tiles too, or allow a section
+  in front of them)
+- ☐ 7.3b "Pin apps" page (user, 4.1): installed apps (Start menu) with a pin toggle + section picker —
+  pin apps without opening them first
 - ☐ 7.4 Theme picker + live preview; effect intensity slider
 - Budget check: —
 
@@ -542,3 +555,95 @@ Repo stays **private** until this milestone is done.
   `ITaskbarList3` progress goes to whatever `Shell_TrayWnd` they find = Explorer's hidden taskbar; reading
   it means injecting into Explorer or replacing the shell. Budget (Phase 3 check) 16.8–17.7 + 1.2 MB, idle
   CPU 0–0.02%, GPU 0%, exe 0.91 MB. 69 unit tests.
+- 2026-11-27 — 4.1 done. **User decisions:** sections are *dividers in one dock* (not separate islands or
+  left/centre/right placement); unpinned open apps go to the end of the section marked `running = true`
+  (default: the first). Config: `[[section]]` (name, running) with `[[section.item]]` entries tagged
+  `kind = "app"` + the pin's keys (widgets join as other kinds in 4.2). Old `[[pinned]]` files migrate once
+  into an "Apps" section; the original is kept as `config.before-sections.toml`. Dock: each icon has a
+  section; a divider (1 px line, 14 px extra room) sits where one section's icons end. Its weight = min(the
+  section's most present icon, the most present icon before it), so it shrinks away with a section's last
+  icon and isn't touched by others coming and going. Empty sections take no room (can't be dropped into
+  yet — 4.4 menus). Drags: the section under the pointer splits at the divider's middle (steady: no
+  flip-flop, test); a pin dropped in another section moves there, a running app dropped there is pinned
+  there. User's live config split into Apps | Dev. Budget 16.3 + 1.2 MB, idle CPU 0.06%, GPU 0%, exe
+  0.99 MB. 77 unit tests.
+- 2026-11-27 — Follow-up (user): **dragging never pins** any more — an unpinned running app flies back to its
+  place wherever it's dropped (it used to get pinned when dropped among the pins, a 2.5 decision; with
+  sections that pinned apps by accident). Pinning = right-click → Pin to dock only. Considered and left out:
+  remembering an unpinned app's spot without pinning it. Later: a "Pin apps" page in the Phase 7 settings
+  window (installed apps with pin toggle + section picker).
+- 2026-11-27 — Code reorganized (user request, before widgets add more): `src/` was 28 flat files with
+  dock.rs at 3,100 and main.rs at 2,000 lines. Now one folder per area — `app/` (was main.rs: startup,
+  wndproc, frame, mouse, menus, events), `shell/`, `apps/`, `render/`, `anim/`, `ui/` (dock/, status/,
+  preview/, ghost, menu, corner) — and the big files split by job, tests in their own files (dock: one
+  test file per area). Pure moves (split by script, every line checked, `git mv` for whole files); no
+  behaviour change: 77 tests pass, clippy clean, live dock + status island checked. Largest file now
+  ~500 lines. PROJECT_SCOPE's architecture tree updated. Budget 16.2–16.5 + 1.2 MB, idle CPU 0–0.12%
+  (3 runs, noisy), GPU 0%, exe 0.99 MB.
+
+- 2026-11-27 — Launch speed fix (user: "Firefox takes 2–3 s from the dock"). Measured click → window:
+  taskbar ~1.35 s, dock 2.5–3.1 s; the extra second was ShellExecute itself — passing the verb "open"
+  costs ~0.8 s before Windows even starts the app, no verb (= default action) ~0.2 s. Now null verb:
+  dock 1.37–1.53 s, same as the taskbar. Budget 15.5 + 1.2 MB, idle CPU 0.04%, GPU 0%.
+- 2026-11-27 — 4.2 widgets: `src/widgets/` — `Widget` trait (every / update / width / draw / click),
+  shared drawing helpers (fonts, "label over value"), and the scheduler: one coalescable timer for all
+  widgets, set to the next one due; widgets due within 250 ms share a wake-up; a frame only when a
+  widget's text changes; paused while a fullscreen app hides the dock. First widget: CPU % (1 Hz,
+  GetSystemTimes; click → Task Manager). Dock: `AppGroup` → `Tile` (an app icon or a widget); widgets
+  get sections, dividers, slide in/out and drop targets for pins for free; they don't magnify and
+  always light up on hover (user). Config: `kind = "widget"`, `widget = "cpu"`; unknown names show a
+  "?" tile instead of breaking the file. User's config got a "System" section with the CPU widget.
+  Widgets aren't draggable yet (4.4 menu). 90 tests. Budget with the live CPU widget: 16.0–16.1 + 1.2
+  MB, idle CPU 0.04–0.06%, GPU ~0%, exe 0.99 MB.
+- 2026-11-27 — 4.3 (user picks): section names on hover (over a divider "Apps | Dev", over a folder its
+  name; the preview's name label, keyed `divider:<s>` / `folder:<s>`); right-click any tile → "Collapse
+  Dev", a folder → "Expand Dev"; a collapsed section = one folder tile (2×2 mini grid of its first four
+  tiles, magnifies like an icon), click it to open. `collapsed = true` saved per section. Its tiles stay
+  in the list folded (presence 0: they shrink into the folder and grow back out, keep icons / windows /
+  widget state); the folder shows their running / focused pill and attention glow (pulses on a flash,
+  stays collapsed); running apps and pins dropped on a folder go inside; folded widgets don't update.
+  Fixed: a divider next to zero-width tiles was drawn off-centre (measured from a folded/shrunk tile).
+  Icon loading moved to a pass before drawing (folders show icons of tiles drawn after them). Phase 7.3
+  extended (user): own sections, widgets anywhere incl. left of Start. 100 tests. Budget 15.1–15.6 + 1.2
+  MB, idle CPU 0–0.04%, GPU 0%, exe 0.99 MB.
+- 2026-11-28 — Fixes before 4.4. **Pins gone after a reboot (user):** "Open with Windows" starts
+  target\release\kiradock.exe, last built before 4.2; it didn't know `kind = "widget"`, so the whole config
+  failed to parse → empty dock, and every change was refused (never overwrite an unreadable file). Now an
+  item this build can't read is `Item::Other` (kept verbatim, written back, not shown), and any config
+  problem pops a tray notification (release builds have no console). Lesson: rebuild release after every
+  increment. **Hover cost 6–9% in Task Manager (user):** new `KIRADOCK_PROFILE` frame profiler (stage
+  times vs real process CPU every 120 frames; `=spin` draws non-stop without a mouse). The 3.8 readability
+  halo (command list + shadow effect, twice per frame) was half the frame: CPU per frame 7.3–8.3 → 4.2–4.7
+  ms, our paint 3.7 → 0.65 ms. User: ditch it → removed; readability is 6.2b. "kiradock.exe (2)" in Task
+  Manager = dock + watchdog. 101 tests (+2 config, −1 halo). Budget 16.1 + 1.1 MB, idle CPU ~0.1% right after start.
+- 2026-11-28 — 4.4a: widgets drag like pins (user: keep it only if it isn't costly like the halo). The drag
+  window draws the widget itself (`widgets::Canvas` now takes the base `ID2D1RenderTarget`, so the CPU-drawn
+  ghost and the GPU dock share widget code) on a plate in the bar's fill; dropped off the dock = removed in a
+  poof. Measured with a scripted 5 s drag: icon 2.3–2.7%, widget 2.5–2.9% of all cores (noise) → kept.
+  **Found (user):** dragging the only widget out of "System" emptied it; an empty section has no room and no
+  divider, so it couldn't be dropped back. Fix (user pick: only while dragging): every empty section gets a
+  `slot:<s>` drop-slot tile (dashed square) while a pin/widget is dragged — an ordinary tile, so layout,
+  dividers and `section_at` need no special cases; it becomes the gap when hovered and shrinks away after the
+  drop. Empty sections no longer write `item = []`. 110 tests. Budget 16.0 + 1.1 MB, idle CPU 0.08%, exe 1.09 MB.
+- 2026-11-28 — 4.4b (user picks: anywhere, spot kept while the app is open, off the dock = fly back):
+  `ui/dock/arrange.rs` — at every drop the dock remembers the order of all tiles (`Dock::arranged`, memory
+  only); each rebuild puts a remembered running app right after the nearest tile that preceded it last time
+  in its section; entries for gone tiles are dropped (close the app → spot forgotten; dock restart forgets
+  all). New `Slot::Spot` (like `Slot::Pin`, not saved); pins and running apps now count *all* of a section's
+  tiles for the drop position (`Tile::in_place_of`), so a pin can also land between running apps. Drop slots
+  open for running-app drags too. User: "everything is perfect". 114 tests. Budget 15.9 + 1.2 MB, idle ~0%.
+- 2026-11-28 — 4.4c (user picks: section submenu, a small name box, a new section takes the clicked tile,
+  delete merges into the neighbour): every tile's menu gets "Add widget ▸" (`widgets::KNOWN`), "Move to new
+  section…" (greyed when the tile is alone in its section — an empty one would be invisible) and `Section "X" ▸`
+  (collapse, rename, move left / right, delete; greyed at the ends / for the last section). Dock edits in
+  `ui/dock/sections.rs` (`renumber` moves tiles, folder ids and remembered spots along); menu wiring in
+  `app/sections.rs`; `ui/namebox.rs` = modal Win32 popup with an EDIT control (Enter keeps, Esc cancels,
+  click away keeps; dark, DWM-rounded; exists only while open). User: "works". 124 tests. Budget 14.8–15.0 +
+  1.2 MB, idle CPU 0.07–0.12% (CPU widget ticks), GPU 0.04%, exe 1.11 MB.
+- 2026-11-28 — 4.5: `FindFirstChangeNotificationW` on %APPDATA%\Kiradock = a waitable handle that joins the
+  main loop's `MsgWaitForMultipleObjectsEx` (no thread, no polling); 300 ms settle timer, then `config::reload`
+  compares with the text we last read / wrote (own saves and repeat broken saves are ignored). Broken file →
+  toast with the line, dock keeps its state (toast now confirmed visible). Applies sections
+  (`Dock::replace_sections`, animated) and all `[dock]` settings (`app/reload.rs::apply_settings`, shared with
+  startup); waits while dragging / a menu is open. config.rs → `config/` (mod, reload, tests). Header text
+  updated (comments are still lost on the dock's own saves). User: "works". 128 tests.

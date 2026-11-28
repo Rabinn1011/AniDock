@@ -1,0 +1,345 @@
+//! Menus: an icon's right-click menu (with its jump list), the Kiradock menu (settings),
+//! the tray icon's menu, and what their commands do.
+
+use super::*;
+
+// Right-click menu commands (any non-zero numbers; the menu returns the one picked).
+pub(super) const CMD_LAUNCH: u32 = 1;
+pub(super) const CMD_PIN: u32 = 2;
+pub(super) const CMD_UNPIN: u32 = 3;
+pub(super) const CMD_CLOSE: u32 = 4;
+// 5..=10 and 400.. are the section entries (sections.rs).
+pub(super) const CMD_EXIT: u32 = 100;
+pub(super) const CMD_BOOT: u32 = 101;
+/// Jump-list entry number i (3.9) is CMD_JUMP + i.
+pub(super) const CMD_JUMP: u32 = 1000;
+/// Appearance → Desktop → look number i is CMD_LOOK + i.
+pub(super) const CMD_LOOK: u32 = 200;
+/// Appearance → state s (in `State::MENU` order) → CMD_STATE_LOOK + 10·s, + 0 = Don't change,
+/// + 1 + i = look i of `Look::ALL`.
+pub(super) const CMD_STATE_LOOK: u32 = 300;
+
+/// The Kiradock menu (like TranslucentTB's tray menu: the dock's own settings; just Exit
+/// for now — "Open at boot", looks per state etc. join it in Phase 3). Opened from our tray
+/// icon, the bar's empty ends, and as a submenu of every icon's menu.
+pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
+    let mut m = menu::Menu::new()?;
+    // Appearance: the desktop's look is the base; every state can have its own (3.7b).
+    let mut appearance = menu::Menu::new()?;
+    let desktop = menu::Menu::new()?;
+    for (i, look) in look::Look::ALL.into_iter().enumerate() {
+        desktop.check_item(CMD_LOOK + i as u32, look.label(), look == look::chosen());
+    }
+    appearance.submenu("Desktop", desktop);
+    appearance.separator();
+    let overrides = look::overrides();
+    for (s, state) in look::State::MENU.into_iter().enumerate() {
+        let base = CMD_STATE_LOOK + 10 * s as u32;
+        let picked = overrides.get(state);
+        let sub = menu::Menu::new()?;
+        sub.check_item(base, "Don't change", picked.is_none());
+        sub.separator();
+        for &look in state.looks() {
+            let i = look::Look::ALL.iter().position(|&l| l == look).unwrap_or(0);
+            sub.check_item(base + 1 + i as u32, look.label(), picked == Some(look));
+        }
+        appearance.submenu(state.label(), sub);
+    }
+    m.submenu("Appearance", appearance);
+    m.check_item(CMD_BOOT, "Open at boot", autostart::enabled());
+    m.separator();
+    m.item(CMD_EXIT, "Exit");
+    Ok(m)
+}
+
+/// Settings picked in the Kiradock menu (wherever it was opened from). Exit is handled by the
+/// callers (they must stop touching the dock afterwards).
+pub(super) fn kiradock_command(picked: Option<u32>) {
+    match picked {
+        Some(CMD_BOOT) => autostart::set(!autostart::enabled()),
+        Some(cmd) if (CMD_LOOK..CMD_LOOK + look::Look::ALL.len() as u32).contains(&cmd) => {
+            let chosen = look::Look::ALL[(cmd - CMD_LOOK) as usize];
+            look::choose(chosen);
+            config::save_look(chosen);
+            request_frame();
+        }
+        Some(cmd)
+            if (CMD_STATE_LOOK..CMD_STATE_LOOK + 10 * look::State::MENU.len() as u32)
+                .contains(&cmd) =>
+        {
+            let state = look::State::MENU[((cmd - CMD_STATE_LOOK) / 10) as usize];
+            let pick = (cmd - CMD_STATE_LOOK) % 10;
+            let look = pick
+                .checked_sub(1) // 0 = Don't change
+                .and_then(|i| look::Look::ALL.get(i as usize).copied());
+            look::choose_for(state, look);
+            config::save_overrides(look::overrides());
+            watch_locations();
+            request_frame();
+        }
+        _ => {}
+    }
+}
+
+/// The menu for one tile: an app's jump list (3.9), launch, pin/unpin, close; for every tile
+/// the section entries (add widget, new section, its section's submenu: sections.rs); then
+/// the Kiradock submenu.
+pub(super) fn icon_menu(
+    facts: &dock::MenuFacts,
+    jump: Option<&jumplist::JumpList>,
+) -> windows::core::Result<menu::Menu> {
+    let mut m = menu::Menu::new()?;
+    if let Some(jump) = jump.filter(|j| !j.sections.is_empty()) {
+        let mut id = CMD_JUMP;
+        for (n, section) in jump.sections.iter().enumerate() {
+            if n > 0 {
+                m.separator();
+            }
+            m.heading(&section.name);
+            for entry in &section.entries {
+                m.icon_item(id, &entry.title, entry.icon.as_ref());
+                id += 1;
+            }
+        }
+        m.separator();
+    }
+    let running = !facts.windows.is_empty();
+    if facts.app {
+        if facts.can_launch {
+            m.item(CMD_LAUNCH, if running { "New window" } else { "Open" });
+        }
+        if facts.pinned {
+            m.item(CMD_UNPIN, "Unpin from dock");
+        } else {
+            m.item(CMD_PIN, "Pin to dock");
+        }
+        if running {
+            m.separator();
+            let close = if facts.windows.len() == 1 {
+                "Close window"
+            } else {
+                "Close all windows"
+            };
+            m.item(CMD_CLOSE, close);
+        }
+        m.separator();
+    }
+    section_entries(&mut m, facts)?;
+    m.separator();
+    m.submenu("Kiradock", kiradock_menu()?);
+    Ok(m)
+}
+
+/// Right-click on the dock: show the menu, then do what was picked.
+pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
+    // Fresh facts (window count, running or not), as for clicks.
+    resync();
+    let facts =
+        icon_at(hwnd, lparam).and_then(|i| DOCK.with(|d| d.try_borrow().ok()?.menu_facts(i)));
+    // Its jump list (3.9), read now (a few ms; nothing kept afterwards). Apps without an
+    // AppUserModelID (keyed by exe path) have none we can find.
+    let jump = facts
+        .as_ref()
+        .filter(|f| f.app && !tracker::is_path_id(&f.app_id))
+        .map(|f| {
+            let started = Instant::now();
+            let dpi = unsafe { GetDpiForWindow(hwnd) };
+            let jump = jumplist::load(&f.app_id, menu::icon_size(dpi));
+            if cfg!(debug_assertions) {
+                let n = jump.entries().count();
+                eprintln!("jump list: {n} entries in {:?}", started.elapsed());
+            }
+            jump
+        });
+    let built = match &facts {
+        Some(facts) => icon_menu(facts, jump.as_ref()),
+        None => kiradock_menu(),
+    };
+    let Ok(menu) = built else {
+        return;
+    };
+    // Above the icon, centred on it; on the empty ends, above the mouse.
+    let (ox, oy, ..) = LAST_PLACEMENT.get();
+    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    let at = match &facts {
+        Some(f) => POINT {
+            x: ox + (f.anchor.0 * scale).round() as i32,
+            y: oy + ((f.anchor.1 - 4.0) * scale).round() as i32,
+        },
+        None => {
+            let (x, y) = mouse_px(lparam);
+            POINT {
+                x: ox + x,
+                y: oy + y,
+            }
+        }
+    };
+    // The menu takes focus from your app (Windows needs that to close it properly); we give
+    // it back afterwards.
+    let previous = unsafe { GetForegroundWindow() };
+    MENU_OPEN.set(true);
+    settle_for_menu(hwnd);
+    let picked = menu.show(hwnd, at);
+    menu_closed(hwnd);
+    drop(menu);
+    if cfg!(debug_assertions) {
+        eprintln!("{} menu: picked {picked:?}", log_time());
+    }
+    // Closed by clicking the same icon again? A click outside a menu closes it *and* still
+    // reaches the window under the mouse — here that click would minimize the app (user,
+    // 3.9). On the Windows taskbar it only closes the jump list, so: ignore that one press.
+    if picked.is_none()
+        && let Some(f) = &facts
+        && unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) } < 0
+    {
+        let mut pos = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut pos) };
+        let x = (pos.x - ox) as f32 / scale;
+        let same = DOCK.with(|d| {
+            let d = d.try_borrow().ok()?;
+            Some(d.hit_test(x)? == d.index_of(&f.app_id)?)
+        });
+        if same == Some(true) && mouse_over(hwnd) {
+            SWALLOW_PRESS.set(Some(Instant::now()));
+        }
+    }
+    kiradock_command(picked);
+    if picked == Some(CMD_EXIT) {
+        unsafe {
+            let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
+        }
+        return;
+    }
+    // New section / rename: type the name now, while we still have the focus (4.4c).
+    let name = facts.as_ref().and_then(|f| ask_name(hwnd, picked, f, at));
+    // Give the focus back — unless that window is about to close: then to the next app
+    // (otherwise Windows hands it to the dock once it's gone).
+    let closing: &[HWND] = match (&facts, picked) {
+        (Some(f), Some(CMD_CLOSE)) => &f.windows,
+        _ => &[],
+    };
+    give_focus_back(hwnd, previous, closing);
+    MENU_OPEN.set(false);
+    // A jump-list entry: open it (no dock icon needed for that).
+    if let Some(entry) = picked
+        .and_then(|cmd| cmd.checked_sub(CMD_JUMP))
+        .and_then(|i| jump.as_ref()?.entries().nth(i as usize))
+    {
+        winops::launch_in(&entry.target, &entry.args, &entry.dir);
+    }
+    // The menu ran its own message loop: the icon list may have changed. Find it again.
+    let index = facts
+        .as_ref()
+        .and_then(|f| DOCK.with(|d| d.try_borrow().ok()?.index_of(&f.app_id)));
+    if let (Some(cmd), Some(i)) = (picked, index) {
+        match cmd {
+            CMD_LAUNCH => {
+                // Same as Shift+click: a new instance, with the launch bounce.
+                let action = DOCK.with(|d| d.try_borrow().ok()?.click(i, true));
+                if let Some(action) = action {
+                    DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.launching(i)).ok());
+                    winops::perform(action);
+                }
+            }
+            CMD_PIN | CMD_UNPIN => {
+                let pins = DOCK.with(|d| {
+                    let mut dock = d.try_borrow_mut().ok()?;
+                    if cmd == CMD_PIN {
+                        dock.pin(i)
+                    } else {
+                        dock.unpin(i)
+                    }
+                });
+                if let Some(pins) = pins {
+                    config::save_sections(&pins);
+                }
+            }
+            CMD_CLOSE => {
+                // The windows as they were when the menu opened (what the item promised).
+                if let Some(f) = &facts {
+                    f.windows.iter().copied().for_each(winops::close);
+                }
+            }
+            cmd => {
+                section_command(hwnd, cmd, i, name.as_deref());
+            }
+        }
+    }
+    resync();
+    if !mouse_over(hwnd) {
+        set_pointer(None);
+    }
+    request_frame();
+}
+
+/// A menu is about to open. While it's open, Windows runs the menu's own message loop, not
+/// ours, so our frame loop stops and any animation would freeze mid-way — the dock stayed
+/// magnified with dust hanging under it (user, 3.9). So: let go of the hover (icons shrink
+/// back, as when the mouse leaves; the Windows taskbar also settles while its jump list is
+/// open), and draw frames from a timer — timers still arrive inside the menu's loop — until
+/// everything is at rest. Then the timer stops itself.
+pub(super) fn settle_for_menu(hwnd: HWND) {
+    set_pointer(None);
+    let changed = STATUS.with(|s| {
+        s.try_borrow_mut()
+            .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
+    });
+    if changed {
+        request_frame();
+    }
+    // About once per screen refresh; Present waits for the refresh anyway.
+    unsafe { SetTimer(Some(hwnd), MENU_FRAME_TIMER, 15, None) };
+}
+
+/// The menu closed: our own loop draws again.
+pub(super) fn menu_closed(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), MENU_FRAME_TIMER);
+    }
+}
+
+/// Our tray icon was clicked: the Kiradock menu, opening upwards from the icon.
+pub(super) fn show_tray_menu(hwnd: HWND, at: POINT) {
+    let Ok(menu) = kiradock_menu() else {
+        return;
+    };
+    // Windows lets the owner of a clicked tray icon take the focus, which the menu needs.
+    let previous = unsafe { GetForegroundWindow() };
+    MENU_OPEN.set(true);
+    settle_for_menu(hwnd);
+    let picked = menu.show(hwnd, at);
+    menu_closed(hwnd);
+    drop(menu);
+    if cfg!(debug_assertions) {
+        eprintln!("{} tray menu: picked {picked:?}", log_time());
+    }
+    kiradock_command(picked);
+    if picked == Some(CMD_EXIT) {
+        unsafe {
+            let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
+        }
+        return;
+    }
+    give_focus_back(hwnd, previous, &[]);
+    MENU_OPEN.set(false);
+}
+
+/// A menu closed: hand the focus back to the window that had it (`previous`) — unless that's
+/// gone or about to go (`closing`), or was the dock / hidden taskbar / hidden-icons flyout
+/// (which closes when our menu takes the focus): then to the top app window. Otherwise
+/// Windows leaves the focus on the dock, or somewhere invisible.
+pub(super) fn give_focus_back(hwnd: HWND, previous: HWND, closing: &[HWND]) {
+    let usable = !previous.is_invalid()
+        && previous != hwnd
+        && !closing.contains(&previous)
+        && unsafe { IsWindowVisible(previous) }.as_bool()
+        && !is_taskbar(previous)
+        && !tray::is_flyout(previous);
+    if usable {
+        unsafe {
+            let _ = SetForegroundWindow(previous);
+        }
+    } else {
+        winops::hand_focus_away(closing);
+    }
+}
