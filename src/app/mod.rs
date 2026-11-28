@@ -442,6 +442,9 @@ pub fn run(args: &[String]) -> Result<()> {
                 );
             }
             if frame && (woke == WAIT_OBJECT_0 || timed_out) {
+                // This frame's "ready" signal is taken (or given up on): the renderer mustn't
+                // wait for another one.
+                RENDERER.with(|r| r.try_borrow().ok()?.as_ref().map(Renderer::frame_ready));
                 render_frame();
                 continue;
             }

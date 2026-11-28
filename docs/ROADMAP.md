@@ -127,7 +127,9 @@ Repo stays **private** until this milestone is done.
 
 ## Phase 6 — Themes & anime effects
 - ✅ 6.0a Hover cost (user, 2026-11-28: Task Manager showed up to 15% while sweeping the dock): cached pictures
-  for widgets / island / Search pill, dust trail from pre-drawn disc images — sweep 3.7% → 2.1% of all cores
+  for widgets / island / Search pill, dust trail from pre-drawn disc images — sweep 3.7% → 2.1% of all cores;
+  and the real culprit of the 15%: frames drawn while a right-click menu was open skipped the swap chain's
+  "ready" wait, so every menu left Present spinning (~16 ms CPU a frame) for the rest of the dock's life
 - ☐ 6.0 The dock never overlaps the status island (user, 5.13): it's centred and grows both ways, but the island
   takes ~290 px on the right only, so a wide dock (all Phase 5 widgets) runs into it. Stay centred while it fits;
   then slide left just enough to keep a gap from the island; past that, shrink/overflow (decide with the user).
@@ -765,7 +767,7 @@ Repo stays **private** until this milestone is done.
   laptop's clock wanders, cycles don't): the dock that had run for hours swept at **10.7%**, a fresh one at 3.1–3.7%
   (fast sweeps), lingering with previews 1–4.7%. Not reproduced: 30 config reloads, display off/on, gaming GPU (3.4%),
   software rendering (7–8.5%), Acrylic vs Mica (user uses Acrylic everywhere). Open question — the user's dock now
-  runs with KIRADOCK_PROFILE=1 to catch it. Cost hunt: an empty frame = 1.0–1.5 ms CPU vs 3–3.9 ms full; skipping
+  runs with KIRADOCK_PROFILE=1 to catch it (→ found, see below). Cost hunt: an empty frame = 1.0–1.5 ms CPU vs 3–3.9 ms full; skipping
   parts one at a time (lap timers inside a Direct2D frame mislead — work lands at flush points): the hover dust was
   ~40% of a sweep (216 ellipses a frame, 72 stroked), everything else drawn ~15%, the rest fixed per-frame cost.
   **Fixes:** `render/cache.rs` `Cached<K>` = a GPU bitmap at screen DPI, pasted at whole pixels (1:1, pixel-diffed
@@ -778,3 +780,11 @@ Repo stays **private** until this milestone is done.
   switches to the bitmap's). Updating the blur layer every frame costs nothing measurable. **Result** (alternating
   A/B, 4 rounds): sweep 3.71% → 2.10% of all cores, 686 → 367 Mcycles/s; idle 16.1–16.5 MB + 1.2 MB watchdog
   (same as before), 0.02–0.08% CPU, GPU 0.02%, exe 1.24 MB. 159 tests (+2).
+- 2026-11-28 — 6.0a, the 15% found (user: right-click the CPU widget, left-click it to close the menu, hover → 13%):
+  the profiler on the user's dock showed paint 0.6 ms but **draw 16 ms/frame of CPU**. The swap chain's frame-latency
+  waitable is a counter (+1 per free slot, −1 per wait); the 15 ms `MENU_FRAME_TIMER` frames (3.9 `settle_for_menu`)
+  were drawn without waiting, each leaving a spare signal for good → the loop's wait returned at once, frames queued
+  up, and Present blocked until the next refresh — spinning, on this Intel driver. More menus over a longer uptime =
+  the long-running dock's 10.7%. Fix: `Renderer::draw_with` takes the frame's slot itself (`take_frame_slot`: waits
+  ≤ 50 ms unless the loop already did — `frame_ready` — then drains spare signals, which also heals a counter that is
+  off). User re-tested: stays 2–3% in Task Manager; log: draw 1–2 ms/frame, sweeps 2.2–2.5% of all cores.

@@ -22,12 +22,14 @@
 pub mod cache;
 pub mod look;
 
+use std::cell::Cell;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
     CompositionBackdropBrush, CompositionBrush, CompositionRoundedRectangleGeometry,
     CompositionStretch, Compositor, ContainerVisual, SpriteVisual,
 };
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND};
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::{
@@ -37,6 +39,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::System::Threading::WaitForSingleObjectEx;
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
 use windows::Win32::System::WinRT::{
     CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions,
@@ -57,6 +60,9 @@ pub struct Renderer {
     /// Signalled when the swap chain can take another frame (about once per screen refresh
     /// while we're drawing). The frame loop waits on it instead of on a timer.
     waitable: HANDLE,
+    /// The frame loop's wait on `waitable` succeeded and no frame has used it yet (see
+    /// `frame_ready` / `take_frame_slot`).
+    slot: Cell<bool>,
     /// The visual tree's root, sized to the window.
     root: ContainerVisual,
     /// Blur layers under the bar and the island, each clipped to a rounded rectangle.
@@ -207,6 +213,7 @@ impl Renderer {
                 swap_chain,
                 dpi,
                 waitable,
+                slot: Cell::new(false),
                 root,
                 backdrops,
                 behind,
@@ -226,6 +233,36 @@ impl Renderer {
     /// frame) before drawing; see the frame loop in app/frame.rs.
     pub fn frame_waitable(&self) -> HANDLE {
         self.waitable
+    }
+
+    /// The frame loop's wait on `frame_waitable` came back "ready" (or timed out, see the
+    /// loop's safety net): the next `draw_with` goes ahead without waiting again.
+    pub fn frame_ready(&self) {
+        self.slot.set(true);
+    }
+
+    /// Make sure this frame has its "ready" signal before it's drawn (6.0a bug hunt).
+    ///
+    /// The waitable is a counter: +1 each time the swap chain can take a frame, −1 per wait.
+    /// Every Present must be matched by exactly one wait. Frames drawn from a timer while a
+    /// right-click menu is open (`settle_for_menu`: the menu runs its own message loop) used
+    /// to skip the wait — each one left an extra signal behind, *for good*. From then on the
+    /// loop's wait returned at once, frames piled up, and Present blocked until the screen's
+    /// refresh — on this Intel driver by spinning: ~16 ms of CPU per frame, 10–13% of all
+    /// cores while hovering (user, 2026-11-28: right-click a widget, close the menu, hover).
+    /// The longer the dock ran, the more menus, the more likely.
+    ///
+    /// So: wait here if the loop didn't (up to one refresh-and-a-bit; on timeout draw anyway),
+    /// then drop any extra signals — that heals a counter that is already off.
+    fn take_frame_slot(&self) {
+        unsafe {
+            if !self.slot.replace(false) {
+                WaitForSingleObjectEx(self.waitable, 50, false);
+            }
+            // With at most one frame queued, nothing else can be signalled right now: any
+            // signal still there is left over from an unmatched frame.
+            while WaitForSingleObjectEx(self.waitable, 0, false) == WAIT_OBJECT_0 {}
+        }
     }
 
     /// Point Direct2D at the swap chain's back buffer. Needed after creation and every resize.
@@ -350,6 +387,7 @@ impl Renderer {
         &self,
         paint: impl FnOnce(&ID2D1DeviceContext, D2D_SIZE_F) -> Result<()>,
     ) -> Result<()> {
+        self.take_frame_slot();
         unsafe {
             let size = self.dc.GetSize();
             self.dc.BeginDraw();
