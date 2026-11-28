@@ -1,4 +1,4 @@
-//! CPU usage: "CPU" over "12%", once a second (4.2), and beside it the last 20 seconds as
+//! CPU usage: "CPU" over "12%", every 2 s (`READOUT_EVERY`), and beside it the last 40 s as
 //! thin bars (5.1, user's pick). Click → Task Manager.
 
 use std::time::Duration;
@@ -7,7 +7,7 @@ use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::System::Threading::GetSystemTimes;
 
-use super::graph::{GREEN, History, READOUT_NARROW, READOUT_WIDTH};
+use super::graph::{GREEN, History, READOUT_EVERY, READOUT_NARROW, READOUT_WIDTH};
 use super::{Canvas, Widget};
 use crate::apps::winops::Action;
 
@@ -49,7 +49,7 @@ fn usage(before: (u64, u64), after: (u64, u64)) -> Option<u32> {
 
 impl Widget for Cpu {
     fn every(&self) -> Duration {
-        Duration::from_secs(1)
+        READOUT_EVERY
     }
 
     fn update(&mut self) -> bool {
@@ -65,7 +65,7 @@ impl Widget for Cpu {
             // Kept even while the graph is hidden (switched on, it has its history at once).
             self.history.push(percent);
             // A shown graph moves along with every reading, even when the number stays the
-            // same: a frame a second while it's visible. Hidden: only when the number changes.
+            // same: a frame per reading while it's visible. Hidden: only when the number changes.
             changed |= self.graph;
         }
         self.last = Some(now);

@@ -1,7 +1,7 @@
-//! RAM usage (5.2): "RAM" over "54%" and the last 20 seconds as green bars, like the CPU
+//! RAM usage (5.2): "RAM" over "54%" and the last 40 s as green bars, like the CPU
 //! widget (user). Hover: how much of how much is in use. Click → Task Manager.
 //!
-//! Cheap: one `GlobalMemoryStatusEx` call a second — Windows' own "memory load" figure (what
+//! Cheap: one `GlobalMemoryStatusEx` call every 2 s — Windows' own "memory load" figure (what
 //! Task Manager's Memory % is based on). Updated in the same wake-up as the CPU widget.
 
 use std::time::Duration;
@@ -9,7 +9,7 @@ use std::time::Duration;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
-use super::graph::{GREEN, History, READOUT_NARROW, READOUT_WIDTH};
+use super::graph::{GREEN, History, READOUT_EVERY, READOUT_NARROW, READOUT_WIDTH};
 use super::{Canvas, Widget};
 use crate::apps::winops::Action;
 
@@ -45,7 +45,7 @@ fn gb(bytes: u64) -> String {
 
 impl Widget for Ram {
     fn every(&self) -> Duration {
-        Duration::from_secs(1)
+        READOUT_EVERY
     }
 
     fn update(&mut self) -> bool {
@@ -57,7 +57,7 @@ impl Widget for Ram {
         self.used = used;
         self.total = total;
         self.history.push(percent); // kept while hidden too
-        // A shown graph moves along with every reading: a frame a second while it's visible
+        // A shown graph moves along with every reading: a frame per reading while it's visible
         // (shared with the CPU widget's, which updates in the same wake-up).
         changed || self.graph
     }

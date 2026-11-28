@@ -704,3 +704,6 @@ Repo stays **private** until this milestone is done.
   `shell/power.rs` keeps the state from the `GUID_ENERGY_SAVER_STATUS` power-setting notification (sent at
   registration and on every switch, value in the message); look.rs and the battery share it. User: "works
   flawlessly". Budget 15.2 MB, idle CPU 0.10%, exe 1.16 MB. 142 tests.
+- 2026-11-28 — CPU / RAM read every 2 s instead of every second (user; `graph::READOUT_EVERY`): each change of the
+  CPU % redraws the dock, and it changes almost every reading. Graphs keep 20 bars = the last 40 s. User's dock
+  (CPU + RAM with graphs hidden, Bluetooth): idle CPU 0.05–0.07% → 0.03–0.05%, 14.9 MB.

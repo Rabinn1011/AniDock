@@ -106,7 +106,8 @@ fn the_dock_reports_when_its_widgets_are_due() {
     let mut dock = dock_with_system(vec![widget("cpu")], &[]);
     let now = std::time::Instant::now();
     let (_, next) = dock.update_widgets(now);
-    assert_eq!(next, Some(now + std::time::Duration::from_secs(1)));
+    // The CPU widget reads every 2 s (user, 5.4).
+    assert_eq!(next, Some(now + std::time::Duration::from_secs(2)));
     let mut none = dock_with_system(vec![], &[]);
     assert_eq!(none.update_widgets(now).1, None, "no widgets, no timer");
 }

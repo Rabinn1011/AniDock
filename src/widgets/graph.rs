@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use super::{Canvas, Text, label_over_value};
 use crate::render::rgba;
 
-/// How many readings a graph shows: at one a second, the last 20 seconds.
+/// How many readings a graph shows: at one every 2 s (CPU / RAM), the last 40 seconds.
 pub const SAMPLES: usize = 20;
 /// Of each bar's slot, this much is bar (the rest is the gap to the next one).
 const BAR_SHARE: f32 = 0.7;
@@ -19,6 +19,11 @@ const BAR_SHARE: f32 = 0.7;
 const TRACK: (u32, f32) = (0xFFFFFF, 0.07);
 /// Green bars (user, 5.1: CPU; 5.2: RAM too). A theme token in 6.1.
 pub const GREEN: (u32, f32) = (0x4CD964, 0.85);
+
+/// How often CPU and RAM read (user, 5.4): every 2 s rather than every second — each change
+/// of the number redraws the dock, and the CPU % changes almost every reading (idle cost
+/// 0.05–0.07% at 1 s with graphs hidden). Both read at the same moment: one redraw for both.
+pub const READOUT_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A graphed readout (CPU, RAM): the number's column (fits "100%"), a gap, the graph.
 const TEXT_W: f32 = 36.0;
