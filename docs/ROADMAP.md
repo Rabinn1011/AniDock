@@ -883,3 +883,9 @@ Repo stays **private** until this milestone is done.
   puffs got their own life), bolts 6 → 4 → 3. User (Task Manager, debug build): clicks 1.5–3.5 %, spamming
   < 4 %. Idle A/B vs 6.2 (release, alternating): 14.18 / 14.23 vs 14.55 / 14.20 MB, 0.01–0.04 vs 0.02–0.03 %
   CPU, GPU 0 — no change. Exe 1.52 MB. 185 tests.
+- 2026-11-29 — 6.3 follow-up (user): at the anime level the hover trail gets small dark-aura bolts among its
+  clouds (anim/fx/trail.rs): one per 50 px swept, 0.22–0.3 s, pointing back up the trail's slope, rising with
+  the puffs; 4 bolt pictures (the impact's shapes) drawn once and pasted, flickering every 50 ms; owned by
+  `Puffs`, so the dock and the island both get them. Hover sweep A/B (release, real config, 10 s scripted
+  sweeps, alternating, 4 rounds): 2.05–2.17 % of all cores with vs 1.95–2.48 % without (380–413 vs 383–465
+  Mcycles/s) — no measurable cost. 186 tests.

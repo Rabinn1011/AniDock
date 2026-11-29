@@ -25,9 +25,10 @@ use windows::Win32::Graphics::Direct2D::{
 use windows_numerics::Vector2;
 
 use super::ease_out_back;
-use super::fx::{Pool, Rng, Spent};
+use super::fx::{self, Pool, Rng, Spent, TrailBolts};
 use crate::render::{cache, rgba};
 use crate::theme;
+use crate::theme::Preset;
 
 /// Most puffs alive at once. A fast sweep spawns ~55 a second, each lives ~0.4 s.
 const CAPACITY: usize = 24;
@@ -103,6 +104,9 @@ const TRAIL_MIN_SPEED: f32 = 220.0;
 const TRAIL_FULL_SPEED: f32 = 900.0;
 /// One puff per this many px swept.
 const TRAIL_STEP: f32 = 15.0;
+/// At the anime effect level, a little dark-aura bolt among the puffs per this many px swept
+/// (6.3, user; anim/fx/trail.rs).
+const BOLT_STEP: f32 = 50.0;
 /// Puffs start this far behind the pointer...
 const TRAIL_BEHIND: f32 = 8.0;
 /// ...at this height in a bar (from its top): along the "floor" by the pills, where dust gets
@@ -115,8 +119,9 @@ pub const TRAIL_Y: f32 = 39.0;
 pub struct Sweep {
     /// Pointer x at the previous frame, while over the bar: how far it moved since.
     from: Option<f32>,
-    /// Distance swept since the last puff.
+    /// Distance swept since the last puff, and since the last bolt.
     dist: f32,
+    bolt_dist: f32,
 }
 
 impl Sweep {
@@ -127,12 +132,14 @@ impl Sweep {
         let from = std::mem::replace(&mut self.from, pointer);
         let (Some(from), Some(now)) = (from, pointer) else {
             self.dist = 0.0;
+            self.bolt_dist = 0.0;
             return false;
         };
         let moved = now - from;
         let speed = moved.abs() / dt.max(0.001); // logical px per second
         if speed < TRAIL_MIN_SPEED {
             self.dist = 0.0; // slow, careful moves leave no trail
+            self.bolt_dist = 0.0;
             return false;
         }
         let dir = moved.signum();
@@ -147,6 +154,15 @@ impl Sweep {
             puffs.spawn(x, y, dir, size);
             spawned = true;
         }
+        if fx::allows(Preset::Anime) {
+            self.bolt_dist += moved.abs();
+            while self.bolt_dist >= BOLT_STEP {
+                self.bolt_dist -= BOLT_STEP;
+                let x = now - dir * (self.bolt_dist + TRAIL_BEHIND + 4.0);
+                puffs.bolts.spawn(x, y, dir, size);
+                spawned = true;
+            }
+        }
         spawned
     }
 }
@@ -154,6 +170,8 @@ impl Sweep {
 pub struct Puffs {
     pool: Pool<Puff, CAPACITY>,
     rng: Rng,
+    /// The trail's dark-aura bolts (anime level only), drawn over the puffs.
+    bolts: TrailBolts,
 }
 
 impl Default for Puffs {
@@ -166,6 +184,7 @@ impl Default for Puffs {
                 ..Default::default()
             }),
             rng: Rng::default(),
+            bolts: TrailBolts::default(),
         }
     }
 }
@@ -284,17 +303,18 @@ impl Puffs {
             p.age += dt;
             any |= p.alive();
         }
-        any
+        any | self.bolts.step(dt)
     }
 
     /// Forget every puff (effect switched off).
     pub fn clear(&mut self) {
         self.pool.clear();
+        self.bolts.clear();
     }
 
-    /// Any puffs alive (still to be drawn)?
+    /// Any puffs (or trail bolts) alive (still to be drawn)?
     pub fn any(&self) -> bool {
-        self.pool.any()
+        self.pool.any() || self.bolts.any()
     }
 
     /// Every disc of every live puff, in drawing order: all ink outlines first, then all
@@ -398,6 +418,7 @@ impl Puffs {
                 );
             });
         });
+        self.bolts.paint(dc); // over the clouds
     }
 }
 

@@ -48,20 +48,7 @@ impl Aura {
         let mut rng = Rng::seeded(0x5EED_A0A0);
         let bolt = |rng: &mut Rng| bolt(dc, rng);
         let ring = |rng: &mut Rng| ring(dc, rng);
-        let round = unsafe {
-            dc.GetFactory()?.CreateStrokeStyle(
-                &D2D1_STROKE_STYLE_PROPERTIES {
-                    startCap: D2D1_CAP_STYLE_ROUND,
-                    endCap: D2D1_CAP_STYLE_ROUND,
-                    dashCap: D2D1_CAP_STYLE_ROUND,
-                    lineJoin: D2D1_LINE_JOIN_ROUND,
-                    miterLimit: 1.0,
-                    dashStyle: D2D1_DASH_STYLE_SOLID,
-                    dashOffset: 0.0,
-                },
-                None,
-            )?
-        };
+        let round = round_stroke(dc)?;
         Ok(Self {
             bolts: [
                 bolt(&mut rng)?,
@@ -152,9 +139,27 @@ impl Aura {
     }
 }
 
+/// Round ends and corners for strokes: zigzags stay blobby, like inked strokes.
+pub(super) fn round_stroke(dc: &ID2D1DeviceContext) -> Result<ID2D1StrokeStyle> {
+    unsafe {
+        dc.GetFactory()?.CreateStrokeStyle(
+            &D2D1_STROKE_STYLE_PROPERTIES {
+                startCap: D2D1_CAP_STYLE_ROUND,
+                endCap: D2D1_CAP_STYLE_ROUND,
+                dashCap: D2D1_CAP_STYLE_ROUND,
+                lineJoin: D2D1_LINE_JOIN_ROUND,
+                miterLimit: 1.0,
+                dashStyle: D2D1_DASH_STYLE_SOLID,
+                dashOffset: 0.0,
+            },
+            None,
+        )
+    }
+}
+
 /// A unit bolt: from (0, 0) out to about (1, 0), zigzagging, with a fork off its middle (and
 /// sometimes a second, smaller one near its end).
-fn bolt(dc: &ID2D1DeviceContext, rng: &mut Rng) -> Result<ID2D1PathGeometry> {
+pub(super) fn bolt(dc: &ID2D1DeviceContext, rng: &mut Rng) -> Result<ID2D1PathGeometry> {
     const STEPS: usize = 6;
     let mut main = [(0.0f32, 0.0f32); STEPS + 1];
     let mut side = if rng.range(0.0, 1.0) < 0.5 { 1.0 } else { -1.0 };

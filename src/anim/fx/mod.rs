@@ -23,6 +23,7 @@ mod particle;
 mod pool;
 mod sprites;
 mod timeline;
+mod trail;
 
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 pub use library::IMPACT;
 pub use pool::{Pool, Rng, Spent};
 pub use timeline::{Anchor, Effect};
+pub use trail::TrailBolts;
 
 use particle::Particle;
 use timeline::Play;
