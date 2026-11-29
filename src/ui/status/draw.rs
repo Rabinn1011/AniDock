@@ -131,9 +131,15 @@ impl Status {
                 None,
             );
 
-            // Quick group, left to right.
+            // Quick group, left to right: the privacy icons in use first (green, like Windows'),
+            // then the network.
             let factory = dc.GetFactory()?;
             let mut x = r.left + PAD + CHEVRON_W + ICON_GAP;
+            let in_use = privacy::Sensor::ALL.into_iter().zip(self.quick.privacy);
+            for (sensor, _) in in_use.filter(|&(_, on)| on) {
+                draw_privacy(dc, &factory, brush, sensor, x + ICON / 2.0, mid)?;
+                x += ICON + ICON_GAP;
+            }
             draw_net(dc, &factory, brush, self.quick.net, x + ICON / 2.0, mid)?;
             x += ICON;
             if let Some((level, muted)) = self.quick.volume {
@@ -244,6 +250,82 @@ pub(super) fn arc(
         sink.Close()?;
         Ok(geometry)
     }
+}
+
+/// A privacy indicator (sensor in use), in green: a microphone or a video camera.
+/// Our own simple shapes, about 16 px.
+pub(super) fn draw_privacy(
+    dc: &ID2D1DeviceContext,
+    factory: &ID2D1Factory,
+    brush: &ID2D1SolidColorBrush,
+    sensor: privacy::Sensor,
+    cx: f32,
+    cy: f32,
+) -> Result<()> {
+    const STROKE: f32 = 1.5;
+    unsafe {
+        brush.SetColor(&ink(GREEN.0, GREEN.1));
+        match sensor {
+            privacy::Sensor::Mic => {
+                // A capsule, a cradle under it, a stem and a foot.
+                let capsule = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: cx - 3.0,
+                        top: cy - 7.0,
+                        right: cx + 3.0,
+                        bottom: cy + 2.0,
+                    },
+                    radiusX: 3.0,
+                    radiusY: 3.0,
+                };
+                dc.FillRoundedRectangle(&capsule, brush);
+                let cradle = arc(factory, point(cx, cy - 1.0), 5.5, 0.0, 180.0)?;
+                dc.DrawGeometry(&cradle, brush, STROKE, None);
+                dc.DrawLine(
+                    point(cx, cy + 4.5),
+                    point(cx, cy + 7.0),
+                    brush,
+                    STROKE,
+                    None,
+                );
+                dc.DrawLine(
+                    point(cx - 3.0, cy + 7.0),
+                    point(cx + 3.0, cy + 7.0),
+                    brush,
+                    STROKE,
+                    None,
+                );
+            }
+            privacy::Sensor::Camera => {
+                // A video camera: a body and a lens cone to its right.
+                let body = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: cx - 7.5,
+                        top: cy - 4.5,
+                        right: cx + 3.0,
+                        bottom: cy + 4.5,
+                    },
+                    radiusX: 2.0,
+                    radiusY: 2.0,
+                };
+                dc.FillRoundedRectangle(&body, brush);
+                let cone = factory.CreatePathGeometry()?;
+                let sink = cone.Open()?;
+                sink.BeginFigure(point(cx + 3.0, cy - 1.0), D2D1_FIGURE_BEGIN_FILLED);
+                for p in [
+                    (cx + 7.5, cy - 4.0),
+                    (cx + 7.5, cy + 4.0),
+                    (cx + 3.0, cy + 1.0),
+                ] {
+                    sink.AddLine(point(p.0, p.1));
+                }
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink.Close()?;
+                dc.FillGeometry(&cone, brush, None);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A small "×" centred on (x, y), for "not connected" / "muted".

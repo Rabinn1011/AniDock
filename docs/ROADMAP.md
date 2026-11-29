@@ -922,3 +922,20 @@ Repo stays **private** until this milestone is done.
   for a frame (`Change::Repaint`). Live (Character Map, not from the dock): opening 1.88% of all cores over 2.5 s
   (icon load and grow-in included), closing 0.55%; idle 16.8 MB + 1.2 MB watchdog, 0.05% CPU, exe 1.56 MB.
   194 tests (+1).
+- 2026-11-29 — Extras (user, after 6.5). **Privacy indicators** in the status island, like Windows' taskbar: a
+  green microphone / camera between the `^` and the Wi-Fi while an app uses it (`ui/status/privacy.rs`). First
+  try: the registry's capability consent store (`LastUsedTimeStop` = 0 while in use) — on the user's Windows 11
+  26H2 it stopped being written in Oct 2026 (`PersistedInDatabase`; the data moved to a database under
+  ProgramData that only Windows can read), so nothing showed during a recording. Now: microphone = Core Audio
+  capture sessions (an active session on any capture device; new-session and state-change callbacks), camera =
+  Media Foundation's sensor activity monitor (streaming processes per camera). Both on one thread of their own
+  (session notifications need a multithreaded COM apartment) that sleeps on an event until Windows calls; it
+  publishes the processes and posts QUICK_MSG. Location dropped (no public source; user's pick). Hover:
+  "Microphone: Discord" (process names); click: that privacy page in Settings. Live: during the user's Discord
+  call + Camera app both icons showed. Idle A/B, same exe with the watch on / off (env switch, removed after),
+  7 alternating rounds of 30 s: 7.0–8.3 vs 6.9–7.8 Mcycles/s in 6 rounds (one 23.4 outlier with it on, not
+  repeated), memory +0.2–0.3 MB, one sleeping thread more. Exe 1.57 → 1.61 MB (Media Foundation bindings).
+  **Volume / brightness widgets**
+  redrawn (user's sketch): the icon inside a ring that fills clockwise from the top in the accent colour, the
+  number beside it (`widgets/level.rs`, width 52 → 58; the old line meter is gone); their hover labels end in
+  "· scroll to change". 196 tests (+2).

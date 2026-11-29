@@ -50,7 +50,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, ID2D1RenderTarget, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
@@ -109,6 +109,9 @@ pub trait Widget {
     /// Show drive `letter` ("" = the Windows drive), from the config or the menu.
     fn set_drive(&mut self, _letter: &str) {}
 }
+
+/// Added to the hover label of widgets the scroll wheel changes (user, after 6.5).
+pub const SCROLL_HINT: &str = " · scroll to change";
 
 /// Every widget there is: (config name, menu label) — the "Add widget" menu (4.4c). Add new
 /// widgets here *and* in `create`.
@@ -271,8 +274,6 @@ const ICON_COLOUR: Tone = (Role::Ink, 0.8);
 const SMALL_COLOUR: Tone = (Role::Ink, 0.9);
 const BUTTON_COLOUR: Tone = (Role::Ink, 0.9);
 const LINE_COLOUR: Tone = (Role::Ink, 0.9);
-/// A meter's empty part.
-const METER_TRACK: Tone = (Role::Ink, 0.18);
 
 /// The widgets' fonts (DirectWrite text formats), made once by the dock on its first paint.
 pub struct Fonts {
@@ -383,29 +384,6 @@ impl Canvas<'_> {
             Text::Small => (&self.fonts.small, SMALL_COLOUR),
             Text::Button => (&self.fonts.button, BUTTON_COLOUR),
             Text::Line => (&self.fonts.line, LINE_COLOUR),
-        }
-    }
-
-    /// A level meter (volume, 5.7): a thin rounded line across `rect`, filled `fraction`
-    /// (0..1) from the left in `colour`, over a faint track.
-    pub fn meter(&self, fraction: f32, colour: Tone, rect: D2D_RECT_F) {
-        let radius = (rect.bottom - rect.top) / 2.0;
-        let rounded = |rect| D2D1_ROUNDED_RECT {
-            rect,
-            radiusX: radius,
-            radiusY: radius,
-        };
-        let filled = D2D_RECT_F {
-            right: rect.left + (rect.right - rect.left) * fraction.clamp(0.0, 1.0),
-            ..rect
-        };
-        unsafe {
-            self.brush.SetColor(&ink(METER_TRACK.0, METER_TRACK.1));
-            self.dc.FillRoundedRectangle(&rounded(rect), self.brush);
-            if filled.right > filled.left {
-                self.brush.SetColor(&ink(colour.0, colour.1));
-                self.dc.FillRoundedRectangle(&rounded(filled), self.brush);
-            }
         }
     }
 

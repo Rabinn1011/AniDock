@@ -18,6 +18,7 @@
 //! icons are our own shapes (original-art rule; the anime theme can restyle them) and change
 //! only when Windows reports a change (quick.rs).
 
+pub mod privacy;
 pub mod quick;
 
 mod clock;
@@ -197,10 +198,10 @@ impl Status {
         Some((layout, metrics.widthIncludingTrailingWhitespace))
     }
 
-    /// Width of the quick group: Wi-Fi, speaker (if there's an output device), battery and
-    /// its percentage (if there's a battery).
+    /// Width of the quick group: the privacy icons in use, Wi-Fi, speaker (if there's an output
+    /// device), battery and its percentage (if there's a battery).
     fn measure_quick(&mut self) {
-        let mut w = ICON;
+        let mut w = self.privacy_w() + ICON;
         if self.quick.volume.is_some() {
             w += ICON_GAP + ICON;
         }
@@ -235,6 +236,41 @@ impl Status {
         }
     }
 
+    /// Privacy icons in use (privacy.rs): each sensor with its icon's left edge (surface x),
+    /// left to right, right after the `^`.
+    fn privacy_icons(&self) -> impl Iterator<Item = (privacy::Sensor, f32)> + '_ {
+        let left = self.rect().left + PAD + CHEVRON_W + ICON_GAP;
+        privacy::Sensor::ALL
+            .into_iter()
+            .zip(self.quick.privacy)
+            .filter(|&(_, on)| on)
+            .enumerate()
+            .map(move |(i, (sensor, _))| (sensor, left + i as f32 * (ICON + ICON_GAP)))
+    }
+
+    /// Room the privacy icons take, gaps included.
+    fn privacy_w(&self) -> f32 {
+        self.quick.privacy.iter().filter(|&&on| on).count() as f32 * (ICON + ICON_GAP)
+    }
+
+    /// The network icon's left edge (surface x): after the `^` and the privacy icons.
+    fn net_left(&self) -> f32 {
+        self.rect().left + PAD + CHEVRON_W + ICON_GAP + self.privacy_w()
+    }
+
+    /// Which privacy icon is at (`x`, `y`) (window coordinates), if any.
+    pub fn privacy_at(&self, x: f32, y: f32) -> Option<privacy::Sensor> {
+        self.privacy_icons()
+            .find(|&(_, left)| self.in_span(Some((left, left + ICON)), x, y))
+            .map(|(sensor, _)| sensor)
+    }
+
+    /// Where a privacy icon's hover label goes (like the battery's).
+    pub fn privacy_label_spot(&self, sensor: privacy::Sensor) -> Option<(f32, f32)> {
+        let (_, left) = self.privacy_icons().find(|&(s, _)| s == sensor)?;
+        Self::label_spot((left, left + ICON), self.rect())
+    }
+
     /// Where the `^` button ends and the quick group begins (surface x).
     fn tray_end(&self) -> f32 {
         self.rect().left + PAD + CHEVRON_W + ICON_GAP / 2.0
@@ -264,7 +300,7 @@ impl Status {
     /// arithmetic as `draw`: ^, gap, network, [gap, speaker], gap, battery, text.
     fn battery_span(&self) -> Option<(f32, f32)> {
         self.quick.battery?;
-        let mut x = self.rect().left + PAD + CHEVRON_W + ICON_GAP + ICON;
+        let mut x = self.net_left() + ICON;
         if self.quick.volume.is_some() {
             x += ICON_GAP + ICON;
         }
@@ -280,7 +316,7 @@ impl Status {
     /// `draw`: ^, gap, network, gap, speaker.
     fn speaker_span(&self) -> Option<(f32, f32)> {
         self.quick.volume?;
-        let left = self.rect().left + PAD + CHEVRON_W + ICON_GAP + ICON + ICON_GAP;
+        let left = self.net_left() + ICON + ICON_GAP;
         Some((left, left + ICON))
     }
 
@@ -305,11 +341,13 @@ impl Status {
             Part::Tray => left + CHEVRON_W / 2.0,
             Part::Clock => (self.split() + r.right - PAD) / 2.0,
             Part::Quick => {
-                let network = left + CHEVRON_W + ICON_GAP + ICON / 2.0;
+                let network = self.net_left() + ICON / 2.0;
                 let speaker = self.speaker_span().map(|(l, r)| (l + r) / 2.0);
                 let battery = self.battery_span().map(|(l, _)| l + BATTERY_W / 2.0);
+                let privacy = self.privacy_icons().map(|(_, l)| Some(l + ICON / 2.0));
                 [Some(network), speaker, battery]
                     .into_iter()
+                    .chain(privacy)
                     .flatten()
                     .min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))
                     .unwrap_or(network)

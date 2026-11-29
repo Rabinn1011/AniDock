@@ -79,6 +79,8 @@ windows = { version = "0.62.2", features = [
     "UI_Composition_Desktop",
     "Win32_System_WinRT",
     "Win32_System_WinRT_Composition",
+    # Privacy indicators: which apps stream from a camera (sensor activity monitor)
+    "Win32_Media_MediaFoundation",
 ] }
 
 # Release builds: smallest + fastest binary. Lightweight is the project's top priority.

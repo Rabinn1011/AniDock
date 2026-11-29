@@ -56,7 +56,7 @@ static DEVICE_CHANGED: AtomicBool = AtomicBool::new(false);
 /// Debug builds: how many callbacks arrived (to see what wakes us).
 static CALLBACKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-fn post_change() {
+pub(super) fn post_change() {
     CALLBACKS.fetch_add(1, Ordering::SeqCst);
     if PENDING.swap(true, Ordering::SeqCst) {
         return;
@@ -89,6 +89,8 @@ pub struct Battery {
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct State {
+    /// Sensors in use (privacy.rs): microphone, camera.
+    pub privacy: super::privacy::InUse,
     pub net: Net,
     /// Master volume 0..1 and mute, of the default output device (None: no output device).
     pub volume: Option<(f32, bool)>,
@@ -104,6 +106,9 @@ pub struct Watchers {
     wlan: Option<HANDLE>,
     /// Wi-Fi bars shown last (0 = none yet), for `wifi_bars`' hysteresis.
     bars: u8,
+    /// Microphone / camera in use (privacy.rs), and what was read last.
+    privacy: Option<super::privacy::Watch>,
+    in_use: super::privacy::InUse,
 }
 
 struct Audio {
@@ -161,6 +166,8 @@ impl Watchers {
             net,
             wlan,
             bars: 0,
+            privacy: super::privacy::Watch::start(),
+            in_use: [false; 2],
         };
         watchers.audio_device_changed();
         // Widgets got their first reading before we found the speaker: the volume widget
@@ -203,7 +210,12 @@ impl Watchers {
                 Net::None
             }
         };
+        // Only re-read when the consent store said it changed (most reads are for volume).
+        if let Some(in_use) = self.privacy.as_ref().and_then(|p| p.read_if_changed()) {
+            self.in_use = in_use;
+        }
         State {
+            privacy: self.in_use,
             net,
             volume: self.audio.as_ref().and_then(Audio::read),
             battery: read_battery(),

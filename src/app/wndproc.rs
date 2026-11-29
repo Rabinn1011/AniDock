@@ -268,7 +268,7 @@ pub(super) extern "system" fn wndproc(
                     } else if s.on_speaker(x, y) {
                         Some(SPEAKER_KEY)
                     } else {
-                        None
+                        s.privacy_at(x, y).map(privacy_key)
                     }
                 });
                 set_pointer_or(part.is_none().then_some(x), label);
@@ -370,6 +370,17 @@ pub(super) extern "system" fn wndproc(
                     let at = status_part(x, y);
                     // The speaker mutes / unmutes instead (user, 5.7); Quick Settings is still
                     // on the Wi-Fi and battery icons (and Win+A).
+                    // A privacy icon (mic / camera / location in use): its page in Settings.
+                    let sensor = STATUS.with(|s| s.try_borrow().ok()?.privacy_at(x, y));
+                    if let Some(sensor) = sensor
+                        && pressed == status::Part::Quick
+                        && at == Some(pressed)
+                        && mouse_over(hwnd)
+                    {
+                        island_fx(pressed, x);
+                        winops::launch(sensor.settings(), "");
+                        return LRESULT(0);
+                    }
                     let speaker = STATUS.with(|s| s.try_borrow().is_ok_and(|s| s.on_speaker(x, y)));
                     if pressed == status::Part::Quick
                         && at == Some(pressed)

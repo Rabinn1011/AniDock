@@ -1,6 +1,6 @@
-//! Volume (5.7): a speaker and "45%" over a thin line that fills up from 0 to 100 % (user's
-//! idea). Scroll on it = volume up / down 2 % a notch, click = mute / unmute, hover = "Volume
-//! 45%". Muted: a crossed-out speaker, and the number and line go dim.
+//! Volume (5.7): a speaker in a ring that fills with the volume, and "45%" beside it (level.rs).
+//! Scroll on it = volume up / down 2 % a notch, click = mute / unmute, hover = "Volume 45% ·
+//! scroll to change". Muted: a crossed-out speaker, and the number and ring go dim.
 //!
 //! The same volume as the status island's speaker (ui/status/quick.rs owns the device and
 //! does the changing); Windows tells us when it changes — from here, the island, the keyboard
@@ -11,7 +11,7 @@ use std::time::Duration;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use super::level::WIDTH;
-use super::{Canvas, Widget};
+use super::{Canvas, SCROLL_HINT, Widget};
 use crate::apps::winops::Action;
 use crate::ui::status::quick;
 
@@ -75,7 +75,12 @@ impl Widget for Volume {
 
     fn hover(&self) -> Option<String> {
         let volume = self.shown.map(|(p, muted)| (p as f32 / 100.0, muted));
-        Some(quick::volume_label(volume))
+        let hint = if self.shown.is_some() {
+            SCROLL_HINT
+        } else {
+            ""
+        };
+        Some(quick::volume_label(volume) + hint)
     }
 }
 
@@ -95,8 +100,14 @@ mod tests {
     #[test]
     fn hover_says_the_volume() {
         let v = |shown| Volume { shown }.hover();
-        assert_eq!(v(Some((45, false))).as_deref(), Some("Volume 45%"));
-        assert_eq!(v(Some((45, true))).as_deref(), Some("Muted (45%)"));
+        assert_eq!(
+            v(Some((45, false))).as_deref(),
+            Some("Volume 45% · scroll to change")
+        );
+        assert_eq!(
+            v(Some((45, true))).as_deref(),
+            Some("Muted (45%) · scroll to change")
+        );
         assert_eq!(v(None).as_deref(), Some("No audio device"));
     }
 }
