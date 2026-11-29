@@ -71,6 +71,7 @@ impl Dock {
         let size = ICON * (1.0 + growth * falloff(SIDE_PAD + ICON / 2.0 - at));
         self.start.left = SIDE_PAD;
         self.start.size = size;
+        self.start.squash = self.start_squash.scale();
         extra += size - ICON;
         // The Search pill: doesn't grow, just moves over as Start does.
         self.search_left = SIDE_PAD + SLOT + extra;
@@ -97,6 +98,7 @@ impl Dock {
                 size,
                 lift: g.lift(),
                 pop: g.pop.value().max(0.0),
+                squash: g.squash.scale(),
             });
             extra += size - base;
             rest_left += g.presence() * (g.width() + SPACING);
@@ -280,8 +282,14 @@ impl Dock {
         };
         // An icon popping in overshoots its size for a moment.
         let pop = self.tiles.iter().map(|g| g.pop.value()).fold(1.0, f32::max);
+        // An icon springing back from a press stretches taller for a moment (6.4): room for
+        // the most it can, from the press until it rests (so the region changes twice, not
+        // every frame).
+        let squashing =
+            self.start_squash.is_moving() || self.tiles.iter().any(|g| g.squash.is_moving());
+        let stretch = if squashing { Squash::MAX_STRETCH } else { 1.0 };
         // Tallest icon top above the bar's top edge (icons grow up from their bottom).
-        let rise = (ICON * scale * pop + lift - (ICON_TOP + ICON)).max(0.0);
+        let rise = (ICON * scale * pop * stretch + lift - (ICON_TOP + ICON)).max(0.0);
         D2D_RECT_F {
             left: ox - left,
             top: oy - rise,

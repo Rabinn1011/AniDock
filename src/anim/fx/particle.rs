@@ -25,6 +25,9 @@ pub enum Kind {
     Ring,
     /// A light halo: a second shockwave ring, lavender and white (the clouds' colours).
     Halo,
+    /// The aura ring backwards (6.4, minimize): starts wide and faint, closes in on the
+    /// icon faster and faster, thickening and darkening as it goes.
+    Implode,
     /// Black lightning: a jagged forked bolt with a red rim, shooting out from the middle and
     /// flickering between shapes. `angle` = its direction, `size` = its length.
     Bolt,
@@ -38,9 +41,10 @@ impl Kind {
     pub const SPRITES: [Kind; 4] = [Kind::Star, Kind::Shard, Kind::Line, Kind::Glint];
 
     /// Drawing order, back to front: rings and lines behind, the flash on top.
-    pub const LAYERS: [Kind; 8] = [
+    pub const LAYERS: [Kind; 9] = [
         Kind::Halo,
         Kind::Ring,
+        Kind::Implode,
         Kind::Bolt,
         Kind::Line,
         Kind::Shard,
@@ -127,6 +131,8 @@ impl Particle {
             Kind::Glint => (t * std::f32::consts::PI).sin(),
             // The shockwave: shoots out, slowing down.
             Kind::Ring | Kind::Halo => 0.2 + 0.8 * ease_out_cubic(t),
+            // Closing in: slow at first, then rushing to the middle (ease-in).
+            Kind::Implode => 1.0 - 0.88 * t * t * t,
             Kind::Flash => 0.85 + 0.3 * t,
             // Shoots out to full length in the first moments (its thinning is in `fx/sprites`).
             Kind::Bolt => ease_out_cubic((t / 0.15).min(1.0)),
@@ -139,6 +145,7 @@ impl Particle {
         let t = self.progress().clamp(0.0, 1.0);
         match self.kind {
             Kind::Ring | Kind::Halo => 1.0 - t * t,
+            Kind::Implode => (0.35 + 1.3 * t).min(1.0),
             Kind::Flash => 0.9 * (1.0 - t) * (1.0 - t),
             _ => 1.0,
         }

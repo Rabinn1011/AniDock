@@ -15,17 +15,60 @@ thread_local! {
 /// The island's buttons are small: a smaller effect than on an app icon.
 const ISLAND_FX: f32 = 0.7;
 
-/// Play the click effect at `spot` (from the dock: `Dock::fx_spot` / `shell_fx_spot`).
-pub(super) fn click_fx(spot: Option<dock::FxSpot>) {
+/// The mouse button went down on the dock's `dock` or the island's `island`: it squashes
+/// while held (6.4).
+pub(super) fn press_squash(dock: Option<dock::Press>, island: Option<status::Part>) {
+    let dock =
+        dock.is_some_and(|p| DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.press(p))));
+    let island =
+        island.is_some_and(|p| STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.press(p))));
+    if dock || island {
+        request_frame();
+    }
+}
+
+/// The button came up (or the press became a drag): whatever squashed springs back.
+pub(super) fn release_squash() {
+    let dock = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.release()));
+    let island = STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.release()));
+    if dock | island {
+        request_frame();
+    }
+}
+
+/// Play a click effect at `spot` (from the dock: `Dock::fx_spot` / `shell_fx_spot`):
+/// `fx::IMPACT`, or for a click that launches or minimizes, `fx::LAUNCH` / `fx::MINIMIZE`.
+pub(super) fn click_fx(spot: Option<dock::FxSpot>, effect: &'static fx::Effect) {
     let Some((anchor, at, scale)) = spot else {
         return;
     };
     let played = FX.with(|f| {
         f.try_borrow_mut()
-            .is_ok_and(|mut f| f.play(&fx::IMPACT, anchor, at, scale))
+            .is_ok_and(|mut f| f.play(effect, anchor, at, scale))
     });
     if played {
         request_frame();
+    }
+}
+
+/// A window started minimizing, any way at all — its own "–" button, Win+M, a shortcut, the
+/// app itself (6.4, user: "not only when I click the icon"): its icon plays the minimize
+/// effect. Not if a click on that icon just played one (the click came first), and only a few
+/// at once (Win+M minimizes everything: a few icons imploding is plenty).
+pub(super) fn minimized_fx(hwnd: HWND) {
+    /// A click's effect counts as this window's if it started this recently (seconds).
+    const SAME_CLICK: f32 = 0.6;
+    const MOST_AT_ONCE: usize = 4;
+    let spot = DOCK.with(|d| d.try_borrow().ok()?.window_fx_spot(hwnd));
+    let Some((anchor, ..)) = spot else {
+        return;
+    };
+    let wanted = FX.with(|f| {
+        f.try_borrow()
+            .is_ok_and(|f| !f.started_within(anchor, SAME_CLICK) && f.playing() < MOST_AT_ONCE)
+    });
+    if wanted {
+        click_fx(spot, &fx::MINIMIZE);
     }
 }
 
@@ -33,7 +76,7 @@ pub(super) fn click_fx(spot: Option<dock::FxSpot>) {
 pub(super) fn island_fx(part: status::Part, x: f32) {
     let at = STATUS.with(|s| Some(s.try_borrow().ok()?.fx_spot(part, x)));
     // Anchor 0: nothing the dock knows, so it stays where it started (the island doesn't move).
-    click_fx(at.map(|at| (0, at, ISLAND_FX)));
+    click_fx(at.map(|at| (0, at, ISLAND_FX)), &fx::IMPACT);
 }
 
 /// Advance the effects by `dt`, following the dock's tiles. Returns whether any still play.

@@ -146,23 +146,71 @@ fn a_full_pool_reuses_the_oldest() {
 }
 
 #[test]
-fn impact_stays_inside_its_reach() {
+fn every_effect_stays_inside_its_reach() {
     set_level(Preset::Anime);
-    let mut fx = Fx::default();
     let (x, y) = (500.0, 120.0);
-    // Several clicks, full size and small: every particle at every frame within the box the
-    // window region opens for it.
-    for (round, scale) in [1.0, 0.7, 1.0, 0.7, 1.0].into_iter().enumerate() {
-        fx.play(&IMPACT, round as u64, (x, y), scale);
-        let reach = fx.bounds().unwrap().right - x;
-        assert!((reach - IMPACT.reach * scale).abs() < 1e-3);
-        while fx.step(DT, |_| None) {
-            for p in fx.particles.live() {
-                // Rings draw a band up to ~5 px past their radius.
-                let edge = if p.kind == Kind::Ring { 5.0 } else { 0.0 };
-                let out = (p.x - x).abs().max((p.y - y).abs()) + p.radius() + edge;
-                assert!(out <= reach, "{:?} {out} px out (reach {reach})", p.kind);
+    for effect in super::library::ALL {
+        let mut fx = Fx::default();
+        // Several clicks, full size and small: every particle at every frame within the box
+        // the window region opens for it.
+        for (round, scale) in [1.0, 0.7, 1.0, 0.7, 1.0].into_iter().enumerate() {
+            fx.play(effect, round as u64, (x, y), scale);
+            let reach = fx.bounds().unwrap().right - x;
+            assert!((reach - effect.reach * scale).abs() < 1e-3);
+            while fx.step(DT, |_| None) {
+                for p in fx.particles.live() {
+                    // Rings draw a band past their radius (an imploding one gets thick).
+                    let edge = match p.kind {
+                        Kind::Ring => 5.0,
+                        Kind::Implode => 9.0,
+                        _ => 0.0,
+                    };
+                    let out = (p.x - x).abs().max((p.y - y).abs()) + p.radius() + edge;
+                    let name = effect.name;
+                    assert!(
+                        out <= reach,
+                        "{name}: {:?} {out} px out (reach {reach})",
+                        p.kind
+                    );
+                }
             }
         }
     }
+}
+
+#[test]
+fn every_effects_cues_are_in_time_order() {
+    // The player fires them in list order: one out of order would wait for the one before.
+    for effect in super::library::ALL {
+        let times: Vec<f32> = effect.cues.iter().map(|c| c.at).collect();
+        assert!(times.is_sorted(), "{}: {times:?}", effect.name);
+    }
+}
+
+#[test]
+fn the_minimize_pulls_everything_into_the_icon() {
+    set_level(Preset::Anime);
+    let mut fx = Fx::default();
+    let (x, y) = (500.0, 120.0);
+    fx.play(&MINIMIZE, 1, (x, y), 1.0);
+    fx.step(DT, |_| None);
+    let far = |fx: &Fx, kind| {
+        fx.particles
+            .live()
+            .filter(|p| p.kind == kind)
+            .map(|p| (p.x - x).hypot(p.y - y))
+            .fold(0.0, f32::max)
+    };
+    assert!(far(&fx, Kind::Star) > 50.0, "they start out wide");
+    for _ in 0..15 {
+        fx.step(DT, |_| None);
+    }
+    // A quarter of a second later: in close, and the ring has closed in too.
+    assert!(far(&fx, Kind::Star) < 20.0, "{}", far(&fx, Kind::Star));
+    let ring = fx
+        .particles
+        .live()
+        .find(|p| p.kind == Kind::Implode)
+        .unwrap();
+    assert!(ring.radius() < 30.0, "{}", ring.radius());
 }

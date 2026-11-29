@@ -232,3 +232,60 @@ fn click_effects_go_where_the_clicked_thing_is() {
     assert!(dock.fx_spot(9).is_none());
     assert!(dock.locate_fx(0).is_none());
 }
+
+#[test]
+fn a_minimized_windows_effect_plays_on_its_apps_icon() {
+    let mut dock = Dock::default();
+    dock.update(&tracker(&["a", "b"]));
+    settle(&mut dock);
+    // b's window (hwnd 2): b's icon, the same spot as a click on it.
+    let spot = dock.window_fx_spot(HWND(2 as *mut _));
+    assert_eq!(spot, dock.fx_spot(1));
+    assert!(spot.is_some());
+    assert!(
+        dock.window_fx_spot(HWND(9 as *mut _)).is_none(),
+        "not one of ours"
+    );
+}
+
+#[test]
+fn a_pressed_icon_squashes_on_the_bar_and_springs_back() {
+    crate::anim::fx::set_level(crate::theme::Preset::Subtle);
+    let mut dock = Dock::default();
+    dock.update(&tracker(&["a", "b"]));
+    settle(&mut dock);
+    let rest = dock.shown[1].drawn();
+    assert!(dock.press(Press::Tile(1)));
+    for _ in 0..12 {
+        dock.tick(1.0 / 60.0);
+    }
+    let (l, t, r, b) = dock.shown[1].squashed();
+    assert!(
+        r - l > rest.2 - rest.0 && b - t < rest.3 - rest.1,
+        "wider, shorter"
+    );
+    assert_eq!(b, rest.3, "still standing on the bar");
+    assert_eq!((l + r) / 2.0, (rest.0 + rest.2) / 2.0, "same middle");
+    assert_eq!(
+        dock.shown[1].drawn(),
+        rest,
+        "hit-testing goes by the icon at rest"
+    );
+    assert_eq!(
+        dock.shown[0].squashed(),
+        dock.shown[0].drawn(),
+        "only the pressed one"
+    );
+    assert!(dock.release());
+    assert!(!dock.release(), "nothing pressed any more");
+    let mut frames = 0;
+    while dock.tick(1.0 / 60.0) {
+        frames += 1;
+        assert!(frames < 60, "never rested");
+    }
+    assert_eq!(dock.shown[1].squashed(), rest);
+    // Effects off: no squash.
+    crate::anim::fx::set_level(crate::theme::Preset::None);
+    assert!(!dock.press(Press::Start));
+    crate::anim::fx::set_level(crate::theme::Preset::Subtle);
+}

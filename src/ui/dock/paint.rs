@@ -2,6 +2,7 @@
 //! folders.
 
 use super::*;
+use crate::render::scale_about;
 
 impl Dock {
     /// Draw the bar and its icons at the bottom centre of the surface (the space above is
@@ -78,7 +79,7 @@ impl Dock {
                 self.sparkle = sparkle_geometry(dc).ok();
             }
             if let Some(sparkle) = &self.sparkle {
-                let (l, t, r, b) = s.drawn();
+                let (l, t, r, b) = s.squashed();
                 draw_sparkle(dc, &brush, sparkle, &at(l, t, r, b));
             }
             self.paint_search(dc, &brush, ox, oy);
@@ -185,7 +186,7 @@ impl Dock {
 
                 // Magnified icons push each other apart, so they never overlap.
                 let rect = {
-                    let (l, t, r, b) = place.drawn();
+                    let (l, t, r, b) = place.squashed();
                     at(l, t, r, b)
                 };
                 match &group.folder {
@@ -272,7 +273,13 @@ impl Dock {
             radiusX: SEARCH_H / 2.0,
             radiusY: SEARCH_H / 2.0,
         };
+        // Squashed while pressed (6.4), about its bottom middle.
+        let (sx, sy) = self.search_squash.scale();
+        let squashed = (sx, sy) != (1.0, 1.0);
         unsafe {
+            if squashed {
+                dc.SetTransform(&scale_about(sx, sy, left + SEARCH_W / 2.0, top + SEARCH_H));
+            }
             brush.SetColor(&ink(Role::Ink, 0.07 + 0.07 * hover));
             dc.FillRoundedRectangle(&box_, brush);
             if self.start_open {
@@ -340,6 +347,9 @@ impl Dock {
             });
         if let Err(e) = drawn {
             eprintln!("search pill draw failed: {e}");
+        }
+        if squashed {
+            unsafe { dc.SetTransform(&windows_numerics::Matrix3x2::identity()) };
         }
     }
 }
@@ -447,17 +457,13 @@ pub(super) fn paint_widget(
         (rect.top + rect.bottom) / 2.0,
     );
     unsafe {
-        let scaled = scale < 0.999;
+        let (sx, sy) = place.squash;
+        let scaled = scale < 0.999 || (sx, sy) != (1.0, 1.0);
         if scaled {
-            // Scale about the rect's centre: move the centre to the origin, scale, move back.
-            dc.SetTransform(&Matrix3x2 {
-                M11: scale,
-                M12: 0.0,
-                M21: 0.0,
-                M22: scale,
-                M31: cx * (1.0 - scale),
-                M32: cy * (1.0 - scale),
-            });
+            // Growing in: about the rect's centre. Then squashed (6.4) about the icon row's
+            // bottom middle: it stands on the bar, like an icon.
+            let floor = rect.bottom - 4.0;
+            dc.SetTransform(&(scale_about(scale, scale, cx, cy) * scale_about(sx, sy, cx, floor)));
         }
         if hover > 0.0 {
             brush.SetColor(&ink(HOVER.0, HOVER.1 * hover));

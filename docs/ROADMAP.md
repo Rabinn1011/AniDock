@@ -148,7 +148,8 @@ Repo stays **private** until this milestone is done.
 - ✅ 6.3 FX core: fixed-capacity particle pool, effect timelines, reduce-motion support — plus (user) the click
   impact on everything clickable (apps, widgets, Start, Search, island buttons): flash, dark aura ring + black
   lightning (red rim), lavender cloud billow, violet shards / stars / glints, halo, speed lines; Effects ▸ menu
-- ☐ 6.4 Effects: squash & stretch (press/release); per-action variants of the impact (effect map, Scope §8)
+- ✅ 6.4 Effects: squash & stretch (press/release) on everything clickable at the subtle level and up;
+  per-action variants of the impact at anime: launch (upward jet + second ring), minimize (implodes, then pops)
 - ☐ 6.5 Effects: smoke & dust puffs for window open/close, landing dust on drop (shards, sparkles, glints and
   the impact flash exist since 6.3)
 - ☐ 6.6 Onomatopoeia lettering (DirectWrite, outlined + skewed katakana)
@@ -889,3 +890,18 @@ Repo stays **private** until this milestone is done.
   `Puffs`, so the dock and the island both get them. Hover sweep A/B (release, real config, 10 s scripted
   sweeps, alternating, 4 rounds): 2.05–2.17 % of all cores with vs 1.95–2.48 % without (380–413 vs 383–465
   Mcycles/s) — no measurable cost. 186 tests.
+- 2026-11-29 — Fix (user): a widget's click effect sat ~10 px high when its graph was on — the effect's middle
+  was taken from a square as wide as the tile; widgets now use the icon row's middle (`Dock::locate_fx`).
+- 2026-11-29 — 6.4 done (user's picks: squash at subtle + anime; "same impact, a twist per action"). `anim::Squash`
+  (a spring with two feels: firm press, bouncy release that overshoots into a stretch; a tap still squashes to
+  0.6): 0.8× tall / 1.12× wide (Scope §8), about the bottom middle so icons stay on the bar. Every tile, Start,
+  Search and the island's three parts; painting only (`Place::squashed`; hit-testing and effects use the rest
+  rect); the island draws its cached content three times, each clipped to its part. The window region reserves
+  the stretch only while something squashes (two region changes per press, not one per frame). Effects:
+  `IMPACT`'s cues became shared constants; `LAUNCH` adds an upward jet of lines and stars and a wider second
+  ring; `MINIMIZE` closes an aura ring in (`Kind::Implode`), pulls lines, stars and clouds into the icon, then
+  pops (flash, bolts, halo, glints). Tests check every effect's reach and cue order. Idle 15.35 MB + 1.17 MB
+  watchdog, 0.05% CPU, exe 1.54 MB. 192 tests (+5). Follow-up (user): the minimize effect also plays when a
+  window is minimized any other way (its "–" button, Win+M, the app itself), from the minimize-start event the
+  dock already watched (`minimized_fx`); skipped if a click on the icon just played one, at most 4 at once.
+  Win+D doesn't minimize windows (it shows the desktop over them), so it has no effect. 193 tests.

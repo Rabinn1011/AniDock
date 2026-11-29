@@ -33,7 +33,7 @@ use std::cell::Cell;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 
-pub use library::IMPACT;
+pub use library::{IMPACT, LAUNCH, MINIMIZE};
 pub use pool::{Pool, Rng, Spent};
 pub use timeline::{Anchor, Effect};
 pub use trail::TrailBolts;
@@ -106,6 +106,16 @@ impl Fx {
         }
         self.plays.spawn(Play::new(effect, anchor, at, scale));
         true
+    }
+
+    /// Did an effect on `anchor` start less than `secs` ago?
+    pub fn started_within(&self, anchor: Anchor, secs: f32) -> bool {
+        self.plays.live().any(|p| p.anchor == anchor && p.t < secs)
+    }
+
+    /// How many effects are playing.
+    pub fn playing(&self) -> usize {
+        self.plays.live().count()
     }
 
     /// Advance by `dt` seconds: fire the cues that are due, move the particles. `locate`

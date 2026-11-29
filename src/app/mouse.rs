@@ -75,6 +75,7 @@ pub(super) fn start_drag(hwnd: HWND, index: usize, lparam: LPARAM) {
     };
     PRESSED.set(None); // no click when the button comes up
     DRAGGING.set(true);
+    release_squash(); // the drag window shows the icon now, at rest
     if cfg!(debug_assertions) {
         eprintln!("{} drag icon {index}", log_time());
     }

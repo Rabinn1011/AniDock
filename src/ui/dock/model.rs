@@ -426,7 +426,10 @@ impl Dock {
         moving |= self.start_pill.step(dt);
         moving |= self.start_hover.step(dt);
         moving |= self.search_hover.step(dt);
+        moving |= self.start_squash.step(dt);
+        moving |= self.search_squash.step(dt);
         for g in &mut self.tiles {
+            moving |= g.squash.step(dt);
             moving |= g.presence.step(dt);
             moving |= g.pop.step(dt);
             moving |= g.shift.step(dt);

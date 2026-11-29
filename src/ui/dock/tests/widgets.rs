@@ -194,3 +194,20 @@ fn the_drag_window_draws_a_dragged_widget() {
     assert!(dock.begin_drag(0, x, y));
     assert!(dock.ghost_view().unwrap().widget.is_none());
 }
+
+#[test]
+fn a_wide_widgets_click_effect_sits_on_the_icon_row() {
+    // Wider than tall (net): the effect's middle is the icon row's, not a square's as wide.
+    let dock = dock_with_system(vec![widget("net")], &[]);
+    let i = dock.tiles.iter().position(|t| t.widget.is_some()).unwrap();
+    let (_, (x, y), scale) = dock.fx_spot(i).unwrap();
+    let (ox, oy) = dock.bar_origin();
+    let place = dock.shown[i];
+    assert!(place.size > ICON + 10.0, "a wide widget: {}", place.size);
+    assert_eq!(y, oy + ICON_TOP + ICON / 2.0);
+    assert_eq!(x, ox + place.left + place.size / 2.0);
+    assert!(scale < 1.0);
+    // An app icon's stays its icon's middle (the same row, at rest).
+    let (_, (_, app_y), _) = dock.fx_spot(0).unwrap();
+    assert!((app_y - y).abs() < 0.01);
+}

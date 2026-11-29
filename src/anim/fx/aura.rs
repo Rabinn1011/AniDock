@@ -83,10 +83,11 @@ impl Aura {
         let variant = p.seed.wrapping_add((p.age / FLICKER) as u32) as usize;
         let at = Matrix3x2::translation(p.x, p.y);
         let (shape, scale, transform, core, alpha) = match p.kind {
-            Kind::Ring | Kind::Halo => {
+            Kind::Ring | Kind::Halo | Kind::Implode => {
                 let r = p.radius();
-                // Thick while small, thinning as it spreads.
-                let core = (1.3 + 5.0 * (1.0 - t)) * (p.size / RING_REFERENCE).sqrt();
+                // Thick while small, thinning as it spreads (or thickening as it closes in).
+                let thick = if p.kind == Kind::Implode { t } else { 1.0 - t };
+                let core = (1.3 + 5.0 * thick) * (p.size / RING_REFERENCE).sqrt();
                 let transform = Matrix3x2::scale(r, r) * at;
                 (
                     &self.rings[variant % RINGS],

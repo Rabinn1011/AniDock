@@ -438,6 +438,19 @@ fn create_d3d_device(
 }
 
 /// Colour from 0xRRGGBB plus alpha (0.0 = invisible, 1.0 = solid).
+/// A transform scaling by (`sx`, `sy`) about the point (`x`, `y`): move it to the origin,
+/// scale, move back.
+pub fn scale_about(sx: f32, sy: f32, x: f32, y: f32) -> windows_numerics::Matrix3x2 {
+    windows_numerics::Matrix3x2 {
+        M11: sx,
+        M12: 0.0,
+        M21: 0.0,
+        M22: sy,
+        M31: x * (1.0 - sx),
+        M32: y * (1.0 - sy),
+    }
+}
+
 pub fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: ((hex >> 16) & 0xFF) as f32 / 255.0,

@@ -148,7 +148,7 @@ impl Sprites {
                         fill(&shapes.thin_star, 1.0, 1.0, &c.violet);
                         fill(&shapes.thin_star, 0.8, 0.8, &c.white);
                     }
-                    Kind::Ring | Kind::Halo | Kind::Bolt | Kind::Flash => {}
+                    Kind::Ring | Kind::Halo | Kind::Implode | Kind::Bolt | Kind::Flash => {}
                 }
                 Ok(())
             })?;
@@ -252,7 +252,7 @@ pub fn paint<'a>(dc: &ID2D1DeviceContext, particles: impl Iterator<Item = &'a Pa
                     }
                     match (kind, sprites.of(kind)) {
                         (_, Some(images)) => paste(dc, images, p, r, k, &base),
-                        (Kind::Ring | Kind::Halo | Kind::Bolt, None) => {
+                        (Kind::Ring | Kind::Halo | Kind::Implode | Kind::Bolt, None) => {
                             sprites.aura.draw(dc, &brush, p, &base)
                         }
                         _ => flash(dc, &brush, &colours, p, r, &base),

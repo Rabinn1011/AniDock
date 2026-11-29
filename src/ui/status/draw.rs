@@ -65,9 +65,40 @@ impl Status {
                 self.quick,
                 (r.right - r.left),
             );
-            self.content
-                .borrow_mut()
-                .draw(dc, r, key, |dc, r| self.paint_content(dc, &brush, r))?;
+            let mut content = self.content.borrow_mut();
+            if self.squash.iter().all(|s| s.amount() == 0.0) {
+                content.draw(dc, r, key, |dc, r| self.paint_content(dc, &brush, r))?;
+                return Ok(());
+            }
+            // A part is squashed (6.4): the picture three times, each clipped to its part and
+            // squashed (or not) about the middle of that part's icons' bottom edge.
+            let floor = r.top + BAR_HEIGHT / 2.0 + ICON / 2.0;
+            let spans = [(r.left, tray_end), (tray_end, split), (split, r.right)];
+            let middles = [
+                r.left + PAD + CHEVRON_W / 2.0,
+                (tray_end + split) / 2.0,
+                (split + r.right - PAD) / 2.0,
+            ];
+            for ((left, right), (cx, squash)) in
+                spans.into_iter().zip(middles.iter().zip(&self.squash))
+            {
+                let clip = D2D_RECT_F {
+                    left,
+                    top: r.top,
+                    right,
+                    bottom: r.bottom,
+                };
+                // The clip is set before the squash: it stays the part's own, unsquashed.
+                dc.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+                let (sx, sy) = squash.scale();
+                dc.SetTransform(&crate::render::scale_about(sx, sy, *cx, floor));
+                let drawn = content.draw(dc, r, key.clone(), |dc, r| {
+                    self.paint_content(dc, &brush, r)
+                });
+                dc.SetTransform(&windows_numerics::Matrix3x2::identity());
+                dc.PopAxisAlignedClip();
+                drawn?;
+            }
         }
         Ok(())
     }

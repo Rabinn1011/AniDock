@@ -59,7 +59,7 @@ mod sections;
 mod tests;
 mod tile;
 
-pub use effects::FxSpot;
+pub use effects::{FxSpot, Press};
 pub use paint::SPARKLE_PINCH;
 pub use sections::NAME_MAX;
 // Shared with the other dock files (they all `use super::*`).
@@ -73,7 +73,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::core::Result;
 
 use crate::anim::dust::{self, Puffs};
-use crate::anim::{Spring, Tween, ease_out_cubic};
+use crate::anim::{Spring, Squash, Tween, ease_out_cubic};
 use crate::apps::icons::{self, Pixels};
 use crate::apps::tracker::{AppWindow, Tracker, is_path_id};
 use crate::apps::winops::Action;
@@ -210,6 +210,8 @@ struct Tile {
     leaving: bool,
     /// Launch bounce in progress (clicked to start; hops until its window shows up).
     bounce: Option<Bounce>,
+    /// Squash & stretch while pressed / just let go (6.4).
+    squash: Squash,
 
     // Animated (see anim/mod.rs). Targets are set in `update` / `set_hovered`, values are
     // advanced in `tick` and drawn in `paint`.
@@ -276,6 +278,10 @@ struct Place {
     lift: f32,
     /// Pop-in scale of the icon itself (the slot is `size` wide regardless).
     pop: f32,
+    /// Squash & stretch (6.4): width and height multipliers, (1, 1) at rest. Only the
+    /// painting uses them (`Place::squashed`); hit-testing, menus and effects go by the
+    /// icon at rest (`drawn`).
+    squash: (f32, f32),
 }
 
 /// Launch bounce: the clicked icon hops until the app answers — a new window appears, or (for
@@ -418,12 +424,14 @@ pub struct Dock {
     start_open: bool,
     start_pill: Spring,
     start_hover: Tween,
+    start_squash: Squash,
     /// The sparkle shape, made once on first paint (Direct2D geometry, unit size).
     sparkle: Option<ID2D1PathGeometry>,
     /// The Search pill: left edge as drawn (bar coordinates; slides as Start magnifies),
     /// hover highlight, and the font for its label (made on first paint).
     search_left: f32,
     search_hover: Tween,
+    search_squash: Squash,
     search_font: Option<IDWriteTextFormat>,
     /// What's typed into Windows' Search box (6.2, shell/search_box.rs), shown in the pill;
     /// "" = the "Search" placeholder. Bumped `search_rev` on each change (the cache's key).
@@ -499,13 +507,16 @@ impl Default for Dock {
                 size: ICON,
                 lift: 0.0,
                 pop: 1.0,
+                squash: (1.0, 1.0),
             },
             start_open: false,
             start_pill: Spring::snappy(0.0, PX),
             start_hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
+            start_squash: Squash::default(),
             sparkle: None,
             search_left: SIDE_PAD + SLOT,
             search_hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
+            search_squash: Squash::default(),
             search_font: None,
             search_text: String::new(),
             search_rev: 0,

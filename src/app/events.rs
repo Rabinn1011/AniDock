@@ -71,6 +71,9 @@ pub(super) unsafe extern "system" fn on_window_event(
         }
         return;
     }
+    if event == EVENT_SYSTEM_MINIMIZESTART {
+        minimized_fx(hwnd); // however it was minimized (6.4)
+    }
     if matches!(
         event,
         EVENT_SYSTEM_MOVESIZEEND | EVENT_SYSTEM_MINIMIZESTART | EVENT_SYSTEM_MINIMIZEEND

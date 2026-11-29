@@ -43,7 +43,7 @@ use windows::core::{PCWSTR, Result, w};
 use windows_numerics::Vector2;
 
 use crate::anim::dust;
-use crate::anim::{Tween, ease_out_cubic};
+use crate::anim::{Squash, Tween, ease_out_cubic};
 use crate::render::cache::Cached;
 use crate::render::ink::ink;
 use crate::theme::{self, Role, Tone};
@@ -102,8 +102,10 @@ pub struct Status {
     battery_text: Option<(IDWriteTextLayout, f32)>,
     quick_w: f32,
     surface: (f32, f32),
-    /// Hover highlight per part: [Quick, Clock].
+    /// Hover highlight per part: [Tray, Quick, Clock].
     hover: [Tween; 3],
+    /// Squash & stretch per part while pressed / just let go (6.4).
+    squash: [Squash; 3],
     /// Hover trail, like the dock's (3.7): on/off, the mouse's x while over the island, and
     /// the island's own dust.
     trail: bool,
@@ -132,6 +134,7 @@ impl Default for Status {
             quick_w: 0.0,
             surface: (0.0, 0.0),
             hover: [Tween::new(0.0, HOVER_FADE, ease_out_cubic); 3],
+            squash: [Squash::default(); 3],
             trail: false,
             pointer: None,
             sweep: dust::Sweep::default(),
@@ -354,6 +357,26 @@ impl Status {
         changed
     }
 
+    /// The mouse button went down on `part`: it squashes (6.4, at the *subtle* effect level
+    /// and up). Returns true if that needs a frame.
+    pub fn press(&mut self, part: Part) -> bool {
+        if !crate::anim::fx::allows(theme::Preset::Subtle) {
+            return false;
+        }
+        self.squash[part as usize].press();
+        true
+    }
+
+    /// The button came up: the pressed part springs back. True if one was pressed.
+    pub fn release(&mut self) -> bool {
+        let mut any = false;
+        for s in self.squash.iter_mut().filter(|s| s.is_held()) {
+            s.release();
+            any = true;
+        }
+        any
+    }
+
     /// The theme changed (6.1): re-make the font with the theme's and lay the text out again
     /// (another font = other widths).
     pub fn theme_changed(&mut self) {
@@ -394,6 +417,9 @@ impl Status {
             .hover
             .iter_mut()
             .fold(false, |moving, t| t.step(dt) | moving);
+        for s in &mut self.squash {
+            moving |= s.step(dt);
+        }
         moving |= self.puffs.step(dt);
         let y = self.rect().top + dust::TRAIL_Y;
         let pointer = self.pointer.filter(|_| self.trail);

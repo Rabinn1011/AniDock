@@ -290,6 +290,7 @@ pub(super) extern "system" fn wndproc(
                     return LRESULT(0);
                 }
                 PRESSED.set(None);
+                release_squash();
                 set_pointer(None);
                 backdrop_if_due(); // waited for the pointer to leave (6.2b)
                 let changed = STATUS.with(|s| {
@@ -310,19 +311,28 @@ pub(super) extern "system" fn wndproc(
                 {
                     return LRESULT(0);
                 }
+                // What's pressed squashes while the button is held (6.4).
                 if let Some(part) = status_part(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam)) {
                     PRESSED_STATUS.set(Some(part));
                     TRAY_WAS_OPEN.set(tray::flyout_open());
+                    press_squash(None, Some(part));
                     return LRESULT(0);
                 }
                 if let Some(keys) = shell_button_at(hwnd, lparam) {
                     PRESSED_SHELL.set(Some(keys));
                     START_WAS_OPEN.set(tracker::start_menu_open());
+                    let button = if on_start(hwnd, lparam) {
+                        dock::Press::Start
+                    } else {
+                        dock::Press::Search
+                    };
+                    press_squash(Some(button), None);
                     return LRESULT(0);
                 }
                 let at = icon_at(hwnd, lparam);
                 PRESSED.set(at);
-                if at.is_some() {
+                if let Some(i) = at {
+                    press_squash(Some(dock::Press::Tile(i)), None);
                     PRESS_AT.set(mouse_px(lparam));
                     // Capture the mouse: we keep getting its moves (and the button-up) even
                     // outside our window, which dragging off the dock needs.
@@ -337,11 +347,13 @@ pub(super) extern "system" fn wndproc(
                     finish_drag(hwnd, true);
                 }
                 PRESSED.set(None);
+                release_squash();
                 LRESULT(0)
             }
             // Act on release, like the Windows taskbar (lets you change your mind by
             // dragging off the icon before letting go).
             WM_LBUTTONUP => {
+                release_squash(); // whatever was pressed springs back (6.4)
                 if DRAGGING.get() {
                     finish_drag(hwnd, false);
                     return LRESULT(0);
@@ -395,7 +407,8 @@ pub(super) extern "system" fn wndproc(
                         && (!START_WAS_OPEN.get() || still_open)
                     {
                         let start = on_start(hwnd, lparam);
-                        click_fx(DOCK.with(|d| d.try_borrow().ok()?.shell_fx_spot(start)));
+                        let spot = DOCK.with(|d| d.try_borrow().ok()?.shell_fx_spot(start));
+                        click_fx(spot, &crate::anim::fx::IMPACT);
                         winops::press_keys(keys);
                     }
                     return LRESULT(0);
@@ -415,12 +428,13 @@ pub(super) extern "system" fn wndproc(
                 if let Some(i) = at
                     && pressed == Some(i)
                 {
-                    // The click effect (6.3+, anime level only), on any tile — before acting,
-                    // as acting can re-enter wndproc.
-                    click_fx(DOCK.with(|d| d.try_borrow().ok()?.fx_spot(i)));
+                    // The click effect (6.3+, anime level only), on any tile: where it plays,
+                    // found before anything changes the tiles.
+                    let spot = DOCK.with(|d| d.try_borrow().ok()?.fx_spot(i));
                     // A collapsed section's folder (4.3): open the section.
                     let opened = DOCK.with(|d| d.try_borrow_mut().ok()?.expand(i));
                     if let Some(sections) = opened {
+                        click_fx(spot, &crate::anim::fx::IMPACT);
                         preview::hide();
                         config::save_sections(&sections);
                         request_frame();
@@ -434,6 +448,15 @@ pub(super) extern "system" fn wndproc(
                     if cfg!(debug_assertions) {
                         eprintln!("{} click icon {i}: {action:?}", log_time());
                     }
+                    // Which effect, by what the click does (6.4) — played before acting, as
+                    // acting can re-enter wndproc.
+                    use crate::anim::fx::{IMPACT, LAUNCH, MINIMIZE};
+                    let effect = match &action {
+                        Some(winops::Action::Launch { .. }) => &LAUNCH,
+                        Some(winops::Action::Minimize(_)) => &MINIMIZE,
+                        _ => &IMPACT,
+                    };
+                    click_fx(spot, effect);
                     if let Some(action) = action {
                         // Launching: start the icon's bounce first (the launch itself can
                         // re-enter wndproc, see 1.8).
