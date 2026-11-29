@@ -1,8 +1,10 @@
 //! Hover-trail bolts (6.3, user: "subtle red rods along with the clouds"): at the *anime*
-//! effect level, small dark-aura bolts flicker among the dust trail's clouds.
+//! effect level, small dark-aura bolts flicker among the dust trail's clouds: two red, then
+//! one in the closing rings' dark purple, over and over (user, pre-6.6; green was tried and
+//! "doesn't really match").
 //!
-//! Cheap by design: four bolt pictures (the click impact's bolt shapes, fx/aura.rs) are drawn
-//! once into small images, and each frame only pastes a few of them — turned and scaled,
+//! Cheap by design: four bolt pictures per colour (the click impact's bolt shapes, fx/aura.rs)
+//! are drawn once into small images, and each frame only pastes a few of them — turned and scaled,
 //! flickering by switching picture every `FLICKER` seconds. Same shapes, no new geometry per
 //! bolt (user: "it doesn't have to be a new shape like the click one"). Up to `CAPACITY` live
 //! at once; nothing is allocated while they play.
@@ -11,7 +13,7 @@ use std::cell::RefCell;
 
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_INTERPOLATION_MODE_LINEAR, ID2D1Bitmap1, ID2D1DeviceContext,
+    D2D1_INTERPOLATION_MODE_LINEAR, ID2D1Bitmap1, ID2D1DeviceContext, ID2D1StrokeStyle,
 };
 use windows::core::Result;
 use windows_numerics::{Matrix3x2, Vector2};
@@ -55,6 +57,8 @@ struct TrailBolt {
     life: f32,
     size: f32,
     seed: u32,
+    /// In the closing rings' dark purple, not the red aura's.
+    purple: bool,
 }
 
 impl Spent for TrailBolt {
@@ -89,6 +93,8 @@ impl TrailBolt {
 pub struct TrailBolts {
     pool: Pool<TrailBolt, CAPACITY>,
     rng: Rng,
+    /// Bolts spawned so far, mod `PATTERN`: says the next one's colour.
+    turn: u8,
 }
 
 impl Default for TrailBolts {
@@ -96,9 +102,13 @@ impl Default for TrailBolts {
         Self {
             pool: Pool::new(TrailBolt::default()),
             rng: Rng::seeded(0xB017_7A11),
+            turn: 0,
         }
     }
 }
+
+/// The colours go round in this many bolts: red, red, purple.
+const PATTERN: u8 = 3;
 
 /// How quickly their drift slows down (per second), like the dust's.
 const DRAG: f32 = 5.0;
@@ -121,7 +131,9 @@ impl TrailBolts {
             life: self.rng.range(LIFE.0, LIFE.1),
             size: size * self.rng.range(0.85, 1.15),
             seed: self.rng.next_u32(),
+            purple: self.turn == PATTERN - 1,
         };
+        self.turn = (self.turn + 1) % PATTERN;
         self.pool.spawn(bolt);
     }
 
@@ -154,7 +166,7 @@ impl TrailBolts {
         IMAGES.with(|i| {
             let mut images = i.borrow_mut();
             // Made once, and again when the theme's aura colours change.
-            let colours = theme::aura();
+            let colours = [theme::aura(), theme::close_aura()];
             if images.as_ref().is_none_or(|i| i.colours != colours) {
                 *images = Images::new(dc, colours)
                     .inspect_err(|e| eprintln!("trail bolts: {e}"))
@@ -180,8 +192,13 @@ impl TrailBolts {
                     let centre = Vector2 { X: b.x, Y: b.y };
                     dc.SetTransform(&(Matrix3x2::rotation_around(b.angle, centre) * base));
                     let flick = b.seed.wrapping_add((b.age / FLICKER) as u32) as usize;
+                    let set = if b.purple {
+                        &images.purple
+                    } else {
+                        &images.red
+                    };
                     dc.DrawBitmap(
-                        &images.bolts[flick % VARIANTS],
+                        &set[flick % VARIANTS],
                         Some(&rect),
                         1.0,
                         D2D1_INTERPOLATION_MODE_LINEAR,
@@ -195,10 +212,12 @@ impl TrailBolts {
     }
 }
 
-/// The bolt pictures, for one set of aura colours.
+/// The bolt pictures, red and purple, for the theme's aura colours.
 struct Images {
-    bolts: [ID2D1Bitmap1; VARIANTS],
-    colours: [u32; 2],
+    red: [ID2D1Bitmap1; VARIANTS],
+    purple: [ID2D1Bitmap1; VARIANTS],
+    /// (rim / glow, core) of the red aura, then the purple one.
+    colours: [[u32; 2]; 2],
 }
 
 thread_local! {
@@ -207,36 +226,48 @@ thread_local! {
 }
 
 impl Images {
-    fn new(dc: &ID2D1DeviceContext, colours: [u32; 2]) -> Result<Self> {
-        let [red, black] = colours;
+    fn new(dc: &ID2D1DeviceContext, colours: [[u32; 2]; 2]) -> Result<Self> {
         let round = round_stroke(dc)?;
-        let mut rng = Rng::seeded(0x7EA1_B017);
-        let mut picture = || -> Result<ID2D1Bitmap1> {
-            let shape = bolt(dc, &mut rng)?;
-            let bitmap = cache::target_bitmap(dc, (SIDE, SIDE), 96.0)?;
-            cache::paint_into(dc, &bitmap, |dc| unsafe {
-                let brush = dc.CreateSolidColorBrush(&rgba(red, 1.0), None)?;
-                // The unit bolt runs from (0, 0) to (1, 0): centre it across the picture.
-                let left = (SIDE as f32 - IMAGE_LENGTH) / 2.0;
-                let mid = SIDE as f32 / 2.0;
-                dc.SetTransform(
-                    &(Matrix3x2::scale(IMAGE_LENGTH, IMAGE_LENGTH)
-                        * Matrix3x2::translation(left, mid)),
-                );
-                // Widths in picture px, divided by the scale the shape is drawn at.
-                for (colour, a, width) in [(red, 0.28, GLOW), (red, 1.0, RIM), (black, 1.0, CORE)] {
-                    brush.SetColor(&rgba(colour, a));
-                    dc.DrawGeometry(&shape, &brush, width / IMAGE_LENGTH, &round);
-                }
-                Ok(())
-            })?;
-            Ok(bitmap)
+        // The same seed for both colours: the same four shapes, in red or purple.
+        let set = |[rim, core]: [u32; 2]| -> Result<[ID2D1Bitmap1; VARIANTS]> {
+            let mut rng = Rng::seeded(0x7EA1_B017);
+            let mut picture = || picture(dc, &round, &mut rng, rim, core);
+            Ok([picture()?, picture()?, picture()?, picture()?])
         };
         Ok(Self {
-            bolts: [picture()?, picture()?, picture()?, picture()?],
+            red: set(colours[0])?,
+            purple: set(colours[1])?,
             colours,
         })
     }
+}
+
+/// One bolt picture: a soft glow and rim in `rim`, the core in `core`.
+fn picture(
+    dc: &ID2D1DeviceContext,
+    round: &ID2D1StrokeStyle,
+    rng: &mut Rng,
+    rim: u32,
+    core: u32,
+) -> Result<ID2D1Bitmap1> {
+    let shape = bolt(dc, rng)?;
+    let bitmap = cache::target_bitmap(dc, (SIDE, SIDE), 96.0)?;
+    cache::paint_into(dc, &bitmap, |dc| unsafe {
+        let brush = dc.CreateSolidColorBrush(&rgba(rim, 1.0), None)?;
+        // The unit bolt runs from (0, 0) to (1, 0): centre it across the picture.
+        let left = (SIDE as f32 - IMAGE_LENGTH) / 2.0;
+        let mid = SIDE as f32 / 2.0;
+        dc.SetTransform(
+            &(Matrix3x2::scale(IMAGE_LENGTH, IMAGE_LENGTH) * Matrix3x2::translation(left, mid)),
+        );
+        // Widths in picture px, divided by the scale the shape is drawn at.
+        for (colour, a, width) in [(rim, 0.28, GLOW), (rim, 1.0, RIM), (core, 1.0, CORE)] {
+            brush.SetColor(&rgba(colour, a));
+            dc.DrawGeometry(&shape, &brush, width / IMAGE_LENGTH, round);
+        }
+        Ok(())
+    })?;
+    Ok(bitmap)
 }
 
 #[cfg(test)]
@@ -256,6 +287,11 @@ mod tests {
         );
         bolts.spawn(100.0, 40.0, -1.0, 1.0);
         assert!(bolts.pool.slot(1).angle <= 0.0);
+        bolts.spawn(100.0, 40.0, 1.0, 1.0);
+        bolts.spawn(100.0, 40.0, 1.0, 1.0);
+        // Red, red, purple, and round again.
+        let purple: Vec<bool> = (0..4).map(|i| bolts.pool.slot(i).purple).collect();
+        assert_eq!(purple, [false, false, true, false]);
         let mut frames = 0;
         while bolts.step(1.0 / 60.0) {
             frames += 1;

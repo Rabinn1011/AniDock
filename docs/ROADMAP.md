@@ -945,3 +945,9 @@ Repo stays **private** until this milestone is done.
   violet rim and glow around a black core; user's reference: purple aura with black crackle), 50 px then 74 px
   0.14 s later, 0.6 s each; its halo 40 → 56 px, 0.3 → 0.45 s ("so fast and not noticeable"). Reach 84 → 104.
   User: "perfect". No budget run (user: minor). 196 tests.
+- 2026-11-29 — Trail bolts in two colours (user): two red, then one dark purple (the closing rings' `close_aura`),
+  round and round (`TrailBolts::turn`). A second set of four pictures, same shapes, made once (~64 KB on the GPU);
+  per frame still one paste per bolt. (Green, from the opening aura, was tried first: "doesn't really match".)
+  A/B hover sweep, red-only vs red-red-purple, 4 alternating rounds of 8 s each (x 880–1200, pass 0.8 s): old
+  349–469 Mcycles/s, 1.93–2.51% CPU; new 381–545 Mcycles/s, 1.97–2.61% CPU — overlapping, within this laptop's
+  noise. 196 tests.
