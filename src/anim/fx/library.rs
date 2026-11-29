@@ -377,12 +377,12 @@ pub static CLOSE_SMOKE: Effect = Effect {
     ],
 };
 
-/// ...and at the anime level, a pop inside the smoke: a small flash and halo, stars jumping
-/// out, glints after.
+/// ...and at the anime level, a pop inside the smoke: a small flash and halo, two dark purple
+/// aura rings crackling out one after the other, stars jumping out, glints after.
 pub static CLOSE_SPARKLE: Effect = Effect {
     name: "close sparkle",
     needs: Preset::Anime,
-    reach: DUST_REACH,
+    reach: 104.0, // the second ring's
     cues: &[
         Cue {
             at: 0.0,
@@ -397,8 +397,22 @@ pub static CLOSE_SPARKLE: Effect = Effect {
             at: 0.02,
             what: Do::Burst(Burst {
                 kind: Kind::Halo,
-                size: (40.0, 40.0),
-                life: (0.3, 0.3),
+                // (user, pre-6.6: 40 px / 0.3 s was "so fast and not noticeable")
+                size: (56.0, 56.0),
+                life: (0.45, 0.45),
+                ..BASE
+            }),
+        },
+        Cue {
+            // The aura rings, dark purple (user): slow, like the open aura's (0.6 s); the
+            // second (last cue) wider and right behind the first ("a second ring that follows
+            // it").
+            at: 0.02,
+            what: Do::Burst(Burst {
+                kind: Kind::Ring,
+                size: (50.0, 50.0),
+                life: (0.6, 0.6),
+                tint: Tint::Close,
                 ..BASE
             }),
         },
@@ -429,6 +443,16 @@ pub static CLOSE_SPARKLE: Effect = Effect {
                 size: (8.0, 11.0),
                 life: (0.28, 0.38),
                 spin: (0.0, 40.0),
+                ..BASE
+            }),
+        },
+        Cue {
+            at: 0.16,
+            what: Do::Burst(Burst {
+                kind: Kind::Ring,
+                size: (74.0, 74.0),
+                life: (0.6, 0.6),
+                tint: Tint::Close,
                 ..BASE
             }),
         },

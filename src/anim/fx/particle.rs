@@ -66,6 +66,9 @@ pub enum Tint {
     Open,
     /// Gold embers (theme `embers`): flashes only.
     Ember,
+    /// A window closing: dark purple aura (violet rim and glow, black core; theme
+    /// `close_aura*`). Rings and bolts; anything else draws as `Dark`.
+    Close,
 }
 
 #[derive(Clone, Copy, Default, Debug)]

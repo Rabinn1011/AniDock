@@ -361,7 +361,7 @@ impl Status {
         self.in_span(self.battery_span(), x, y)
     }
 
-    /// Is the mouse at (`x`, `y`) on the speaker? (5.7: scroll = volume, click = mute.)
+    /// Is the mouse at (`x`, `y`) on the speaker? (5.7: scroll = volume; a click opens Quick Settings.)
     pub fn on_speaker(&self, x: f32, y: f32) -> bool {
         self.in_span(self.speaker_span(), x, y)
     }

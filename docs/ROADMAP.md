@@ -939,3 +939,9 @@ Repo stays **private** until this milestone is done.
   redrawn (user's sketch): the icon inside a ring that fills clockwise from the top in the accent colour, the
   number beside it (`widgets/level.rs`, width 52 → 58; the old line meter is gone); their hover labels end in
   "· scroll to change". 196 tests (+2).
+- 2026-11-29 — Tweaks before 6.6 (user). The island's speaker opens Quick Settings again on a click, like Wi-Fi
+  and battery (the 5.7 click-to-mute is gone; scrolling still sets the volume, the volume widget still mutes).
+  `CLOSE_SPARKLE` gets two dark purple aura rings (new `Tint::Close`, theme `close_aura` / `close_aura_core`,
+  violet rim and glow around a black core; user's reference: purple aura with black crackle), 50 px then 74 px
+  0.14 s later, 0.6 s each; its halo 40 → 56 px, 0.3 → 0.45 s ("so fast and not noticeable"). Reach 84 → 104.
+  User: "perfect". No budget run (user: minor). 196 tests.

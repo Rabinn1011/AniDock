@@ -126,6 +126,10 @@ pub struct Effects {
     pub open_aura_core: Hex,
     /// ...and the gold embers flying up with it.
     pub embers: Hex,
+    /// The rings when a window closes (user, pre-6.6: "dark purple"): a violet rim and glow
+    /// around a near-black core.
+    pub close_aura: Hex,
+    pub close_aura_core: Hex,
 }
 
 /// How much effect the dock plays: the effect level (anim/fx). In order, least first — an
@@ -180,6 +184,8 @@ struct Palette {
     /// The opening aura: green rim / glow, pale core; and its embers.
     open_aura: [u32; 2],
     embers: u32,
+    /// The closing aura: violet rim / glow, black core.
+    close_aura: [u32; 2],
 }
 
 impl Palette {
@@ -207,6 +213,7 @@ impl Palette {
             aura: [theme.effects.aura.0, theme.effects.aura_core.0],
             open_aura: [theme.effects.open_aura.0, theme.effects.open_aura_core.0],
             embers: theme.effects.embers.0,
+            close_aura: [theme.effects.close_aura.0, theme.effects.close_aura_core.0],
         }
     }
 }
@@ -291,6 +298,11 @@ pub fn open_aura() -> [u32; 2] {
 /// The opening aura's embers.
 pub fn embers() -> u32 {
     palette().embers
+}
+
+/// The closing rings' colours: violet (rim, glow), black (core).
+pub fn close_aura() -> [u32; 2] {
+    palette().close_aura
 }
 
 /// The dust clouds' colours, in drawing order: outline, shade, light.

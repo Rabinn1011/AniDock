@@ -118,7 +118,11 @@ impl Aura {
         }
         let (glow, core_colour) = match (p.tint, p.kind) {
             // The halo in the clouds' colours instead: violet glow and rim, white core.
-            (Tint::Dark, Kind::Halo) => (theme::dust()[1], 0xFFFFFF),
+            (Tint::Dark | Tint::Close, Kind::Halo) => (theme::dust()[1], 0xFFFFFF),
+            (Tint::Close, _) => {
+                let [violet, black] = theme::close_aura();
+                (violet, black)
+            }
             (Tint::Dark | Tint::Ember, _) => {
                 let [red, black] = theme::aura();
                 (red, black)

@@ -368,8 +368,8 @@ pub(super) extern "system" fn wndproc(
                 if let Some(pressed) = PRESSED_STATUS.take() {
                     let (x, y) = (mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
                     let at = status_part(x, y);
-                    // The speaker mutes / unmutes instead (user, 5.7); Quick Settings is still
-                    // on the Wi-Fi and battery icons (and Win+A).
+                    // The speaker opens Quick Settings like Wi-Fi and battery (user, pre-6.6: it
+                    // used to mute, from 5.7); scrolling on it still changes the volume.
                     // A privacy icon (mic / camera / location in use): its page in Settings.
                     let sensor = STATUS.with(|s| s.try_borrow().ok()?.privacy_at(x, y));
                     if let Some(sensor) = sensor
@@ -379,18 +379,6 @@ pub(super) extern "system" fn wndproc(
                     {
                         island_fx(pressed, x);
                         winops::launch(sensor.settings(), "");
-                        return LRESULT(0);
-                    }
-                    let speaker = STATUS.with(|s| s.try_borrow().is_ok_and(|s| s.on_speaker(x, y)));
-                    if pressed == status::Part::Quick
-                        && at == Some(pressed)
-                        && speaker
-                        && mouse_over(hwnd)
-                    {
-                        island_fx(pressed, x);
-                        status::quick::toggle_mute();
-                        // The press hid the label: bring it back, saying "Muted (45%)".
-                        preview::hover(Some(SPEAKER_KEY));
                         return LRESULT(0);
                     }
                     if at == Some(pressed) && mouse_over(hwnd) {

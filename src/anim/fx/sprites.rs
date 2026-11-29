@@ -321,7 +321,7 @@ unsafe fn flash(
     };
     // Lavender-white, like the clouds' light top; or the opening aura's pale core, or gold.
     let colour = match p.tint {
-        Tint::Dark => c.light,
+        Tint::Dark | Tint::Close => c.light,
         Tint::Open => rgba(theme::open_aura()[1], 1.0),
         Tint::Ember => rgba(theme::embers(), 1.0),
     };

@@ -45,3 +45,7 @@ aura_core = "#0C0306"
 open_aura = "#22D860"
 open_aura_core = "#F0FFA8"
 embers = "#FFB534"
+# When a window closes: dark purple aura rings (a violet rim and glow around a near-black
+# core).
+close_aura = "#A62CFF"
+close_aura_core = "#0A0312"
