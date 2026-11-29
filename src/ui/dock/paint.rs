@@ -245,7 +245,9 @@ impl Dock {
         }
     }
 
-    /// The Search pill: a rounded box with a magnifier and "Search", like Windows' own.
+    /// The Search pill: a rounded box with a magnifier and "Search", like Windows' own. While
+    /// Start / Search is open it looks like a focused text field (6.2, user): an accent edge,
+    /// and what's typed into Windows' Search box instead of "Search", with a caret.
     pub(super) fn paint_search(
         &mut self,
         dc: &ID2D1DeviceContext,
@@ -273,14 +275,20 @@ impl Dock {
         unsafe {
             brush.SetColor(&ink(Role::Ink, 0.07 + 0.07 * hover));
             dc.FillRoundedRectangle(&box_, brush);
-            brush.SetColor(&ink(Role::Ink, 0.12));
+            if self.start_open {
+                brush.SetColor(&ink(Role::Accent, 0.9));
+            } else {
+                brush.SetColor(&ink(Role::Ink, 0.12));
+            }
             dc.DrawRoundedRectangle(&box_, brush, 1.0, None);
         }
-        // The magnifier and "Search" never change: drawn once into a cache (6.0a).
+        // The magnifier and the label change only when the typed text does: drawn once per
+        // change into a cache (6.0a), keyed by the text's revision (no string copy per frame).
         let font = self.search_font.clone();
+        let typed = &self.search_text;
         let drawn = self
             .search_cache
-            .draw(dc, box_.rect, (), |dc, rect| unsafe {
+            .draw(dc, box_.rect, self.search_rev, |dc, rect| unsafe {
                 let (left, top) = (rect.left, rect.top);
                 let mid = top + SEARCH_H / 2.0;
                 // Magnifier: a ring and a short handle down-right.
@@ -306,7 +314,11 @@ impl Dock {
                     1.6,
                     None,
                 );
-                if let Some(font) = &font {
+                if let Some(font) = &font
+                    && !typed.is_empty()
+                {
+                    draw_typed(dc, brush, font, typed, rect)?;
+                } else if let Some(font) = &font {
                     brush.SetColor(&ink(Role::Ink, 0.7));
                     let text = windows::core::HSTRING::from("Search");
                     let rect = D2D_RECT_F {
@@ -330,6 +342,65 @@ impl Dock {
             eprintln!("search pill draw failed: {e}");
         }
     }
+}
+
+/// Typed text in the Search pill (inside its cache bitmap, `rect` = the pill): after the
+/// magnifier, the *end* of the text when it's too long for the pill (where the typing is), and
+/// a caret after it. The caret doesn't blink: blinking would cost a frame every half second.
+fn draw_typed(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    font: &IDWriteTextFormat,
+    typed: &str,
+    rect: D2D_RECT_F,
+) -> Result<()> {
+    use windows_numerics::Vector2;
+    const TEXT_LEFT: f32 = 27.0;
+    const RIGHT_PAD: f32 = 10.0;
+    unsafe {
+        let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+        let wide: Vec<u16> = typed.encode_utf16().collect();
+        let layout = dwrite.CreateTextLayout(&wide, font, 2000.0, SEARCH_H)?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        layout.GetMetrics(&mut metrics)?;
+        let width = metrics.widthIncludingTrailingWhitespace;
+        let room = SEARCH_W - TEXT_LEFT - RIGHT_PAD;
+        let left = rect.left + TEXT_LEFT;
+        // Too long: slide it left so its end (and the caret) stay in view.
+        let x = left - (width - room).max(0.0);
+        let clip = D2D_RECT_F {
+            left,
+            top: rect.top,
+            right: left + room + 2.0,
+            bottom: rect.bottom,
+        };
+        dc.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        brush.SetColor(&ink(Role::Ink, 0.95));
+        dc.DrawTextLayout(
+            Vector2 { X: x, Y: rect.top },
+            &layout,
+            brush,
+            D2D1_DRAW_TEXT_OPTIONS_NONE,
+        );
+        let caret = (x + width + 1.5).min(left + room + 1.0);
+        let mid = rect.top + SEARCH_H / 2.0;
+        brush.SetColor(&ink(Role::Ink, 0.9));
+        dc.DrawLine(
+            Vector2 {
+                X: caret,
+                Y: mid - 7.0,
+            },
+            Vector2 {
+                X: caret,
+                Y: mid + 7.0,
+            },
+            brush,
+            1.2,
+            None,
+        );
+        dc.PopAxisAlignedClip();
+    }
+    Ok(())
 }
 
 /// The Search pill's label font: the theme's text font (6.1), vertically centred.

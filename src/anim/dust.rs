@@ -5,10 +5,12 @@
 //! overlapping circles with an ink outline around the *whole* trail: all outlines are drawn
 //! first, then all fills on top, so the fills cover every inner line and only the cluster's
 //! silhouette keeps its outline — neighbouring puffs merge into one cloud. Fills are two-tone
-//! (cel shading): each lobe in a cool shadow tone, then a smaller light disc shifted up-left
-//! on top, leaving a shadow crescent at the bottom right. Puffs pop in with
-//! a little overshoot, drift backwards and up while slowing down, then shrink away (no
-//! fading: fading would let the hidden inner outlines show through).
+//! (cel shading): each lobe in a shadow tone, then a smaller light disc shifted up-left
+//! on top, leaving a shadow crescent at the bottom right. Colours come from the theme (6.2:
+//! lavender with a violet shade, user). Puffs pop in with a little overshoot, drift backwards
+//! and clearly upwards while slowing down — so the trail behind the pointer rises like a
+//! slope, kicked up and flying off (6.2, user) — then shrink away (no fading: fading would
+//! let the hidden inner outlines show through).
 //!
 //! Memory: a fixed array of puffs made once — nothing is allocated while effects play
 //! (PROJECT_SCOPE §4). When it's full, the oldest puff is reused.
@@ -23,6 +25,7 @@ use windows::Win32::Graphics::Direct2D::{
 use windows_numerics::Vector2;
 
 use crate::render::{cache, rgba};
+use crate::theme;
 
 /// Most puffs alive at once. A fast sweep spawns ~55 a second, each lives ~0.4 s.
 const CAPACITY: usize = 24;
@@ -35,10 +38,11 @@ const OUTLINE: f32 = 2.4;
 /// How quickly drift slows down (per second): velocity × e^(−DRAG·t).
 const DRAG: f32 = 5.0;
 
-// Colours (theme engine comes in 6.1): an off-white cloud, cool shadow, dark ink line.
-const LIGHT: (u32, f32) = (0xF4F6FB, 1.0);
-const SHADE: (u32, f32) = (0xA9B4CC, 1.0);
-const INK: (u32, f32) = (0x0E0E16, 1.0);
+/// Upward drift of a trail puff (px/s, before drag), lowest and highest. With the drag a puff
+/// rises ~0.18 s × this over its life: ~16–21 px, from the floor of the bar to about its
+/// middle. User (6.2): "incline it, like it flies upwards" — was 18–34 (a flat trail,
+/// ~4 px); 55–80 (~12 px) was "good, a bit more".
+const RISE: (f32, f32) = (90.0, 120.0);
 /// The light disc: this fraction of the lobe's radius, shifted up-left by `HIGHLIGHT_SHIFT`
 /// of it.
 const HIGHLIGHT: f32 = 0.78;
@@ -174,7 +178,7 @@ impl Puffs {
     /// the puff drifts the other way. `size` ≈ 0.7..1.3.
     pub fn spawn(&mut self, x: f32, y: f32, dir: f32, size: f32) {
         let vx = -dir * self.random(25.0, 55.0) * size;
-        let vy = -self.random(18.0, 34.0);
+        let vy = -self.random(RISE.0, RISE.1);
         self.spawn_moving(x, y, vx, vy, size);
     }
 
@@ -299,11 +303,12 @@ impl Puffs {
     /// Draw the live puffs as Direct2D ellipses, on any render target — used by the drag
     /// window (ghost.rs), whose software target can't use the GPU discs of `paint_gpu`.
     pub fn paint(&self, dc: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush) {
+        let colours = theme::dust();
         let mut layer = usize::MAX;
         self.each_disc(|l, x, y, r| unsafe {
             if l != layer {
                 layer = l;
-                brush.SetColor(&rgba(COLOURS[l].0, COLOURS[l].1));
+                brush.SetColor(&rgba(colours[l], 1.0));
             }
             let ellipse = D2D1_ELLIPSE {
                 point: Vector2 { X: x, Y: y },
@@ -324,8 +329,10 @@ impl Puffs {
         }
         DISCS.with(|d| {
             let mut discs = d.borrow_mut();
-            if discs.is_none() {
-                *discs = Discs::new(dc)
+            // Made once, and again when the theme's dust colours change.
+            let colours = theme::dust();
+            if discs.as_ref().is_none_or(|d| d.colours != colours) {
+                *discs = Discs::new(dc, colours)
                     .inspect_err(|e| eprintln!("dust discs: {e}"))
                     .ok();
             }
@@ -351,7 +358,7 @@ impl Puffs {
                     bottom: y + h,
                 };
                 dc.DrawBitmap(
-                    &discs.0[level][l],
+                    &discs.images[level][l],
                     Some(&rect),
                     1.0,
                     D2D1_INTERPOLATION_MODE_LINEAR,
@@ -363,8 +370,6 @@ impl Puffs {
     }
 }
 
-/// The three layers' colours, in drawing order (see `Puffs::each_disc`).
-const COLOURS: [(u32, f32); 3] = [INK, SHADE, LIGHT];
 /// The disc images' radii in pixels, smallest first (like a texture's mipmaps): puff discs
 /// are 2–15 px on screen, each drawn from the next bigger image.
 const DISC_RADII: [f32; 4] = [2.5, 5.0, 10.0, 20.0];
@@ -375,17 +380,20 @@ fn disc_side(level: usize) -> u32 {
 }
 
 /// Antialiased disc images, per size and layer colour, made once on the dock's GPU context
-/// (12 images, ~7 KB in all).
-struct Discs([[ID2D1Bitmap1; 3]; DISC_RADII.len()]);
+/// (12 images, ~7 KB in all) — per set of colours (`theme::dust`: outline, shade, light).
+struct Discs {
+    images: [[ID2D1Bitmap1; 3]; DISC_RADII.len()],
+    colours: [u32; 3],
+}
 
 impl Discs {
-    fn new(dc: &ID2D1DeviceContext) -> windows::core::Result<Self> {
-        let disc = |level: usize, colour: (u32, f32)| -> windows::core::Result<ID2D1Bitmap1> {
+    fn new(dc: &ID2D1DeviceContext, colours: [u32; 3]) -> windows::core::Result<Self> {
+        let disc = |level: usize, colour: u32| -> windows::core::Result<ID2D1Bitmap1> {
             let side = disc_side(level);
             // 96 DPI: one logical unit = one pixel of the image.
             let bitmap = cache::target_bitmap(dc, (side, side), 96.0)?;
             cache::paint_into(dc, &bitmap, |dc| unsafe {
-                let brush = dc.CreateSolidColorBrush(&rgba(colour.0, colour.1), None)?;
+                let brush = dc.CreateSolidColorBrush(&rgba(colour, 1.0), None)?;
                 let c = side as f32 / 2.0;
                 let ellipse = D2D1_ELLIPSE {
                     point: Vector2 { X: c, Y: c },
@@ -398,9 +406,16 @@ impl Discs {
             Ok(bitmap)
         };
         let level = |l| -> windows::core::Result<[ID2D1Bitmap1; 3]> {
-            Ok([disc(l, INK)?, disc(l, SHADE)?, disc(l, LIGHT)?])
+            Ok([
+                disc(l, colours[0])?,
+                disc(l, colours[1])?,
+                disc(l, colours[2])?,
+            ])
         };
-        Ok(Self([level(0)?, level(1)?, level(2)?, level(3)?]))
+        Ok(Self {
+            images: [level(0)?, level(1)?, level(2)?, level(3)?],
+            colours,
+        })
     }
 }
 
@@ -446,6 +461,13 @@ mod tests {
         puffs.step(0.1);
         assert!(puffs.slots[0].x < 100.0, "drifts left (behind)");
         assert!(puffs.slots[0].y < 40.0, "drifts up");
+        // Over its life it rises clearly, more than it falls behind: the trail slopes up (6.2).
+        for _ in 0..20 {
+            puffs.step(0.02);
+        }
+        let p = puffs.slots[0];
+        assert!(40.0 - p.y > 8.0, "rose {}", 40.0 - p.y);
+        assert!(40.0 - p.y > 100.0 - p.x, "rises more than it trails");
     }
 
     #[test]

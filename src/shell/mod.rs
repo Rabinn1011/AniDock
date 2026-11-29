@@ -13,6 +13,7 @@ pub mod fullscreen;
 pub mod network;
 pub mod power;
 pub mod scene;
+pub mod search_box;
 pub mod taskbar;
 pub mod tray;
 pub mod trayicon;

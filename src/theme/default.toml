@@ -31,3 +31,8 @@ font = "Segoe UI"
 # "none" (no dust trail), "subtle" (today's effects) or "anime" (comes with Phase 6's
 # anime effects; same as subtle until then).
 preset = "subtle"
+# The dust clouds (hover trail, unpin poof): their light top, their shaded underside, and
+# the outline around the whole cloud.
+dust = "#EFE8FF"
+dust_shade = "#A98BE0"
+dust_outline = "#1C1230"

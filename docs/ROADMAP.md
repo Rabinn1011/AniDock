@@ -137,7 +137,9 @@ Repo stays **private** until this milestone is done.
   built-in Default + your own files in the themes folder (`based_on`, only what changes), picked in the
   Kiradock menu → Theme or `theme = ` in config.toml, live reload, commented themes/example.toml. Sizes stay
   config settings (7.2), not theme tokens (user picks).
-- ☐ 6.2 Default theme polish (light + dark)
+- ✅ 6.2 Default theme polish (user: "everything is good", two changes): the dust trail rises at a slant and
+  has a violet tint (theme tokens `dust`, `dust_shade`, `dust_outline`); the Search pill shows what's typed into
+  Windows' Search box, like a focused text field (accent edge, text, caret)
 - ✅ 6.2b Readability over light backgrounds (user, 2026-11-28; the 3.8 halo was removed for cost; white
   PowerPoint slide behind the dock: "literally unreadable"): content flips to dark ink over light backdrops, and
   the bar surface with it (Tinted / Opaque fill turns light, the edge dark — free). One brightness value from
@@ -183,6 +185,9 @@ Repo stays **private** until this milestone is done.
 - ☐ A.2 Todo / quick notes popup panel (user, 2026-11-28; was 5.8)
 - ☐ A.3 Pomodoro timer (user, 2026-11-28; was 5.9)
 - ☐ A.4 Weather (Open-Meteo, location from config) (user, 2026-11-28; was 5.10)
+- ☐ A.5 Dock size setting (user, 2026-11-29): one scale for the whole dock and island — bar height, icons,
+  widgets, text, island all grow together (and the reserved strip / window with them). Why: widget labels
+  ("CPU", "RAM") and small glyphs like the Bluetooth icon are hard to read at today's size
 
 ---
 
@@ -843,3 +848,17 @@ Repo stays **private** until this milestone is done.
   live; a typo → message + default. Spin A/B (frames non-stop, 3 rounds): 357–425 vs 384–473 Mcycles/s before
   (noise, no regression). Idle 15.0 MB + 1.2 MB watchdog, 0.06% CPU, exe 1.44 MB (+0.18: TOML table paths).
   178 tests (+6).
+- 2026-11-29 — 6.2 done (user). Trail: puffs rise 90–120 px/s before drag (was 18–34; 55–80 was "a bit more"),
+  ~16–21 px over a life — from the bar's floor to about its middle, so the trail slopes up behind the pointer.
+  Colours now theme tokens in `[effects]`: lavender #EFE8FF, violet shade #A98BE0, plum outline #1C1230 (were
+  off-white / grey-blue / near-black); the pre-drawn disc images are re-made when they change. Search pill (user:
+  a friend clicked it, typed, and looked at our pill for the letters): shell/search_box.rs — while Start / Search
+  is open (`update_scene`), a thread reads Windows' box over UI Automation every 80 ms: the focused element of the
+  Search window's process with AutomationId `SearchTextBox` (spike: a RichEditBox whose Value follows every
+  keystroke), only that element, no keyboard hook. Posts SEARCH_TEXT_MSG on change; ends ≤ 3 polls after Search
+  leaves the front. Pill: accent edge while open, the typed text (its end in view when long, clipped) and a
+  static caret, cached per text revision (no per-frame string copy). Cost: Search open 15.1 vs 17.7–24.0
+  Mcycles/s closed (noise); debug reads ~1.4 ms wall each, mostly waiting on SearchHost. Idle A/B vs 6.1 (4
+  rounds): 7.1–12.4 vs 9.2–10.9 Mcycles/s, 0.05–0.09% vs 0.03–0.07% (TotalProcessorTime ticks are 15.6 ms =
+  ~0.01% steps); a minute of debug log shows nothing new running at idle (one backdrop read at startup). Idle
+  15.1 MB + 1.2 MB watchdog, exe 1.46 MB. 178 tests. Also logged A.5 (dock size setting, user).

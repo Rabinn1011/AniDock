@@ -111,6 +111,11 @@ pub struct Text {
 #[serde(deny_unknown_fields)]
 pub struct Effects {
     pub preset: Preset,
+    /// Dust clouds (6.2, user: "a little purple/violet tint"): light top, shaded underside,
+    /// outline.
+    pub dust: Hex,
+    pub dust_shade: Hex,
+    pub dust_outline: Hex,
 }
 
 /// How much effect the dock plays (6.3+ builds on it).
@@ -143,6 +148,8 @@ struct Palette {
     bar_radius: f32,
     tile_radius: f32,
     preset: Preset,
+    /// Dust layers in drawing order: outline, shade, light (anim/dust.rs).
+    dust: [u32; 3],
 }
 
 impl Palette {
@@ -162,6 +169,11 @@ impl Palette {
             bar_radius: theme.shape.bar_radius.clamp(0.0, MAX_BAR_RADIUS),
             tile_radius: theme.shape.tile_radius.clamp(0.0, MAX_TILE_RADIUS),
             preset: theme.effects.preset,
+            dust: [
+                theme.effects.dust_outline.0,
+                theme.effects.dust_shade.0,
+                theme.effects.dust.0,
+            ],
         }
     }
 }
@@ -230,6 +242,11 @@ pub fn tile_radius() -> f32 {
 
 pub fn preset() -> Preset {
     palette().preset
+}
+
+/// The dust clouds' colours, in drawing order: outline, shade, light.
+pub fn dust() -> [u32; 3] {
+    palette().dust
 }
 
 /// The text font's family name.

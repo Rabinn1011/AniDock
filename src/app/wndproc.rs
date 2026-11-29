@@ -503,6 +503,17 @@ pub(super) extern "system" fn wndproc(
                 backdrop_measured(wparam, lparam);
                 LRESULT(0)
             }
+            SEARCH_TEXT_MSG => {
+                let text = crate::shell::search_box::text();
+                let changed = DOCK.with(|d| {
+                    d.try_borrow_mut()
+                        .is_ok_and(|mut d| d.set_search_text(text))
+                });
+                if changed {
+                    request_frame();
+                }
+                LRESULT(0)
+            }
             RESCAN_MSG => {
                 RESCAN_PENDING.set(false);
                 if !resync() {

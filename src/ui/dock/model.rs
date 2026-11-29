@@ -110,6 +110,16 @@ impl Dock {
         self.widget_fonts = None;
     }
 
+    /// What's typed into Windows' Search box now (6.2). Returns true if the pill changed.
+    pub fn set_search_text(&mut self, text: String) -> bool {
+        if text == self.search_text {
+            return false;
+        }
+        self.search_text = text;
+        self.search_rev = self.search_rev.wrapping_add(1);
+        true
+    }
+
     pub fn set_magnification(&mut self, magnification: f32) {
         let (lo, hi) = MAGNIFICATION_RANGE;
         // `clamp` would panic on NaN (e.g. `nan` in the config); `max/min` just ignore it.

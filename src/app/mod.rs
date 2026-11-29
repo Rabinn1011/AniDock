@@ -192,6 +192,8 @@ const HAND_FOCUS_MSG: u32 = WM_APP + 6;
 
 /// Posted to ourselves: re-scan the windows (see `on_window_event`).
 const RESCAN_MSG: u32 = WM_APP + 5;
+/// Message (6.2): the text in Windows' Search box changed (shell/search_box.rs).
+const SEARCH_TEXT_MSG: u32 = WM_APP + 11;
 
 /// While a frame is wanted, wait at most this long for the swap chain's "ready" signal
 /// before drawing anyway (see the frame loop).

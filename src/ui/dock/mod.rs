@@ -419,8 +419,12 @@ pub struct Dock {
     search_left: f32,
     search_hover: Tween,
     search_font: Option<IDWriteTextFormat>,
-    /// The Search pill's magnifier and label, drawn once (6.0a).
-    search_cache: Cached<()>,
+    /// What's typed into Windows' Search box (6.2, shell/search_box.rs), shown in the pill;
+    /// "" = the "Search" placeholder. Bumped `search_rev` on each change (the cache's key).
+    search_text: String,
+    search_rev: u32,
+    /// The Search pill's magnifier and label / typed text, drawn once per change (6.0a).
+    search_cache: Cached<u32>,
     /// The widgets' shared fonts (made on first paint, like `search_font`).
     widget_fonts: Option<widgets::Fonts>,
     /// Bar width at rest (logical px): follows the icons' presence, so it animates with them.
@@ -497,6 +501,8 @@ impl Default for Dock {
             search_left: SIDE_PAD + SLOT,
             search_hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
             search_font: None,
+            search_text: String::new(),
+            search_rev: 0,
             search_cache: Cached::default(),
             widget_fonts: None,
             rest_width: SIDE_PAD * 2.0 + ICON,

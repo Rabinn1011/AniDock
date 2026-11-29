@@ -164,6 +164,12 @@ pub(super) fn update_scene() {
     {
         request_frame();
     }
+    // Start / Search open: show what's typed into its box in our Search pill (6.2).
+    if scene.is_some_and(|s| s.start_search) {
+        crate::shell::search_box::watch(main.0 as isize, SEARCH_TEXT_MSG);
+    } else {
+        crate::shell::search_box::stop();
+    }
     want_backdrop(); // and how bright it is behind the bar (6.2b)
 }
 
