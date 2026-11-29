@@ -1,7 +1,7 @@
 //! The effects themselves, as timelines (constant data, nothing to set up at runtime).
 //! Our own designs (PROJECT_SCOPE §8: originality rule).
 
-use super::particle::Kind;
+use super::particle::{Kind, Tint};
 use super::timeline::{Burst, Clouds, Cue, Do, Effect};
 use crate::theme::Preset;
 
@@ -18,6 +18,7 @@ const BASE: Burst = Burst {
     drag: 0.0,
     gravity: 0.0,
     face: false,
+    tint: Tint::Dark,
 };
 
 /// The click impact (6.3, user: "really cool looking", on everything you click): a manga
@@ -210,9 +211,330 @@ pub static MINIMIZE: Effect = Effect {
     ],
 };
 
+// ---- Windows opening and closing, drops landing (6.5). Each is a theme-neutral dust effect
+// (the *subtle* level, like the unpin poof) and an anime extra played with it (the anime level
+// only): `Dock::take_fx` says which, the app plays both. ----
+
+/// The furthest the dust effects get (logical px at scale 1).
+const DUST_REACH: f32 = 84.0;
+
+/// A window opened (6.5): its icon lands with a squash (the dock) and kicks up dust to both
+/// sides along the bar. Played at the icon's foot.
+pub static OPEN_DUST: Effect = Effect {
+    name: "open dust",
+    needs: Preset::Subtle,
+    reach: DUST_REACH,
+    cues: &[
+        Cue {
+            at: 0.0,
+            what: Do::Clouds(Clouds {
+                count: 3,
+                angles: (-200.0, -160.0), // left, a little up
+                start: (6.0, 10.0),
+                speed: (90.0, 130.0),
+                size: (0.8, 1.2),
+                life: (0.4, 0.55),
+                lift: 14.0,
+            }),
+        },
+        Cue {
+            at: 0.0,
+            what: Do::Clouds(Clouds {
+                count: 3,
+                angles: (-20.0, 20.0), // right
+                start: (6.0, 10.0),
+                speed: (90.0, 130.0),
+                size: (0.8, 1.2),
+                life: (0.4, 0.55),
+                lift: 14.0,
+            }),
+        },
+    ],
+};
+
+/// A window opened other than from the dock (6.5, user: green-yellow aura lines and bolts,
+/// "along with the clouds"; a dock launch has its own effect on the click): the click impact's
+/// shape in a green aura — a pale flash, a crackling green ring, green lightning forking out,
+/// the clouds billowing, gold embers floating up, a green halo and
+/// glints. As long as the click impact. Played at the icon's middle, with the dust.
+pub static OPEN_AURA: Effect = Effect {
+    name: "open aura",
+    needs: Preset::Anime,
+    reach: 104.0,
+    cues: &[
+        Cue {
+            at: 0.0,
+            what: Do::Burst(Burst {
+                kind: Kind::Flash,
+                size: (22.0, 22.0),
+                life: (0.14, 0.14),
+                tint: Tint::Open,
+                ..BASE
+            }),
+        },
+        Cue {
+            at: 0.0,
+            what: Do::Burst(Burst {
+                kind: Kind::Ring,
+                size: (46.0, 46.0),
+                // Slower than the click's ring (user: 0.36 s was "too fast to even notice").
+                life: (0.6, 0.6),
+                tint: Tint::Open,
+                ..BASE
+            }),
+        },
+        Cue {
+            at: 0.0,
+            what: Do::Burst(Burst {
+                kind: Kind::Bolt,
+                count: 3,
+                angles: (-190.0, 10.0),
+                start: (12.0, 16.0),
+                size: (38.0, 58.0),
+                life: (0.34, 0.46),
+                face: true,
+                tint: Tint::Open,
+                ..BASE
+            }),
+        },
+        // (Four short bolts flickering straight up were here too: "a lot of rods" with the
+        // three above, user — three, like the click's.)
+        CLOUDS,
+        Cue {
+            at: 0.05,
+            what: Do::Burst(Burst {
+                kind: Kind::Flash,
+                // Embers: small gold sparks drifting up (negative gravity) and fading.
+                count: 9,
+                angles: (-170.0, -10.0),
+                start: (8.0, 16.0),
+                speed: (100.0, 170.0),
+                size: (2.2, 3.6),
+                life: (0.45, 0.65),
+                drag: 2.5,
+                gravity: -60.0,
+                tint: Tint::Ember,
+                ..BASE
+            }),
+        },
+        Cue {
+            at: 0.1,
+            what: Do::Burst(Burst {
+                kind: Kind::Halo,
+                size: (64.0, 64.0),
+                life: (0.45, 0.45),
+                tint: Tint::Open,
+                ..BASE
+            }),
+        },
+        GLINTS,
+        Cue {
+            // A second crackling ring, wider, right behind the first (user: "make it
+            // noticeable").
+            at: 0.16,
+            what: Do::Burst(Burst {
+                kind: Kind::Ring,
+                size: (72.0, 72.0),
+                life: (0.6, 0.6),
+                tint: Tint::Open,
+                ..BASE
+            }),
+        },
+    ],
+};
+
+/// A window closed (6.5): a puff of smoke from the middle of its icon (which, for an app's
+/// last unpinned window, shrinks away inside it), rising, with a few wisps after.
+pub static CLOSE_SMOKE: Effect = Effect {
+    name: "close smoke",
+    needs: Preset::Subtle,
+    reach: DUST_REACH,
+    cues: &[
+        Cue {
+            at: 0.0,
+            what: Do::Clouds(Clouds {
+                count: 8,
+                angles: (0.0, 360.0),
+                start: (4.0, 10.0),
+                speed: (50.0, 90.0),
+                size: (1.2, 1.8),
+                life: (0.55, 0.75),
+                lift: 36.0,
+            }),
+        },
+        Cue {
+            at: 0.08,
+            what: Do::Clouds(Clouds {
+                count: 4,
+                angles: (-160.0, -20.0),
+                start: (2.0, 6.0),
+                speed: (30.0, 50.0),
+                size: (0.9, 1.3),
+                life: (0.5, 0.6),
+                lift: 50.0,
+            }),
+        },
+    ],
+};
+
+/// ...and at the anime level, a pop inside the smoke: a small flash and halo, stars jumping
+/// out, glints after.
+pub static CLOSE_SPARKLE: Effect = Effect {
+    name: "close sparkle",
+    needs: Preset::Anime,
+    reach: DUST_REACH,
+    cues: &[
+        Cue {
+            at: 0.0,
+            what: Do::Burst(Burst {
+                kind: Kind::Flash,
+                size: (16.0, 16.0),
+                life: (0.1, 0.1),
+                ..BASE
+            }),
+        },
+        Cue {
+            at: 0.02,
+            what: Do::Burst(Burst {
+                kind: Kind::Halo,
+                size: (40.0, 40.0),
+                life: (0.3, 0.3),
+                ..BASE
+            }),
+        },
+        Cue {
+            at: 0.02,
+            what: Do::Burst(Burst {
+                kind: Kind::Star,
+                count: 5,
+                angles: (-170.0, -10.0),
+                start: (10.0, 14.0),
+                speed: (130.0, 190.0),
+                size: (7.0, 10.0),
+                life: (0.45, 0.55),
+                spin: (90.0, 300.0),
+                drag: 3.5,
+                gravity: 140.0,
+                ..BASE
+            }),
+        },
+        Cue {
+            at: 0.1,
+            what: Do::Burst(Burst {
+                kind: Kind::Glint,
+                count: 3,
+                angles: (-180.0, 0.0),
+                start: (20.0, 40.0),
+                speed: (6.0, 14.0),
+                size: (8.0, 11.0),
+                life: (0.28, 0.38),
+                spin: (0.0, 40.0),
+                ..BASE
+            }),
+        },
+    ],
+};
+
+/// A dragged icon landed back in the dock (6.5): it squashes (the dock) and dust skids out to
+/// both sides, quicker and wider than a window's.
+pub static LAND_DUST: Effect = Effect {
+    name: "land dust",
+    needs: Preset::Subtle,
+    reach: DUST_REACH,
+    cues: &[
+        Cue {
+            at: 0.0,
+            what: Do::Clouds(Clouds {
+                count: 4,
+                angles: (-195.0, -165.0),
+                start: (6.0, 10.0),
+                speed: (130.0, 180.0),
+                size: (0.9, 1.4),
+                life: (0.45, 0.6),
+                lift: 10.0,
+            }),
+        },
+        Cue {
+            at: 0.0,
+            what: Do::Clouds(Clouds {
+                count: 4,
+                angles: (-15.0, 15.0),
+                start: (6.0, 10.0),
+                speed: (130.0, 180.0),
+                size: (0.9, 1.4),
+                life: (0.45, 0.6),
+                lift: 10.0,
+            }),
+        },
+    ],
+};
+
+/// ...and at the anime level, short speed lines skidding out flat and two glints.
+pub static LAND_SPARKLE: Effect = Effect {
+    name: "land sparkle",
+    needs: Preset::Anime,
+    reach: DUST_REACH,
+    cues: &[
+        Cue {
+            at: 0.0,
+            what: Do::Burst(Burst {
+                kind: Kind::Line,
+                count: 3,
+                angles: (-188.0, -172.0),
+                start: (18.0, 22.0),
+                speed: (220.0, 280.0),
+                size: (7.0, 10.0),
+                life: (0.16, 0.22),
+                drag: 6.0,
+                face: true,
+                ..BASE
+            }),
+        },
+        Cue {
+            at: 0.0,
+            what: Do::Burst(Burst {
+                kind: Kind::Line,
+                count: 3,
+                angles: (-8.0, 8.0),
+                start: (18.0, 22.0),
+                speed: (220.0, 280.0),
+                size: (7.0, 10.0),
+                life: (0.16, 0.22),
+                drag: 6.0,
+                face: true,
+                ..BASE
+            }),
+        },
+        Cue {
+            at: 0.05,
+            what: Do::Burst(Burst {
+                kind: Kind::Glint,
+                count: 2,
+                angles: (-150.0, -30.0),
+                start: (24.0, 40.0),
+                speed: (6.0, 12.0),
+                size: (7.0, 10.0),
+                life: (0.26, 0.34),
+                spin: (0.0, 40.0),
+                ..BASE
+            }),
+        },
+    ],
+};
+
 /// Every effect (for the tests).
 #[cfg(test)]
-pub static ALL: [&Effect; 3] = [&IMPACT, &LAUNCH, &MINIMIZE];
+pub static ALL: [&Effect; 9] = [
+    &IMPACT,
+    &LAUNCH,
+    &MINIMIZE,
+    &OPEN_DUST,
+    &OPEN_AURA,
+    &CLOSE_SMOKE,
+    &CLOSE_SPARKLE,
+    &LAND_DUST,
+    &LAND_SPARKLE,
+];
 
 /// Seconds the minimize's ring takes to close in (its pop comes as it arrives).
 const IMPLODE: f32 = 0.28;
@@ -298,6 +620,7 @@ const SHARDS: Cue = Cue {
         drag: 3.6,
         gravity: 460.0,
         face: true,
+        tint: Tint::Dark,
     }),
 };
 

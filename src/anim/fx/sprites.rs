@@ -23,7 +23,7 @@ use windows::core::Result;
 use windows_numerics::{Matrix3x2, Vector2};
 
 use super::aura::Aura;
-use super::particle::{Kind, Particle};
+use super::particle::{Kind, Particle, Tint};
 use crate::render::{cache, rgba};
 use crate::theme;
 
@@ -319,10 +319,15 @@ unsafe fn flash(
         a: colour.a * a,
         ..colour
     };
+    // Lavender-white, like the clouds' light top; or the opening aura's pale core, or gold.
+    let colour = match p.tint {
+        Tint::Dark => c.light,
+        Tint::Open => rgba(theme::open_aura()[1], 1.0),
+        Tint::Ember => rgba(theme::embers(), 1.0),
+    };
     unsafe {
         dc.SetTransform(base);
-        // Lavender-white, like the clouds' light top.
-        brush.SetColor(&with(c.light, alpha));
+        brush.SetColor(&with(colour, alpha));
         dc.FillEllipse(&ellipse, brush);
     }
 }

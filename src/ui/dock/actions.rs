@@ -16,6 +16,7 @@ impl Dock {
         else {
             return false;
         };
+        g.launched_at = Some(std::time::Instant::now());
         match &mut g.bounce {
             // Clicked again mid-bounce: keep hopping (don't restart mid-air), reset the clock.
             Some(b) => {

@@ -54,9 +54,24 @@ impl Kind {
     ];
 }
 
+/// Which colours an aura shape (ring, halo, bolt) or a flash is drawn in (6.5). Sprites
+/// (stars, shards, lines, glints) always use the dust clouds' colours.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Tint {
+    /// The click impact's: dark aura (red rim, black core), violet-white halo, lavender flash.
+    #[default]
+    Dark,
+    /// A window opening other than from the dock: green aura and halo, pale yellow-green core
+    /// and flash (theme `open_aura*`).
+    Open,
+    /// Gold embers (theme `embers`): flashes only.
+    Ember,
+}
+
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Particle {
     pub kind: Kind,
+    pub tint: Tint,
     /// Centre (surface coordinates, logical px).
     pub x: f32,
     pub y: f32,

@@ -8,7 +8,30 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::*;
 use crate::anim::fx::{self, Anchor};
+use crate::apps::tracker;
 use crate::theme::Preset;
+
+/// Effects the dock asks the app to play (6.5), each on a tile.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DockFx {
+    /// One of its app's windows opened, not from the dock (desktop, Search, Start, another
+    /// app, the app itself): it lands with a squash and kicks up dust, in a green aura.
+    Opened,
+    /// A window launched from the dock showed up (the click already played its effect): the
+    /// landing squash and dust only.
+    Launched,
+    /// One of its windows closed: a puff of smoke.
+    Closed,
+    /// It was dropped back into the dock (a drag): landing dust.
+    Landed,
+}
+
+/// A window that shows up this soon after its icon was clicked to launch counts as launched
+/// from the dock (seconds; slow apps take a while, even after the bounce gave up).
+const LAUNCH_WAIT: f32 = 20.0;
+
+/// Most effects one rebuild asks for (session restore can open a dozen windows at once).
+const MOST_EVENTS: usize = 4;
 
 /// What the mouse button went down on (it squashes while held, 6.4).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -21,6 +44,9 @@ pub enum Press {
 /// Where an effect plays: what it's anchored to, where that is now (surface coordinates),
 /// and how big the effect is there (1 = an app icon).
 pub type FxSpot = (Anchor, (f32, f32), f32);
+
+/// Opening and landing dust starts this far above the icon's bottom edge (logical px).
+const FOOT: f32 = 3.0;
 
 /// Effect sizes: app icons get the full effect; wider or smaller things a smaller one.
 const APP_FX: f32 = 1.0;
@@ -72,6 +98,111 @@ impl Dock {
             APP_FX
         };
         Some((anchor, self.locate_fx(anchor)?, scale))
+    }
+
+    /// Which icon (by anchor) has which window now: `note_window_changes` compares against it.
+    pub(super) fn window_snapshot(&self) -> Vec<(HWND, Anchor)> {
+        let mut had = Vec::new();
+        for t in &self.tiles {
+            let anchor = anchor_of(&t.app_id);
+            had.extend(t.windows.iter().map(|&h| (h, anchor)));
+        }
+        had
+    }
+
+    /// After a rebuild: windows that are new since `had` puff on their icon as they open
+    /// (and the icon lands with a squash), windows that are gone puff smoke where their icon
+    /// is. One per icon; a window moving to another icon (pinned, unpinned) is neither, and
+    /// nor is one going to or coming back from another virtual desktop (`parked`).
+    pub(super) fn note_window_changes(&mut self, had: &[(HWND, Anchor)]) {
+        // Forget parked windows that have since closed (on their desktop: no puff here).
+        self.parked.retain(|&h| tracker::exists(h));
+        for &(hwnd, anchor) in had {
+            if self.windows.iter().any(|w| w.hwnd == hwnd) {
+                continue; // still here
+            }
+            if tracker::is_parked(hwnd) {
+                self.parked.push(hwnd);
+                continue;
+            }
+            let noted = self.fx_events.contains(&(anchor, DockFx::Closed));
+            if !noted && self.fx_events.len() < MOST_EVENTS {
+                self.fx_events.push((anchor, DockFx::Closed));
+            }
+        }
+        let squash = fx::allows(Preset::Subtle);
+        for t in &mut self.tiles {
+            if t.folded || t.leaving || self.fx_events.len() >= MOST_EVENTS {
+                continue;
+            }
+            let mut opened = false;
+            for w in &t.windows {
+                if had.iter().any(|(h, _)| h == w) {
+                    continue;
+                }
+                // Back from another desktop: it didn't open.
+                match self.parked.iter().position(|h| h == w) {
+                    Some(i) => {
+                        self.parked.swap_remove(i);
+                    }
+                    None => opened = true,
+                }
+            }
+            if !opened {
+                continue;
+            }
+            // A launch bounce lands first: its dust comes then (`tick`).
+            if t.bounce.is_some() {
+                continue;
+            }
+            if squash {
+                t.squash.land();
+            }
+            // Launched from the dock a moment ago: the click had its effect.
+            let launched = t
+                .launched_at
+                .take()
+                .is_some_and(|at| at.elapsed().as_secs_f32() < LAUNCH_WAIT);
+            let kind = if launched {
+                DockFx::Launched
+            } else {
+                DockFx::Opened
+            };
+            self.fx_events.push((anchor_of(&t.app_id), kind));
+        }
+    }
+
+    /// The dragged icon of `app_id` landed back in its slot: a squash and landing dust.
+    pub(super) fn landed(&mut self, app_id: &str) {
+        let Some(tile) = self.tiles.iter_mut().find(|t| t.app_id == app_id) else {
+            return;
+        };
+        if fx::allows(Preset::Subtle) {
+            tile.squash.land();
+        }
+        self.fx_events.push((anchor_of(app_id), DockFx::Landed));
+    }
+
+    /// The effects asked for since the last call, with where each plays now: the icon's
+    /// middle, and the y of its foot (where dust is kicked up). (No allocation when there are
+    /// none — nearly every frame.)
+    pub fn take_fx(&mut self) -> Vec<(FxSpot, f32, DockFx)> {
+        let events = std::mem::take(&mut self.fx_events);
+        let (ox, oy) = self.bar_origin();
+        events
+            .into_iter()
+            .filter_map(|(anchor, kind)| {
+                // Closing apps are shrinking away (`leaving`): still where they were.
+                let (_, place) = self
+                    .tiles
+                    .iter()
+                    .zip(&self.shown)
+                    .find(|(t, _)| !t.folded && anchor_of(&t.app_id) == anchor)?;
+                let (l, t, r, b) = place.drawn();
+                let middle = (ox + (l + r) / 2.0, oy + (t + b) / 2.0);
+                Some(((anchor, middle, APP_FX), oy + b - FOOT, kind))
+            })
+            .collect()
     }
 
     /// Where the effect for something that happened to `hwnd` plays: on its app's icon (`None`

@@ -160,6 +160,9 @@ impl Dock {
                 .collect()
         };
         let before = snapshot(&self.tiles);
+        // Which windows each icon had, to see which opened and closed (6.5). Not on the first
+        // update: the windows already open then aren't opening.
+        let had = self.started.then(|| self.window_snapshot());
         // Where each icon sat, to slide the ones that change places (below).
         let rest_before: Vec<(String, f32)> = self
             .tiles
@@ -277,6 +280,9 @@ impl Dock {
             self.tiles.insert(at, g);
         }
         self.place_dragged();
+        if let Some(had) = &had {
+            self.note_window_changes(had);
+        }
         // Everything in a collapsed section folds away behind its folder tile (4.3) —
         // including running apps that landed there and a pin dragged into it.
         for g in &mut self.tiles {
@@ -338,7 +344,11 @@ impl Dock {
         let change = if !same_icons {
             self.hovered = None; // icons moved under the mouse; the next mouse move fixes it
             Change::Relayout
-        } else if after != before || self.focused != focused_before {
+        } else if after != before
+            || self.focused != focused_before
+            // (A puff to play: a second window opening changes nothing else that's drawn.)
+            || !self.fx_events.is_empty()
+        {
             Change::Repaint
         } else {
             Change::None
@@ -438,6 +448,13 @@ impl Dock {
                     moving = true;
                 } else {
                     g.bounce = None; // landed
+                    // With a little squash and dust (6.5): its window opened (or it gave up).
+                    if crate::anim::fx::allows(theme::Preset::Subtle) {
+                        g.squash.land();
+                    }
+                    let anchor = super::effects::anchor_of(&g.app_id);
+                    self.fx_events.push((anchor, DockFx::Launched));
+                    g.launched_at = None; // (its window opened while it bounced, or it gave up)
                 }
             }
             moving |= g.pill_width.step(dt);

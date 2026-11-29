@@ -19,7 +19,7 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::core::Result;
 use windows_numerics::{Matrix3x2, Vector2};
 
-use super::particle::{Kind, Particle};
+use super::particle::{Kind, Particle, Tint};
 use super::pool::{Rng, Spent};
 use crate::render::rgba;
 use crate::theme;
@@ -116,12 +116,18 @@ impl Aura {
         if scale < 0.5 || core < 0.05 {
             return;
         }
-        let [red, black] = theme::aura();
-        // The halo in the clouds' colours instead: violet glow and rim, white core.
-        let [_, violet, _] = theme::dust();
-        let (glow, core_colour) = match p.kind {
-            Kind::Halo => (violet, 0xFFFFFF),
-            _ => (red, black),
+        let (glow, core_colour) = match (p.tint, p.kind) {
+            // The halo in the clouds' colours instead: violet glow and rim, white core.
+            (Tint::Dark, Kind::Halo) => (theme::dust()[1], 0xFFFFFF),
+            (Tint::Dark | Tint::Ember, _) => {
+                let [red, black] = theme::aura();
+                (red, black)
+            }
+            // Green glow and rim; the halo's core white, the rest pale yellow-green.
+            (Tint::Open, kind) => {
+                let [green, pale] = theme::open_aura();
+                (green, if kind == Kind::Halo { 0xFFFFFF } else { pale })
+            }
         };
         let colour = |hex: u32, a: f32| -> D2D1_COLOR_F { rgba(hex, a * alpha) };
         unsafe {

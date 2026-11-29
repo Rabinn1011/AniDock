@@ -51,6 +51,30 @@ pub(super) fn click_fx(spot: Option<dock::FxSpot>, effect: &'static fx::Effect) 
     }
 }
 
+/// The effects the dock asked for since the last frame (6.5: windows opened or closed, a
+/// drop landed): each a dust effect (subtle level) with its anime extra (anime level). Call
+/// after the dock's `tick` (its layout says where).
+pub(super) fn play_dock_fx(dock: &mut Dock) {
+    use dock::DockFx;
+    for (spot @ (_, (x, _), scale), foot, kind) in dock.take_fx() {
+        // Dust is kicked up at the icon's foot and stays on the ground (anchor 0: not
+        // following the icon, which may still be growing in); the rest plays on the icon.
+        let ground = Some((0, (x, foot), scale));
+        let (on_ground, on_icon): (&[&'static fx::Effect], &[&'static fx::Effect]) = match kind {
+            DockFx::Opened => (&[&fx::OPEN_DUST], &[&fx::OPEN_AURA]),
+            DockFx::Launched => (&[&fx::OPEN_DUST], &[]),
+            DockFx::Closed => (&[], &[&fx::CLOSE_SMOKE, &fx::CLOSE_SPARKLE]),
+            DockFx::Landed => (&[&fx::LAND_DUST, &fx::LAND_SPARKLE], &[]),
+        };
+        for &effect in on_ground {
+            click_fx(ground, effect);
+        }
+        for &effect in on_icon {
+            click_fx(Some(spot), effect);
+        }
+    }
+}
+
 /// A window started minimizing, any way at all — its own "–" button, Win+M, a shortcut, the
 /// app itself (6.4, user: "not only when I click the icon"): its icon plays the minimize
 /// effect. Not if a click on that icon just played one (the click came first), and only a few

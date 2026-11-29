@@ -33,7 +33,10 @@ use std::cell::Cell;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 
-pub use library::{IMPACT, LAUNCH, MINIMIZE};
+pub use library::{
+    CLOSE_SMOKE, CLOSE_SPARKLE, IMPACT, LAND_DUST, LAND_SPARKLE, LAUNCH, MINIMIZE, OPEN_AURA,
+    OPEN_DUST,
+};
 pub use pool::{Pool, Rng, Spent};
 pub use timeline::{Anchor, Effect};
 pub use trail::TrailBolts;

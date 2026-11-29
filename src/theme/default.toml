@@ -40,3 +40,8 @@ dust_outline = "#1C1230"
 # rim and glow around a near-black core.
 aura = "#D0142E"
 aura_core = "#0C0306"
+# When a window opens other than from the dock: a green aura (rim and glow around a pale
+# yellow-green core) with gold embers.
+open_aura = "#22D860"
+open_aura_core = "#F0FFA8"
+embers = "#FFB534"

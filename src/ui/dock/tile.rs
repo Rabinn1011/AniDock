@@ -22,6 +22,7 @@ impl Tile {
             leaving: false,
             bounce: None,
             squash: Squash::default(),
+            launched_at: None,
             rest_left: 0.0,
             // Critically damped like `presence`, a bit quicker: a reorder settles in ~0.35 s.
             shift: Spring::new(0.0, 200.0, 1.0, PX),

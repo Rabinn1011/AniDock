@@ -59,7 +59,7 @@ mod sections;
 mod tests;
 mod tile;
 
-pub use effects::{FxSpot, Press};
+pub use effects::{DockFx, FxSpot, Press};
 pub use paint::SPARKLE_PINCH;
 pub use sections::NAME_MAX;
 // Shared with the other dock files (they all `use super::*`).
@@ -212,6 +212,9 @@ struct Tile {
     bounce: Option<Bounce>,
     /// Squash & stretch while pressed / just let go (6.4).
     squash: Squash,
+    /// When it was last clicked to launch (6.5): its window showing up then isn't "opened from
+    /// elsewhere" (see `DockFx`).
+    launched_at: Option<std::time::Instant>,
 
     // Animated (see anim/mod.rs). Targets are set in `update` / `set_hovered`, values are
     // advanced in `tick` and drawn in `paint`.
@@ -489,6 +492,12 @@ pub struct Dock {
     puffs: Puffs,
     /// Turns the pointer's sweeps into puffs.
     sweep: dust::Sweep,
+    /// Effects to play (6.5: windows opened / closed, a drop landed), on which tile; the app
+    /// collects them each frame (`take_fx`).
+    fx_events: Vec<(crate::anim::fx::Anchor, DockFx)>,
+    /// Windows that left for another virtual desktop (6.5): not closed, so no smoke when they
+    /// leave and no dust when they come back.
+    parked: Vec<HWND>,
 }
 
 impl Default for Dock {
@@ -546,6 +555,8 @@ impl Default for Dock {
             trail: false,
             puffs: Puffs::default(),
             sweep: dust::Sweep::default(),
+            fx_events: Vec::new(),
+            parked: Vec::new(),
         }
     }
 }

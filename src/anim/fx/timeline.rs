@@ -6,7 +6,7 @@
 //! wherever the tile is at that moment, so an effect follows an icon that is still magnifying
 //! or bouncing. Particles, once out, fly on their own.
 
-use super::particle::{Kind, Particle};
+use super::particle::{Kind, Particle, Tint};
 use super::pool::{Pool, Rng, Spent};
 use crate::anim::dust::Puffs;
 use crate::theme::Preset;
@@ -74,6 +74,8 @@ pub struct Burst {
     pub gravity: f32,
     /// Point the way it flies (shards, speed lines) instead of a random turn.
     pub face: bool,
+    /// Colours of aura shapes and flashes (6.5).
+    pub tint: Tint,
 }
 
 impl Do {
@@ -208,6 +210,7 @@ fn burst<const N: usize>(
         let angle = if b.face { deg } else { rng.range(0.0, 90.0) };
         particles.spawn(Particle {
             kind: b.kind,
+            tint: b.tint,
             x: x + cos * start,
             y: y + sin * start,
             vx: cos * speed,

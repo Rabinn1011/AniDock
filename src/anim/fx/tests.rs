@@ -33,6 +33,7 @@ const BURST: Burst = Burst {
     drag: 0.0,
     gravity: 0.0,
     face: false,
+    tint: super::particle::Tint::Dark,
 };
 
 fn alive(fx: &Fx) -> usize {

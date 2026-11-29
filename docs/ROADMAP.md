@@ -150,8 +150,8 @@ Repo stays **private** until this milestone is done.
   lightning (red rim), lavender cloud billow, violet shards / stars / glints, halo, speed lines; Effects ▸ menu
 - ✅ 6.4 Effects: squash & stretch (press/release) on everything clickable at the subtle level and up;
   per-action variants of the impact at anime: launch (upward jet + second ring), minimize (implodes, then pops)
-- ☐ 6.5 Effects: smoke & dust puffs for window open/close, landing dust on drop (shards, sparkles, glints and
-  the impact flash exist since 6.3)
+- ✅ 6.5 Effects: dust when a window opens (the icon lands with a squash), smoke when one closes, landing dust
+  on a drop; at subtle and up. At anime: a green aura for windows opened other than from the dock, sparkle extras
 - ☐ 6.6 Onomatopoeia lettering (DirectWrite, outlined + skewed katakana)
 - ☐ 6.7 Emote marks (!, sweat drop, anger vein) for attention/error/CPU spike
 - ☐ 6.8 Anime theme: ink outlines, screentone dock surface, wire up effect map (Scope §8)
@@ -904,4 +904,21 @@ Repo stays **private** until this milestone is done.
   watchdog, 0.05% CPU, exe 1.54 MB. 192 tests (+5). Follow-up (user): the minimize effect also plays when a
   window is minimized any other way (its "–" button, Win+M, the app itself), from the minimize-start event the
   dock already watched (`minimized_fx`); skipped if a click on the icon just played one, at most 4 at once.
-  Win+D doesn't minimize windows (it shows the desktop over them), so it has no effect. 193 tests.
+  Win+D plays it on every icon too (user: Windows 11 minimizes the windows for it); Alt+Tab doesn't (it only
+  switches focus). 193 tests.
+- 2026-11-29 — 6.5 done (user's picks: every window, not just app start/quit; dust at subtle, sparkle extras at
+  anime). Each rebuild compares which windows each icon had (`window_snapshot` / `note_window_changes`): a new
+  window = `DockFx::Opened` (the icon lands with a squash, `Squash::land`), a gone one = `Closed` (smoke at the
+  icon's middle, also while it shrinks away), a drop's landing = `Landed`. A window from a dock launch (clicked
+  < 20 s before, `Tile::launched_at`) = `Launched`: the click already had its effect, so only the landing squash
+  and dust, when the bounce lands (user). At most 4 per rebuild; the app plays them each frame (`play_dock_fx`):
+  dust at the icon's foot, not following it (anchor 0); the rest on the icon. Subtle: `OPEN_DUST`, `CLOSE_SMOKE`,
+  `LAND_DUST`. Anime adds `CLOSE_SPARKLE`, `LAND_SPARKLE`, and for windows opened another way `OPEN_AURA` (user:
+  green-yellow aura lines and bolts with the clouds, click length): the impact's shape in a green aura — pale
+  flash, green crackling ring and three bolts (user: seven, with four flickering up, were "a lot"), the clouds, gold embers floating up, green
+  halo, glints, and a second wider ring (user: the first, 0.36 s, was "too fast to even notice": now 0.6 s). New particle `Tint` (dark / open / ember) picks the colours of aura shapes and flashes; theme
+  `[effects]` gets `open_aura`, `open_aura_core`, `embers`. No new images. Windows moving to another virtual
+  desktop are cloaked, not closed: `parked`, no puff leaving or coming back. A second window opening now asks
+  for a frame (`Change::Repaint`). Live (Character Map, not from the dock): opening 1.88% of all cores over 2.5 s
+  (icon load and grow-in included), closing 0.55%; idle 16.8 MB + 1.2 MB watchdog, 0.05% CPU, exe 1.56 MB.
+  194 tests (+1).

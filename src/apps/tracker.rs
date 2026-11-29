@@ -222,6 +222,18 @@ pub fn is_cloaked(hwnd: HWND) -> bool {
     ok.is_ok() && cloaked != 0
 }
 
+/// Still alive but out of sight on another virtual desktop (or suspended): it left the dock
+/// without closing (6.5: no smoke puff for it, and none when it comes back).
+pub fn is_parked(hwnd: HWND) -> bool {
+    let visible = unsafe { IsWindow(Some(hwnd)).as_bool() && IsWindowVisible(hwnd).as_bool() };
+    visible && is_cloaked(hwnd)
+}
+
+/// Does the window still exist?
+pub fn exists(hwnd: HWND) -> bool {
+    unsafe { IsWindow(Some(hwnd)).as_bool() }
+}
+
 /// Window title. `InternalGetWindowText` never sends a message to the window, so a frozen
 /// app can't freeze us (`GetWindowTextLength` can).
 pub fn title(hwnd: HWND) -> String {

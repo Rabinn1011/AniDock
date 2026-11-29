@@ -234,6 +234,62 @@ fn click_effects_go_where_the_clicked_thing_is() {
 }
 
 #[test]
+fn windows_opening_and_closing_puff_on_their_icons() {
+    crate::anim::fx::set_level(crate::theme::Preset::Subtle);
+    let kinds = |dock: &mut Dock| -> Vec<(usize, DockFx)> {
+        let spots = dock.take_fx();
+        spots
+            .into_iter()
+            .map(|((anchor, ..), _, kind)| {
+                let i = dock
+                    .tiles
+                    .iter()
+                    .position(|t| super::super::effects::anchor_of(&t.app_id) == anchor);
+                (i.unwrap(), kind)
+            })
+            .collect()
+    };
+    let mut dock = Dock::default();
+    dock.update(&tracker(&["a", "b", "b"]));
+    settle(&mut dock);
+    assert!(
+        kinds(&mut dock).is_empty(),
+        "already open at start: no puffs"
+    );
+    // One of b's two windows closes (b stays): smoke on b; nothing else changed, but a frame.
+    assert_eq!(dock.update(&tracker(&["a", "b"])), Change::Repaint);
+    assert_eq!(kinds(&mut dock), [(1, DockFx::Closed)]);
+    // c starts: dust on its (new) icon, which lands with a squash.
+    dock.update(&tracker(&["a", "b", "c"]));
+    assert_eq!(kinds(&mut dock), [(2, DockFx::Opened)]);
+    assert!(dock.tiles[2].squash.is_moving());
+    settle(&mut dock);
+    // c quits: smoke where its icon shrinks away, at its middle. (The fake windows are
+    // numbered by list position: quitting the last app keeps the others' numbers.)
+    dock.update(&tracker(&["a", "b"]));
+    assert!(dock.tiles[2].leaving);
+    let (ox, oy) = dock.bar_origin();
+    let (l, t, r, b) = dock.shown[2].drawn();
+    let spots = dock.take_fx();
+    assert_eq!(spots.len(), 1);
+    let ((_, at, _), _, kind) = spots[0];
+    assert_eq!(kind, DockFx::Closed);
+    assert_eq!(at, (ox + (l + r) / 2.0, oy + (t + b) / 2.0));
+    assert!(dock.take_fx().is_empty(), "each only once");
+    settle(&mut dock);
+    dock.update(&tracker(&["a", "b"]));
+    dock.take_fx();
+
+    // Launched from the dock: no "opened elsewhere" effect while it bounces; once the window
+    // is there and it lands, the landing dust only.
+    assert!(dock.launching(0));
+    dock.update(&tracker(&["a", "b", "a"]));
+    assert!(dock.take_fx().is_empty(), "still in the air");
+    settle(&mut dock);
+    assert_eq!(kinds(&mut dock), [(0, DockFx::Launched)]);
+}
+
+#[test]
 fn a_minimized_windows_effect_plays_on_its_apps_icon() {
     let mut dock = Dock::default();
     dock.update(&tracker(&["a", "b"]));

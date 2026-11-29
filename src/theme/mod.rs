@@ -120,6 +120,12 @@ pub struct Effects {
     /// blood-red rim and glow around a near-black core.
     pub aura: Hex,
     pub aura_core: Hex,
+    /// The aura when a window opens other than from the dock (6.5, user: "green-yellow
+    /// bolts and aura lines"): a green rim and glow around a pale yellow-green core...
+    pub open_aura: Hex,
+    pub open_aura_core: Hex,
+    /// ...and the gold embers flying up with it.
+    pub embers: Hex,
 }
 
 /// How much effect the dock plays: the effect level (anim/fx). In order, least first — an
@@ -171,6 +177,9 @@ struct Palette {
     dust: [u32; 3],
     /// The aura: red rim / glow, black core (anim/fx).
     aura: [u32; 2],
+    /// The opening aura: green rim / glow, pale core; and its embers.
+    open_aura: [u32; 2],
+    embers: u32,
 }
 
 impl Palette {
@@ -196,6 +205,8 @@ impl Palette {
                 theme.effects.dust.0,
             ],
             aura: [theme.effects.aura.0, theme.effects.aura_core.0],
+            open_aura: [theme.effects.open_aura.0, theme.effects.open_aura_core.0],
+            embers: theme.effects.embers.0,
         }
     }
 }
@@ -269,6 +280,17 @@ pub fn preset() -> Preset {
 /// The click impact's aura colours: red (rim, glow), black (core).
 pub fn aura() -> [u32; 2] {
     palette().aura
+}
+
+/// The opening aura's colours (a window opened other than from the dock): green (rim, glow),
+/// pale yellow-green (core).
+pub fn open_aura() -> [u32; 2] {
+    palette().open_aura
+}
+
+/// The opening aura's embers.
+pub fn embers() -> u32 {
+    palette().embers
 }
 
 /// The dust clouds' colours, in drawing order: outline, shade, light.

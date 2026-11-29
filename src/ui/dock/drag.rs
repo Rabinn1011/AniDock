@@ -357,7 +357,12 @@ impl Dock {
                 moving |= icon.y.step(dt);
                 moving |= icon.size.step(dt);
                 if !moving {
-                    self.drag_icon = None; // landed: the dock draws the icon from now on
+                    // Landed: the dock draws the icon from now on — with a squash and a
+                    // little dust (6.5).
+                    let id = self.drag_icon.take().map(|icon| icon.app_id);
+                    if let Some(id) = id {
+                        self.landed(&id);
+                    }
                     return true;
                 }
             }

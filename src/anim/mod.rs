@@ -162,6 +162,13 @@ impl Squash {
         // Else `step` springs it back once it got that far.
     }
 
+    /// A landing (6.5: a drop, the end of a launch bounce, a window opening): a quick squash
+    /// and the spring back — a tap, with nobody tapping.
+    pub fn land(&mut self) {
+        self.press();
+        self.release();
+    }
+
     fn spring_back(&mut self) {
         if self.spring.target() > 0.0 {
             self.spring.retune(RELEASE_STIFFNESS, RELEASE_DAMPING);

@@ -138,6 +138,7 @@ pub(super) fn render_frame() {
             dock.set_island_left(island);
             let mut moving = profile::timed("tick", || dock.tick(dt));
             moving |= look::tick(dt); // fading from one look to another
+            play_dock_fx(&mut dock); // windows opened / closed, drops landed (6.5)
             moving |= step_fx(dt, &dock); // anime effects (6.3+), before the region below
             STATUS.with(|s| {
                 let mut status = s.try_borrow_mut().ok()?;
