@@ -25,7 +25,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::core::w;
 
-use crate::render::rgba;
+use crate::render::{ink, rgba};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")] // written as look = "acrylic" in config.toml
@@ -39,7 +39,8 @@ pub enum Look {
 }
 
 /// The bar's colour (a deep blue-grey); the look decides how much of it covers the backdrop.
-const BAR_COLOUR: u32 = 0x1E1E2A;
+/// Over light backdrops it's ink.rs's `LIGHT_BAR` instead (6.2b).
+pub const BAR_COLOUR: u32 = 0x1E1E2A;
 
 /// How long switching from one look to another takes.
 const FADE_SECS: f32 = 0.15;
@@ -299,10 +300,24 @@ thread_local! {
 /// What to draw this frame.
 pub fn style() -> Style {
     let target = CURRENT.get().style();
-    match FADE.get() {
+    let style = match FADE.get() {
         // Ease out: quick start, gentle landing.
         Some((from, t)) => mix(from, target, 1.0 - (1.0 - t) * (1.0 - t)),
         None => target,
+    };
+    follow_backdrop(style)
+}
+
+/// Over a light backdrop (6.2b) the bar's fill turns light and its edge dark — same alphas,
+/// so a see-through look stays as see-through.
+fn follow_backdrop(style: Style) -> Style {
+    if !ink::dark() {
+        return style;
+    }
+    Style {
+        fill: rgba(ink::LIGHT_BAR, style.fill.a),
+        outline: ink::ink(0xFFFFFF, style.outline.a),
+        ..style
     }
 }
 

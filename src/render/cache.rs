@@ -17,7 +17,7 @@
 //! **When to redraw** is decided by a *key* the owner passes in each frame: anything that
 //! `PartialEq`s, e.g. a widget's revision counter or the island's (time, date, quick state).
 //! Same key, same size, same DPI → paste; otherwise redraw first. No invalidation calls to
-//! forget.
+//! forget. The content colour (light / dark ink, 6.2b) is part of every key automatically.
 
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -25,7 +25,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::core::Result;
 use windows_numerics::Matrix3x2;
 
-use crate::render::rgba;
+use crate::render::{ink, rgba};
 
 /// Room around the drawing's rect, in physical pixels: antialiased edges and glyphs that
 /// overhang their box still fit. Whole pixels, so the bitmap stays pixel-aligned.
@@ -36,8 +36,9 @@ pub struct Cached<K> {
     bitmap: Option<ID2D1Bitmap1>,
     /// The bitmap's size in pixels and DPI (it's re-made only when these change).
     format: (u32, u32, f32),
-    /// What the bitmap shows: the key, the rect's size and the DPI it was drawn at.
-    drawn: Option<(K, (f32, f32), f32)>,
+    /// What the bitmap shows: the key, the rect's size, the DPI it was drawn at, and whether
+    /// in dark ink (6.2b: the content colour follows the backdrop, see ink.rs).
+    drawn: Option<(K, (f32, f32), f32, bool)>,
 }
 
 impl<K> Default for Cached<K> {
@@ -73,8 +74,10 @@ impl<K: PartialEq> Cached<K> {
             return Ok(());
         }
         let margin = MARGIN_PX / k; // logical px
+        let dark = ink::dark();
         let fresh = self.bitmap.is_some()
-            && matches!(&self.drawn, Some((was, s, d)) if *was == key && *s == size && *d == dpi);
+            && matches!(&self.drawn, Some((was, s, d, i))
+                if *was == key && *s == size && *d == dpi && *i == dark);
         if !fresh {
             // Forget the old picture first: if painting fails we draw nothing, not a stale one.
             self.drawn = None;
@@ -90,7 +93,7 @@ impl<K: PartialEq> Cached<K> {
                     },
                 )
             })?;
-            self.drawn = Some((key, size, dpi));
+            self.drawn = Some((key, size, dpi, dark));
         }
         let Some(bitmap) = &self.bitmap else {
             return Ok(());

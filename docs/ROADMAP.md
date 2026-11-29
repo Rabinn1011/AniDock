@@ -135,12 +135,11 @@ Repo stays **private** until this milestone is done.
   saved); "Add widget ▸" greys out what wouldn't fit ("dock is full"). Related: widgets left of Start + Search (7.3).
 - ☐ 6.1 Theme engine: token files (colors, radius, sizes, fonts, effect preset), hot reload
 - ☐ 6.2 Default theme polish (light + dark)
-- ☐ 6.2b Readability over light backgrounds (user, 2026-11-28): the 3.8 halo was removed (it doubled the
-  cost of every animation frame). Find a cheap way — e.g. content colour that follows what's behind the
-  bar, sampled rarely, not per frame. User, 6.0 (white PowerPoint slide behind the dock: "literally
-  unreadable"): flip the content colours (dark icons / text) over light backgrounds — sample the brightness
-  only when the scene changes (focus, window moved, wallpaper), and the cached drawings (6.0a) make the
-  switch one redraw.
+- ✅ 6.2b Readability over light backgrounds (user, 2026-11-28; the 3.8 halo was removed for cost; white
+  PowerPoint slide behind the dock: "literally unreadable"): content flips to dark ink over light backdrops, and
+  the bar surface with it (Tinted / Opaque fill turns light, the edge dark — free). One brightness value from
+  the screen just above / below the bar, read only on scene changes (focus, windows, settings, wallpaper),
+  instant switch, always automatic (user picks).
 - ☐ 6.3 FX core: fixed-capacity particle pool, effect timelines, reduce-motion support
 - ☐ 6.4 Effects: squash & stretch, impact flash, speed lines
 - ☐ 6.5 Effects: shard burst, sparkles/glints, smoke & dust puffs
@@ -807,3 +806,18 @@ Repo stays **private** until this milestone is done.
   ABN_FULLSCREENAPP in 7–20 ms on both builds, so PowerPoint's path is unverified). Hover A/B: 2.17% vs 1.88% median
   (noise). Idle 16.3 MB + 1.2 MB watchdog, 0.09% CPU, GPU 0.02%, exe 1.25 MB. 169 tests (+10). Test-script lesson: an
   `$env:APPDATA` set in a script leaked into the user's restarted dock (a scratch config showed up) — scripts restore it.
+- 2026-11-29 — 6.2b done (user's picks: flip the surface too if free — it is, same draw calls; least-cost switch =
+  instant; one value; auto only, no setting). render/ink.rs: `ink(hex, a)` replaces `rgba` in every bar painter
+  (dock, island, widgets): over a light backdrop white → `DARK_INK` 0x16161E, the bar colour → `LIGHT_BAR`, accents
+  ×0.72; look.rs `style()` turns the fill light and the edge dark (same alphas). Switches at luminance ≥ 0.30, back
+  < 0.16 (white and dark text read equally at ~0.19; mid-grey 0.22 stays put). Cached drawings carry the ink in
+  their key (one redraw per flip). shell/behind.rs: GDI `BitBlt` of the strip's 1 px gaps above / below the bar,
+  full width — our window region leaves them clear, so they show what the blur is made of (maximized windows stop
+  above the strip → the wallpaper). app/behind.rs: asked for by `update_scene`, settings / wallpaper changes, the
+  dock moving or coming back from fullscreen; a 300 ms timer coalesces bursts; waits while the pointer is on the
+  dock, a menu is open or a drag runs (then runs on leave / menu close). The read costs ~2 M cycles but *waits*
+  ~33 ms for the GPU copy, so it runs on a short-lived 64 KB-stack thread and posts `BEHIND_MSG` back. Tested:
+  white / LightGray windows → dark ink, Gray (0.22) → unchanged, closed → light; Opaque look turns light over
+  DarkGray. Known gaps: maximize / restore without a focus change isn't seen (no event without the location
+  hook); with Mica the bar shows the wallpaper, but a window over the strip still counts. Idle 15.1 MB + 1.2 MB
+  watchdog, 0.02% CPU, exe 1.26 MB. 172 tests (+3).

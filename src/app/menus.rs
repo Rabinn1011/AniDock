@@ -241,6 +241,7 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
     };
     give_focus_back(hwnd, previous, closing);
     MENU_OPEN.set(false);
+    backdrop_if_due(); // the menu may have hidden what's behind the bar (6.2b)
     // A jump-list entry: open it (no dock icon needed for that).
     if let Some(entry) = picked
         .and_then(|cmd| cmd.checked_sub(CMD_JUMP))
@@ -361,6 +362,7 @@ pub(super) fn show_tray_menu(hwnd: HWND, at: POINT) {
     }
     give_focus_back(hwnd, previous, &[]);
     MENU_OPEN.set(false);
+    backdrop_if_due(); // the menu may have hidden what's behind the bar (6.2b)
 }
 
 /// A menu closed: hand the focus back to the window that had it (`previous`) — unless that's

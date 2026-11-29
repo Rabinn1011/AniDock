@@ -49,6 +49,7 @@ pub(super) extern "system" fn wndproc(
                     request_frame(); // transparency effects switched: blur on/off
                 }
                 tick_clock(hwnd); // maybe the time/date format changed
+                want_backdrop(); // maybe the wallpaper changed (6.2b)
                 let on = TRAIL_SETTING.load(Ordering::SeqCst) && animations_enabled();
                 DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.set_trail(on)).ok());
                 STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_trail(on)).ok());
@@ -175,6 +176,10 @@ pub(super) extern "system" fn wndproc(
                 update_scene();
                 LRESULT(0)
             }
+            WM_TIMER if wparam.0 == BEHIND_TIMER => {
+                measure_backdrop(hwnd);
+                LRESULT(0)
+            }
             WM_TIMER if wparam.0 == CLOCK_TIMER => {
                 tick_clock(hwnd);
                 LRESULT(0)
@@ -288,6 +293,7 @@ pub(super) extern "system" fn wndproc(
                 }
                 PRESSED.set(None);
                 set_pointer(None);
+                backdrop_if_due(); // waited for the pointer to leave (6.2b)
                 let changed = STATUS.with(|s| {
                     s.try_borrow_mut()
                         .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
@@ -491,6 +497,10 @@ pub(super) extern "system" fn wndproc(
                 if any {
                     tick_widgets(hwnd);
                 }
+                LRESULT(0)
+            }
+            BEHIND_MSG => {
+                backdrop_measured(wparam, lparam);
                 LRESULT(0)
             }
             RESCAN_MSG => {

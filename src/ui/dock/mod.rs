@@ -76,7 +76,7 @@ use crate::apps::tracker::{AppWindow, Tracker, is_path_id};
 use crate::apps::winops::Action;
 use crate::config::{Item, Pin, Section, WidgetItem};
 use crate::render::cache::Cached;
-use crate::render::rgba;
+use crate::render::ink::ink;
 use crate::ui::ghost;
 use crate::widgets;
 

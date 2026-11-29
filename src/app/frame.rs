@@ -83,6 +83,7 @@ pub(super) fn relayout(hwnd: HWND, dpi: u32) -> bool {
             });
             if resized {
                 request_frame();
+                want_backdrop(); // the bar moved: maybe over something else (6.2b)
             } else {
                 LAST_PLACEMENT.set((0, 0, 0, 0, 0));
                 unsafe {

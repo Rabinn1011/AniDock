@@ -7,7 +7,7 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use super::{Canvas, Text, label_over_value};
-use crate::render::rgba;
+use crate::render::ink::ink;
 
 /// How many readings a graph shows: at one every 2 s (CPU / RAM), the last 40 seconds.
 pub const SAMPLES: usize = 20;
@@ -98,9 +98,9 @@ impl Canvas<'_> {
     /// the right, as the readings arrive), over a faint track. `colour` = (RGB, opacity).
     pub fn bars(&self, history: &History, rect: D2D_RECT_F, colour: (u32, f32)) {
         unsafe {
-            self.brush.SetColor(&rgba(TRACK.0, TRACK.1));
+            self.brush.SetColor(&ink(TRACK.0, TRACK.1));
             self.dc.FillRectangle(&rect, self.brush);
-            self.brush.SetColor(&rgba(colour.0, colour.1));
+            self.brush.SetColor(&ink(colour.0, colour.1));
             let slot = (rect.right - rect.left) / SAMPLES as f32;
             let height = rect.bottom - rect.top;
             let empty = SAMPLES - history.len();

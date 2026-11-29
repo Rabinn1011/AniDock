@@ -57,7 +57,7 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use windows::core::{BOOL, HSTRING, PCWSTR, Result, w};
 
 use crate::apps::winops::Action;
-use crate::render::rgba;
+use crate::render::ink::ink;
 
 /// One kind of widget. `Box<dyn Widget>` = "some widget, we don't care which": the dock holds
 /// them all the same way and calls these methods (Rust picks the right type's version at run
@@ -361,13 +361,13 @@ impl Canvas<'_> {
     /// `text` centred in `rect`, in one of the shared styles.
     pub fn text(&self, text: &str, style: Text, rect: D2D_RECT_F) {
         let (format, colour) = self.style(style);
-        self.text_in(text, format, rgba(colour.0, colour.1), rect);
+        self.text_in(text, format, ink(colour.0, colour.1), rect);
     }
 
     /// `text` in one of the shared styles but another colour (e.g. a low battery in amber).
     pub fn text_tinted(&self, text: &str, style: Text, colour: (u32, f32), rect: D2D_RECT_F) {
         let (format, _) = self.style(style);
-        self.text_in(text, format, rgba(colour.0, colour.1), rect);
+        self.text_in(text, format, ink(colour.0, colour.1), rect);
     }
 
     /// A style's font and its usual colour.
@@ -396,10 +396,10 @@ impl Canvas<'_> {
             ..rect
         };
         unsafe {
-            self.brush.SetColor(&rgba(METER_TRACK.0, METER_TRACK.1));
+            self.brush.SetColor(&ink(METER_TRACK.0, METER_TRACK.1));
             self.dc.FillRoundedRectangle(&rounded(rect), self.brush);
             if filled.right > filled.left {
-                self.brush.SetColor(&rgba(colour.0, colour.1));
+                self.brush.SetColor(&ink(colour.0, colour.1));
                 self.dc.FillRoundedRectangle(&rounded(filled), self.brush);
             }
         }

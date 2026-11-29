@@ -20,6 +20,7 @@
 //! The blur layers sit in the same tree as our drawing, so they always line up with it.
 
 pub mod cache;
+pub mod ink;
 pub mod look;
 
 use std::cell::Cell;

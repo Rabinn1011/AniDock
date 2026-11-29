@@ -8,6 +8,7 @@
 //!   reload.rs   live config reload (4.5)
 //!   events.rs   window events, flashing, desktop state, fullscreen, re-sync
 
+mod behind;
 mod events;
 mod frame;
 mod menus;
@@ -19,6 +20,7 @@ mod wndproc;
 
 // The app's files call each other's functions; these make them all visible in every
 // file (each one starts with `use super::*`).
+use behind::*;
 use events::*;
 use frame::*;
 use menus::*;

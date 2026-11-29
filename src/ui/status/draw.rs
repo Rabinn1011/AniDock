@@ -9,7 +9,7 @@ impl Status {
         }
         let r = self.rect();
         unsafe {
-            let brush = dc.CreateSolidColorBrush(&rgba(0xFFFFFF, 1.0), None)?;
+            let brush = dc.CreateSolidColorBrush(&ink(0xFFFFFF, 1.0), None)?;
             // Same look as the dock's bar (theme engine comes in 6.1).
             let inset = 0.5;
             let island = D2D1_ROUNDED_RECT {
@@ -41,7 +41,7 @@ impl Status {
             for ((left, right), tween) in parts.into_iter().zip(&self.hover) {
                 let hover = tween.value();
                 if hover > 0.0 {
-                    brush.SetColor(&rgba(0xFFFFFF, 0.09 * hover));
+                    brush.SetColor(&ink(0xFFFFFF, 0.09 * hover));
                     let highlight = D2D1_ROUNDED_RECT {
                         rect: D2D_RECT_F {
                             left,
@@ -83,7 +83,7 @@ impl Status {
         let mid = r.top + BAR_HEIGHT / 2.0;
         unsafe {
             // The tray's `^`.
-            brush.SetColor(&rgba(INK.0, INK.1));
+            brush.SetColor(&ink(INK.0, INK.1));
             let cx = r.left + PAD + CHEVRON_W / 2.0;
             dc.DrawLine(
                 point(cx - 4.5, mid + 2.5),
@@ -121,7 +121,7 @@ impl Status {
                         AMBER => AMBER,
                         _ => INK,
                     };
-                    brush.SetColor(&rgba(c, a));
+                    brush.SetColor(&ink(c, a));
                     let origin = Vector2 {
                         X: x + TEXT_GAP,
                         Y: mid - LINE / 2.0,
@@ -131,7 +131,7 @@ impl Status {
             }
 
             // Clock: two lines, right-aligned like Windows 11's, centred vertically.
-            brush.SetColor(&rgba(INK.0, INK.1));
+            brush.SetColor(&ink(INK.0, INK.1));
             let top = r.top + (BAR_HEIGHT - LINE * self.lines.len() as f32) / 2.0;
             for (i, (layout, width)) in self.lines.iter().enumerate() {
                 let origin = Vector2 {
@@ -253,7 +253,7 @@ pub(super) fn draw_net(
 ) -> Result<()> {
     unsafe {
         if net == Net::Ethernet {
-            brush.SetColor(&rgba(INK.0, INK.1));
+            brush.SetColor(&ink(INK.0, INK.1));
             let screen = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
                     left: cx - 7.0,
@@ -277,19 +277,19 @@ pub(super) fn draw_net(
         }
         let apex = point(cx, cy + 6.0);
         let full = 11.0;
-        brush.SetColor(&rgba(DIM.0, DIM.1));
+        brush.SetColor(&ink(DIM.0, DIM.1));
         dc.FillGeometry(&fan(factory, apex, full, -135.0, -45.0)?, brush, None);
         match net {
             Net::Wifi(bars) => {
                 // 4 steps, like the bars Windows shows.
                 let steps = bars.clamp(1, 4) as f32;
-                brush.SetColor(&rgba(INK.0, INK.1));
+                brush.SetColor(&ink(INK.0, INK.1));
                 let lit = fan(factory, apex, full * steps / 4.0, -135.0, -45.0)?;
                 dc.FillGeometry(&lit, brush, None);
             }
             _ => {
                 // Not connected: the cross in red, so it stands out from a working network.
-                brush.SetColor(&rgba(RED.0, RED.1));
+                brush.SetColor(&ink(RED.0, RED.1));
                 cross(dc, brush, cx + 5.0, cy + 3.5, 2.5);
             }
         }
@@ -308,7 +308,7 @@ pub(super) fn draw_speaker(
     cy: f32,
 ) -> Result<()> {
     unsafe {
-        brush.SetColor(&rgba(INK.0, INK.1));
+        brush.SetColor(&ink(INK.0, INK.1));
         let left = cx - 7.0;
         let geometry = factory.CreatePathGeometry()?;
         let sink = geometry.Open()?;
@@ -335,7 +335,7 @@ pub(super) fn draw_speaker(
         for (i, r) in [3.0, 5.5, 8.0].into_iter().enumerate() {
             let lit = i < waves;
             let (c, a) = if lit { INK } else { DIM };
-            brush.SetColor(&rgba(c, a));
+            brush.SetColor(&ink(c, a));
             dc.DrawGeometry(&arc(factory, center, r, -50.0, 50.0)?, brush, 1.4, None);
         }
     }
@@ -367,7 +367,7 @@ pub(super) fn draw_battery(
 ) -> Result<()> {
     let body_w = BATTERY_W - 2.5;
     unsafe {
-        brush.SetColor(&rgba(INK.0, INK.1));
+        brush.SetColor(&ink(INK.0, INK.1));
         let body = D2D1_ROUNDED_RECT {
             rect: D2D_RECT_F {
                 left,
@@ -388,7 +388,7 @@ pub(super) fn draw_battery(
         dc.FillRectangle(&nub, brush);
 
         let (c, a) = battery_colour(battery);
-        brush.SetColor(&rgba(c, a));
+        brush.SetColor(&ink(c, a));
         let inner = body_w - 4.0;
         let fill = D2D_RECT_F {
             left: left + 2.0,
@@ -415,9 +415,9 @@ pub(super) fn draw_battery(
             }
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             sink.Close()?;
-            brush.SetColor(&rgba(0x1E1E2A, 1.0));
+            brush.SetColor(&ink(0x1E1E2A, 1.0));
             dc.FillGeometry(&geometry, brush, None);
-            brush.SetColor(&rgba(INK.0, INK.1));
+            brush.SetColor(&ink(INK.0, INK.1));
             dc.DrawGeometry(&geometry, brush, 0.9, None);
         }
     }

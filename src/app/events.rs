@@ -164,6 +164,7 @@ pub(super) fn update_scene() {
     {
         request_frame();
     }
+    want_backdrop(); // and how bright it is behind the bar (6.2b)
 }
 
 /// Step aside while a fullscreen app is in front on our monitor (hide the dock and the
@@ -203,6 +204,7 @@ pub(super) fn check_fullscreen(hwnd: HWND) {
             request_frame();
             // The widgets paused while we were hidden: catch up now.
             tick_widgets(hwnd);
+            want_backdrop();
         }
     }
 }
