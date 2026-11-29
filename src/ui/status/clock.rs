@@ -46,7 +46,7 @@ pub(super) fn format_date(t: &SYSTEMTIME) -> String {
 pub(super) fn clock_font(dwrite: &IDWriteFactory) -> Result<IDWriteTextFormat> {
     unsafe {
         let font = dwrite.CreateTextFormat(
-            w!("Segoe UI"),
+            &crate::theme::font(), // the theme's text font (6.1)
             None,
             DWRITE_FONT_WEIGHT_NORMAL,
             DWRITE_FONT_STYLE_NORMAL,

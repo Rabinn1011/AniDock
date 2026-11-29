@@ -3,9 +3,10 @@
 //! "literally unreadable" (user).
 //!
 //! Everything the dock, the status island and the widgets paint on the bar goes through
-//! [`ink`] instead of `rgba`: white becomes a near-black ink, the bar's own colour becomes a
-//! light one, and accent colours (blue focus pill, amber, green graphs, ...) get darker so
-//! they still stand out on a light backdrop. The bar surface flips with it (look.rs): a
+//! [`ink`] with a colour *role* (theme/mod.rs): over a light backdrop each role takes the
+//! theme's second colour — white text becomes a near-black ink, the bar's colour a light one,
+//! accents (blue focus pill, amber, green graphs, ...) darker ones so they still stand out.
+//! The bar surface flips with it (look.rs): a
 //! Tinted or Opaque bar turns light, the 1 px edge turns dark — free, the same draw calls
 //! with other colours (user: "if it doesn't cost more, flip the surface too").
 //!
@@ -20,24 +21,16 @@ use std::cell::Cell;
 
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
-use crate::render::look::BAR_COLOUR;
 use crate::render::rgba;
-
-/// Dark content: a near-black with the bar's blue-grey hint.
-pub const DARK_INK: u32 = 0x16161E;
-/// The bar's fill over light backdrops (Tinted / Opaque looks).
-pub const LIGHT_BAR: u32 = 0xF3F4F8;
+use crate::theme::{self, Role};
 
 /// Switch to dark content when the backdrop's luminance (0 = black, 1 = white; see
 /// [`luminance`]) reaches `TO_DARK_INK`, and back once it's below `TO_LIGHT_INK`. White text
-/// and `DARK_INK` text read equally well at ~0.19 (same contrast ratio either way); the band
+/// and the default theme's dark ink read equally well at ~0.19 (same contrast ratio); the band
 /// around it keeps a borderline backdrop from flip-flopping, leaning towards the default
 /// (light content) look.
 const TO_DARK_INK: f32 = 0.30;
 const TO_LIGHT_INK: f32 = 0.16;
-
-/// Accent colours keep this much of their brightness over light backdrops.
-const ACCENT_DARKEN: f32 = 0.72;
 
 thread_local! {
     /// Dark content (the backdrop is light).
@@ -65,24 +58,10 @@ fn decide(dark: bool, luminance: f32) -> bool {
     }
 }
 
-/// A content colour, like `rgba` (0xRRGGBB plus alpha) but following the backdrop: over a
-/// light one, white turns into dark ink and the rest darkens.
-pub fn ink(hex: u32, a: f32) -> D2D1_COLOR_F {
-    rgba(if DARK.get() { swap(hex) } else { hex }, a)
-}
-
-/// What `hex` becomes over a light backdrop.
-fn swap(hex: u32) -> u32 {
-    match hex {
-        0xFFFFFF => DARK_INK,
-        BAR_COLOUR => LIGHT_BAR,
-        _ => darken(hex, ACCENT_DARKEN),
-    }
-}
-
-fn darken(hex: u32, k: f32) -> u32 {
-    let channel = |shift: u32| ((((hex >> shift) & 0xFF) as f32 * k).round() as u32) << shift;
-    channel(16) | channel(8) | channel(0)
+/// A content colour: the theme's colour for `role` — the one for light backdrops while the
+/// dock is over one — with alpha `a` (0 = invisible, 1 = solid).
+pub fn ink(role: Role, a: f32) -> D2D1_COLOR_F {
+    rgba(theme::rgb(role), a)
 }
 
 /// How bright a colour looks (WCAG "relative luminance", 0 = black, 1 = white) from its sRGB
@@ -127,13 +106,12 @@ mod tests {
 
     #[test]
     fn colours_over_light_backdrops() {
-        assert_eq!(swap(0xFFFFFF), DARK_INK);
-        assert_eq!(swap(BAR_COLOUR), LIGHT_BAR);
-        assert_eq!(darken(0x8AB4FF, 0.5), 0x455A80);
         // Thread-local state: this test's thread starts with light content.
-        assert_eq!(ink(0xFFFFFF, 0.5), rgba(0xFFFFFF, 0.5));
+        let t = theme::default_theme();
+        assert_eq!(ink(Role::Ink, 0.5), rgba(t.colours.ink.0, 0.5));
         assert!(follow(0.9));
-        assert_eq!(ink(0xFFFFFF, 0.5), rgba(DARK_INK, 0.5));
+        assert_eq!(ink(Role::Ink, 0.5), rgba(t.colours.ink_on_light.0, 0.5));
+        assert_eq!(ink(Role::Bar, 1.0), rgba(t.colours.bar_on_light.0, 1.0));
         assert!(!follow(0.9));
         assert!(follow(0.0));
         assert!(!dark());

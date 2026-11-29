@@ -23,7 +23,7 @@ impl Dock {
         let highlight = self.magnification <= 1.0;
         unsafe {
             // One brush, recoloured as we go (cheap).
-            let brush = dc.CreateSolidColorBrush(&ink(0xFFFFFF, 1.0), None)?;
+            let brush = dc.CreateSolidColorBrush(&ink(Role::Ink, 1.0), None)?;
 
             let inset = 0.5; // keeps the 1px outline inside the bar, crisp
             let bar = D2D1_ROUNDED_RECT {
@@ -33,8 +33,8 @@ impl Dock {
                     bar_width + grow_right - inset,
                     BAR_HEIGHT - inset,
                 ),
-                radiusX: BAR_RADIUS,
-                radiusY: BAR_RADIUS,
+                radiusX: theme::bar_radius(),
+                radiusY: theme::bar_radius(),
             };
             // Fill and edge from the dock's look (3.7; Acrylic/Mica: the blur is underneath,
             // put there by the renderer at `bar_rect`).
@@ -69,8 +69,8 @@ impl Dock {
                         s.left + ICON + HOVER_PAD,
                         BAR_HEIGHT - 3.0,
                     ),
-                    radiusX: 8.0,
-                    radiusY: 8.0,
+                    radiusX: theme::tile_radius(),
+                    radiusY: theme::tile_radius(),
                 };
                 dc.FillRoundedRectangle(&hover, &brush);
             }
@@ -158,8 +158,8 @@ impl Dock {
                             x + ICON + HOVER_PAD,
                             BAR_HEIGHT - 3.0,
                         ),
-                        radiusX: 8.0,
-                        radiusY: 8.0,
+                        radiusX: theme::tile_radius(),
+                        radiusY: theme::tile_radius(),
                     };
                     dc.FillRoundedRectangle(&hover, &brush);
                 }
@@ -177,8 +177,8 @@ impl Dock {
                             x + place.size + HOVER_PAD,
                             BAR_HEIGHT - 3.0,
                         ),
-                        radiusX: 8.0,
-                        radiusY: 8.0,
+                        radiusX: theme::tile_radius(),
+                        radiusY: theme::tile_radius(),
                     };
                     dc.FillRoundedRectangle(&plate, &brush);
                 }
@@ -271,9 +271,9 @@ impl Dock {
             radiusY: SEARCH_H / 2.0,
         };
         unsafe {
-            brush.SetColor(&ink(0xFFFFFF, 0.07 + 0.07 * hover));
+            brush.SetColor(&ink(Role::Ink, 0.07 + 0.07 * hover));
             dc.FillRoundedRectangle(&box_, brush);
-            brush.SetColor(&ink(0xFFFFFF, 0.12));
+            brush.SetColor(&ink(Role::Ink, 0.12));
             dc.DrawRoundedRectangle(&box_, brush, 1.0, None);
         }
         // The magnifier and "Search" never change: drawn once into a cache (6.0a).
@@ -285,7 +285,7 @@ impl Dock {
                 let mid = top + SEARCH_H / 2.0;
                 // Magnifier: a ring and a short handle down-right.
                 let (cx, cy, r) = (left + 15.0, mid - 1.0, 4.5);
-                brush.SetColor(&ink(0xFFFFFF, 0.8));
+                brush.SetColor(&ink(Role::Ink, 0.8));
                 let ring = D2D1_ELLIPSE {
                     point: Vector2 { X: cx, Y: cy },
                     radiusX: r,
@@ -307,7 +307,7 @@ impl Dock {
                     None,
                 );
                 if let Some(font) = &font {
-                    brush.SetColor(&ink(0xFFFFFF, 0.7));
+                    brush.SetColor(&ink(Role::Ink, 0.7));
                     let text = windows::core::HSTRING::from("Search");
                     let rect = D2D_RECT_F {
                         left: left + 27.0,
@@ -332,12 +332,12 @@ impl Dock {
     }
 }
 
-/// The Search pill's label font: Segoe UI (Windows' UI font), vertically centred.
+/// The Search pill's label font: the theme's text font (6.1), vertically centred.
 pub(super) fn search_font() -> Result<IDWriteTextFormat> {
     unsafe {
         let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
         let font = dwrite.CreateTextFormat(
-            windows::core::w!("Segoe UI"),
+            &theme::font(),
             None,
             DWRITE_FONT_WEIGHT_NORMAL,
             DWRITE_FONT_STYLE_NORMAL,
@@ -397,8 +397,8 @@ pub(super) fn paint_widget(
                     right: rect.right + HOVER_PAD - 2.0,
                     bottom: rect.bottom + 2.0,
                 },
-                radiusX: 8.0,
-                radiusY: 8.0,
+                radiusX: theme::tile_radius(),
+                radiusY: theme::tile_radius(),
             };
             dc.FillRoundedRectangle(&plate, brush);
         }
@@ -420,7 +420,7 @@ pub(super) fn paint_widget(
 }
 
 /// Blend two (colour, alpha) pairs: `t` = 0 gives `a`, 1 gives `b`.
-pub(super) fn mix(a: (u32, f32), b: (u32, f32), t: f32) -> D2D1_COLOR_F {
+pub(super) fn mix(a: Tone, b: Tone, t: f32) -> D2D1_COLOR_F {
     blend(ink(a.0, a.1), ink(b.0, b.1), t)
 }
 
@@ -498,7 +498,7 @@ pub(super) fn draw_sparkle(
         brush.SetColor(&ink(PILL_FOCUSED.0, PILL_FOCUSED.1));
         dc.FillGeometry(sparkle, brush, None);
         dc.SetTransform(&place(r * 0.34, cx + r * 0.6, cy - r * 0.6));
-        brush.SetColor(&ink(0xFFFFFF, 0.95));
+        brush.SetColor(&ink(Role::Ink, 0.95));
         dc.FillGeometry(sparkle, brush, None);
         dc.SetTransform(&Matrix3x2::identity());
     }
@@ -524,11 +524,11 @@ pub(super) fn draw_icon(
                 None,
             ),
             None => {
-                brush.SetColor(&ink(0xFFFFFF, 0.25));
+                brush.SetColor(&ink(Role::Ink, 0.25));
                 let tile = D2D1_ROUNDED_RECT {
                     rect: *rect,
-                    radiusX: 7.0,
-                    radiusY: 7.0,
+                    radiusX: (theme::tile_radius() - 1.0).max(0.0),
+                    radiusY: (theme::tile_radius() - 1.0).max(0.0),
                 };
                 dc.FillRoundedRectangle(&tile, brush);
             }
@@ -554,7 +554,7 @@ pub(super) fn draw_drop_slot(
             ..Default::default()
         };
         let style = factory.CreateStrokeStyle(&props, None).ok();
-        brush.SetColor(&ink(0xFFFFFF, 0.35));
+        brush.SetColor(&ink(Role::Ink, 0.35));
         let tile = D2D1_ROUNDED_RECT {
             rect: D2D_RECT_F {
                 left: rect.left + 1.0,
@@ -562,8 +562,8 @@ pub(super) fn draw_drop_slot(
                 right: rect.right - 1.0,
                 bottom: rect.bottom - 1.0,
             },
-            radiusX: 6.0,
-            radiusY: 6.0,
+            radiusX: (theme::tile_radius() - 2.0).max(0.0),
+            radiusY: (theme::tile_radius() - 2.0).max(0.0),
         };
         dc.DrawRoundedRectangle(&tile, brush, 1.2, style.as_ref());
     }
@@ -591,9 +591,9 @@ pub(super) fn draw_folder(
             radiusX: size * 0.28,
             radiusY: size * 0.28,
         };
-        brush.SetColor(&ink(0xFFFFFF, 0.16));
+        brush.SetColor(&ink(Role::Ink, 0.16));
         dc.FillRoundedRectangle(&plate, brush);
-        brush.SetColor(&ink(0xFFFFFF, 0.22));
+        brush.SetColor(&ink(Role::Ink, 0.22));
         dc.DrawRoundedRectangle(&plate, brush, 1.0, None);
         for (k, mini) in folder.minis.iter().enumerate() {
             let (col, row) = ((k % 2) as f32, (k / 2) as f32);
@@ -615,7 +615,7 @@ pub(super) fn draw_folder(
                     None,
                 ),
                 None => {
-                    brush.SetColor(&ink(0xFFFFFF, 0.35));
+                    brush.SetColor(&ink(Role::Ink, 0.35));
                     let blank = D2D1_ROUNDED_RECT {
                         rect: cell_rect,
                         radiusX: cell * 0.25,

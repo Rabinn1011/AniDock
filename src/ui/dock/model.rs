@@ -102,6 +102,14 @@ impl Dock {
         any
     }
 
+    /// The theme changed (6.1): the Search pill's and the widgets' fonts are re-made with
+    /// its font on the next paint. (Colours and corners are read while painting, and cached
+    /// drawings notice the theme's new stamp by themselves.)
+    pub fn theme_changed(&mut self) {
+        self.search_font = None;
+        self.widget_fonts = None;
+    }
+
     pub fn set_magnification(&mut self, magnification: f32) {
         let (lo, hi) = MAGNIFICATION_RANGE;
         // `clamp` would panic on NaN (e.g. `nan` in the config); `max/min` just ignore it.

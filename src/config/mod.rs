@@ -193,6 +193,9 @@ pub struct DockSettings {
     /// How the bar is filled (3.7): acrylic / mica / tinted / clear / opaque.
     #[serde(default)]
     pub look: crate::render::look::Look,
+    /// The theme (6.1): a built-in one or a file in the themes folder, by name.
+    #[serde(default = "default_theme")]
+    pub theme: String,
     /// Looks per state (3.7b), `[dock.look_when]`: a state left out keeps `look`.
     #[serde(default)]
     pub look_when: crate::render::look::Overrides,
@@ -207,6 +210,10 @@ fn yes() -> bool {
     true
 }
 
+fn default_theme() -> String {
+    "default".into()
+}
+
 // `Default` written out by hand (instead of `#[derive(Default)]`, which would give 0.0) so
 // "no [dock] section" and "empty [dock] section" both mean the same defaults.
 impl Default for DockSettings {
@@ -215,6 +222,7 @@ impl Default for DockSettings {
             magnification: default_magnification(),
             hover_trail: yes(),
             look: Default::default(),
+            theme: default_theme(),
             look_when: Default::default(),
         }
     }
@@ -272,6 +280,9 @@ const HEADER: &str = "\
 #        hover_trail = dust clouds behind the mouse when sweeping across the dock (true/false).
 #        look = 'acrylic' (blur behind), 'mica' (blurred wallpaper), 'tinted', 'clear' or
 #        'opaque' — also in the Kiradock menu → Appearance.
+#        theme = 'default' or the name of a file in the themes folder next to this file
+#        (colours, roundness, font, effects; see themes\\example.toml) — also in the
+#        Kiradock menu → Theme.
 # [dock.look_when] a different look while: window_open, maximized, start_search, task_view,
 #        energy_saver (e.g. maximized = 'opaque'). Left out = same as `look`.
 #
@@ -407,6 +418,11 @@ pub fn save_sections(sections: &[Section]) {
 /// Save the dock's look (picked in the Kiradock menu).
 pub fn save_look(look: crate::render::look::Look) {
     modify(|config| config.dock.look = look);
+}
+
+/// Save the theme (picked in the Kiradock menu).
+pub fn save_theme(name: &str) {
+    modify(|config| config.dock.theme = name.to_owned());
 }
 
 /// Save the per-state looks.

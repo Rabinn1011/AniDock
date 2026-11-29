@@ -1,0 +1,33 @@
+[colours]
+# Text, glyphs, lines, highlights, the bar's edge — each use sets its own strength.
+ink = "#FFFFFF"
+# The bar's fill. How much of it shows is the look (Kiradock menu → Appearance).
+bar = "#1E1E2A"
+# The focused app's pill, the Start sparkle.
+accent = "#8AB4FF"
+# Graphs, a charging battery.
+good = "#4CD964"
+# Attention, low disk space, keep-awake on.
+warn = "#FFB02E"
+# Very low battery or disk, a muted microphone.
+bad = "#FF5A4F"
+# Over light backgrounds (a white window behind the bar) the dock switches to these.
+ink_on_light = "#16161E"
+bar_on_light = "#F3F4F8"
+# accent_on_light, good_on_light, warn_on_light, bad_on_light: left out = a darker
+# version of the colour above.
+
+[shape]
+# Corner roundness in pixels: the bar and the status island (0 = square, up to 24 = round
+# ends), and the highlight behind an icon (0–12).
+bar_radius = 18
+tile_radius = 8
+
+[text]
+# The font of the clock, the widgets and the Search pill (any installed font family).
+font = "Segoe UI"
+
+[effects]
+# "none" (no dust trail), "subtle" (today's effects) or "anime" (comes with Phase 6's
+# anime effects; same as subtle until then).
+preset = "subtle"

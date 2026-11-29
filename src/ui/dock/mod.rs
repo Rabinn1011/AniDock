@@ -77,6 +77,7 @@ use crate::apps::winops::Action;
 use crate::config::{Item, Pin, Section, WidgetItem};
 use crate::render::cache::Cached;
 use crate::render::ink::ink;
+use crate::theme::{self, Role, Tone};
 use crate::ui::ghost;
 use crate::widgets;
 
@@ -84,8 +85,6 @@ use crate::widgets;
 /// Height of the bar itself — same as Windows 11's own taskbar (was 56 until 2.2; the user
 /// found icons too big once magnified).
 pub const BAR_HEIGHT: f32 = 48.0;
-/// Corner radius of the bar and the status island (logical px).
-pub const BAR_RADIUS: f32 = 18.0;
 /// Transparent space above the bar inside our window, for magnified icons to grow into
 /// (1.9 spike: the window is taller than the reserved strip; see app/frame.rs `layout`).
 /// Fits the largest magnification: 24 × 2.5 = 60 tall, minus the 34 below the icon top.
@@ -140,18 +139,18 @@ const DETACH: f32 = 48.0;
 /// The dragged icon while it's off the dock: see-through, "about to go".
 const DETACHED_OPACITY: f32 = 0.45;
 
-// Colours (theme engine comes in 6.1).
-const PILL_RUNNING: (u32, f32) = (0xFFFFFF, 0.45);
-pub const PILL_FOCUSED: (u32, f32) = (0x8AB4FF, 1.0);
-const HOVER: (u32, f32) = (0xFFFFFF, 0.10);
-const DIVIDER_LINE: (u32, f32) = (0xFFFFFF, 0.30);
+// Colours: roles the theme fills in (6.1), with how strongly each is painted.
+const PILL_RUNNING: Tone = (Role::Ink, 0.45);
+pub const PILL_FOCUSED: Tone = (Role::Accent, 1.0);
+const HOVER: Tone = (Role::Ink, 0.10);
+const DIVIDER_LINE: Tone = (Role::Ink, 0.30);
 
 /// Attention (3.10): an app flashed its window (`FlashWindowEx` — a new chat message, a
 /// finished download). Its icon gets an amber glow behind it that pulses `ALERT_PULSES` times,
 /// then stays softly lit — no more frames — until that window gets the focus. The pill turns
 /// amber too. Theme-neutral for now; the anime theme adds an emote mark in 6.7.
-const ALERT_GLOW: u32 = 0xFFA31A;
-const ALERT_PILL: (u32, f32) = (0xFFB02E, 1.0);
+const ALERT_GLOW: Role = Role::Warn;
+const ALERT_PILL: Tone = (Role::Warn, 1.0);
 /// Glow opacity: resting level once the pulses are over, and the peak of each pulse.
 const ALERT_STEADY: f32 = 0.28;
 const ALERT_PEAK: f32 = 0.70;

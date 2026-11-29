@@ -89,12 +89,13 @@ impl Watch {
     /// no live reload).
     pub fn start() -> Option<Self> {
         let dir = config_dir()?;
-        // Files written or created / renamed in the folder itself (not the pins subfolder):
-        // editors either write the file in place or write a temporary file and rename it.
+        // Files written or created / renamed in the folder and its subfolders (the themes
+        // folder, 6.1 — and pins, rarely touched): editors either write the file in place or
+        // write a temporary file and rename it.
         let handle = unsafe {
             FindFirstChangeNotificationW(
                 &HSTRING::from(dir.as_os_str()),
-                false,
+                true,
                 FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_FILE_NAME,
             )
         };

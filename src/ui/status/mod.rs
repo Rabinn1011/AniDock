@@ -46,6 +46,7 @@ use crate::anim::dust;
 use crate::anim::{Tween, ease_out_cubic};
 use crate::render::cache::Cached;
 use crate::render::ink::ink;
+use crate::theme::{self, Role, Tone};
 use crate::ui::dock::BAR_HEIGHT;
 use quick::Net;
 
@@ -68,14 +69,14 @@ const GROUP_GAP: f32 = 14.0;
 /// The tray's `^` button at the island's left end (3.4): its width.
 const CHEVRON_W: f32 = 14.0;
 
-/// Colours (theme engine comes in 6.1).
-const INK: (u32, f32) = (0xFFFFFF, 0.92);
-const DIM: (u32, f32) = (0xFFFFFF, 0.28);
+/// Colours: roles the theme fills in (6.1), with how strongly each is painted.
+const INK: Tone = (Role::Ink, 0.92);
+const DIM: Tone = (Role::Ink, 0.28);
 /// Status colours (user request, 3.7): red = critical / disconnected, amber = getting low,
 /// green = charging. Soft tones that read on the dark (or blurred) bar.
-const RED: (u32, f32) = (0xFF6B6B, 1.0);
-const AMBER: (u32, f32) = (0xFFB84D, 1.0);
-const GREEN: (u32, f32) = (0x5BD97A, 1.0);
+const RED: Tone = (Role::Bad, 1.0);
+const AMBER: Tone = (Role::Warn, 1.0);
+const GREEN: Tone = (Role::Good, 1.0);
 
 /// The buttons in the island, left to right.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -327,6 +328,19 @@ impl Status {
             }
         }
         changed
+    }
+
+    /// The theme changed (6.1): re-make the font with the theme's and lay the text out again
+    /// (another font = other widths).
+    pub fn theme_changed(&mut self) {
+        self.font = self.dwrite.as_ref().and_then(|d| clock_font(d).ok());
+        self.time.clear(); // so `refresh` lays the clock out again
+        self.refresh();
+        self.battery_text = self
+            .quick
+            .battery
+            .and_then(|b| self.layout(&format!("{}%", b.percent)));
+        self.measure_quick();
     }
 
     /// Switch the hover trail on or off (same setting as the dock's).

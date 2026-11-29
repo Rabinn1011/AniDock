@@ -374,6 +374,9 @@ pub fn run(args: &[String]) -> Result<()> {
             apply_settings(&mut dock, config.dock);
             dock.update(&tracker);
         });
+        // The theme config.toml names (6.1), and an example theme file to start from.
+        crate::theme::write_example();
+        refresh_theme();
         // Live reload (4.5): from now on, saving config.toml updates the dock.
         CONFIG_WATCH.with(|w| *w.borrow_mut() = config::Watch::start());
 

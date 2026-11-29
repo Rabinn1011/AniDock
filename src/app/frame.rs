@@ -150,7 +150,7 @@ pub(super) fn render_frame() {
                 let style = look::style();
                 let (blur, opacity) = (style.blur, style.blur_opacity);
                 let placed = profile::timed("backdrops", || {
-                    renderer.set_backdrops(blur, opacity, shapes, dock::BAR_RADIUS)
+                    renderer.set_backdrops(blur, opacity, shapes, crate::theme::bar_radius())
                 });
                 if let Err(e) = placed {
                     eprintln!("backdrop failed: {e}");

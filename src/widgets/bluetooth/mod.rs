@@ -37,6 +37,7 @@ use windows::core::GUID;
 
 use super::{Canvas, Text, Widget, label_over_value};
 use crate::apps::winops::Action;
+use crate::theme::{Role, Tone};
 use kind::Kind;
 
 /// One device's column (fits "100%"), and at most this many side by side.
@@ -44,10 +45,10 @@ const COLUMN: f32 = 34.0;
 const MAX_SHOWN: usize = 3;
 
 /// Low battery colours, like the status island's battery (theme tokens in 6.1).
-const AMBER: (u32, f32) = (0xFFB02E, 1.0);
-const RED: (u32, f32) = (0xFF5A4F, 1.0);
+const AMBER: Tone = (Role::Warn, 1.0);
+const RED: Tone = (Role::Bad, 1.0);
 /// The Bluetooth sign when nothing's connected.
-const DIM: (u32, f32) = (0xFFFFFF, 0.35);
+const DIM: Tone = (Role::Ink, 0.35);
 
 /// One entry in the device tree.
 struct Node {

@@ -9,7 +9,7 @@ impl Status {
         }
         let r = self.rect();
         unsafe {
-            let brush = dc.CreateSolidColorBrush(&ink(0xFFFFFF, 1.0), None)?;
+            let brush = dc.CreateSolidColorBrush(&ink(Role::Ink, 1.0), None)?;
             // Same look as the dock's bar (theme engine comes in 6.1).
             let inset = 0.5;
             let island = D2D1_ROUNDED_RECT {
@@ -19,8 +19,8 @@ impl Status {
                     right: r.right - inset,
                     bottom: r.bottom - inset,
                 },
-                radiusX: 18.0,
-                radiusY: 18.0,
+                radiusX: theme::bar_radius(),
+                radiusY: theme::bar_radius(),
             };
             let look = crate::render::look::style();
             brush.SetColor(&look.fill);
@@ -41,7 +41,7 @@ impl Status {
             for ((left, right), tween) in parts.into_iter().zip(&self.hover) {
                 let hover = tween.value();
                 if hover > 0.0 {
-                    brush.SetColor(&ink(0xFFFFFF, 0.09 * hover));
+                    brush.SetColor(&ink(Role::Ink, 0.09 * hover));
                     let highlight = D2D1_ROUNDED_RECT {
                         rect: D2D_RECT_F {
                             left,
@@ -49,8 +49,8 @@ impl Status {
                             right,
                             bottom: r.bottom - 6.0,
                         },
-                        radiusX: 13.0,
-                        radiusY: 13.0,
+                        radiusX: (theme::bar_radius() - 5.0).max(0.0),
+                        radiusY: (theme::bar_radius() - 5.0).max(0.0),
                     };
                     dc.FillRoundedRectangle(&highlight, &brush);
                 }
@@ -345,7 +345,7 @@ pub(super) fn draw_speaker(
 /// The battery's fill colour: green while plugged in, red at 10 % or less (on battery), amber
 /// while energy saver is on (user, 5.4: as Windows shows it — it wins over "plugged in" too)
 /// or at 20 % or less, white otherwise.
-pub(super) fn battery_colour(battery: quick::Battery) -> (u32, f32) {
+pub(super) fn battery_colour(battery: quick::Battery) -> Tone {
     match battery.percent {
         _ if battery.plugged && !battery.saver => GREEN,
         0..=10 if !battery.plugged => RED,
@@ -415,7 +415,7 @@ pub(super) fn draw_battery(
             }
             sink.EndFigure(D2D1_FIGURE_END_CLOSED);
             sink.Close()?;
-            brush.SetColor(&ink(0x1E1E2A, 1.0));
+            brush.SetColor(&ink(Role::Bar, 1.0));
             dc.FillGeometry(&geometry, brush, None);
             brush.SetColor(&ink(INK.0, INK.1));
             dc.DrawGeometry(&geometry, brush, 0.9, None);

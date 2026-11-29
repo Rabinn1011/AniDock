@@ -133,7 +133,10 @@ Repo stays **private** until this milestone is done.
 - ✅ 6.0 The dock never overlaps the status island (user, 5.13): centred while it fits, then slides left keeping an
   8 px gap and grows leftwards there; no room even then → sections fold into their folders (last first, not
   saved); "Add widget ▸" greys out what wouldn't fit ("dock is full"). Related: widgets left of Start + Search (7.3).
-- ☐ 6.1 Theme engine: token files (colors, radius, sizes, fonts, effect preset), hot reload
+- ✅ 6.1 Theme engine: colours (by role, with light-backdrop pairs), corner radii, text font, effect preset;
+  built-in Default + your own files in the themes folder (`based_on`, only what changes), picked in the
+  Kiradock menu → Theme or `theme = ` in config.toml, live reload, commented themes/example.toml. Sizes stay
+  config settings (7.2), not theme tokens (user picks).
 - ☐ 6.2 Default theme polish (light + dark)
 - ✅ 6.2b Readability over light backgrounds (user, 2026-11-28; the 3.8 halo was removed for cost; white
   PowerPoint slide behind the dock: "literally unreadable"): content flips to dark ink over light backdrops, and
@@ -821,3 +824,22 @@ Repo stays **private** until this milestone is done.
   DarkGray. Known gaps: maximize / restore without a focus change isn't seen (no event without the location
   hook); with Mica the bar shows the wallpaper, but a window over the strip still counts. Idle 15.1 MB + 1.2 MB
   watchdog, 0.02% CPU, exe 1.26 MB. 172 tests (+3).
+- 2026-11-29 — 6.1 done (user's picks: built-in + themes folder; colours / radii / font / effects, sizes stay in
+  config; Theme menu + config; commented example file). New `theme/` module: `default.toml` is compiled in (also the
+  source of themes/example.toml, every line commented out); a file theme is a TOML table merged onto its
+  `based_on` (default "default", chains ≤ 8, cycles reported), then read into `Theme` with `deny_unknown_fields`
+  (a typo names the key and lists the valid ones; "#RRGGBB" checked). Painters ask for a `Role` (Ink, Bar, Accent,
+  Good, Warn, Bad) + alpha (`Tone`) instead of hex: ~40 colour constants converted; the island's battery colours
+  and the attention glow now share the widgets' green / amber / red (were 3 near-identical shades each). Every
+  role has an `_on_light` colour (given, or 72 % of the colour) — 6.2b's flip now comes from the theme. Radii: bar +
+  island (`bar_radius`, island hover = −5), tile highlight / glow / blank tile / drop slot (`tile_radius`, −1, −2).
+  Font: clock, widgets, Search label (icon font stays Segoe Fluent). Preset `none` turns the dust trail off
+  (`trail_on`); subtle / anime = today's effects until 6.3. `theme::stamp()` (theme generation + ink) replaces the
+  ink flag in cached drawings' keys; `Dock::theme_changed` / `Status::theme_changed` re-make fonts. The config
+  watcher now watches subfolders (themes); every folder change re-reads the theme in use (a broken file → default
+  meanwhile, one tray notification per distinct problem). Kiradock menu → Theme ▸ (built-ins, then files; "Open
+  themes folder"). Tray icon keeps its own accent (it's the logo). Tested on a scratch config: test theme (yellow
+  ink, pink accent, Consolas, radius 4) applied by saving config.toml; editing the theme file (radius 24) applied
+  live; a typo → message + default. Spin A/B (frames non-stop, 3 rounds): 357–425 vs 384–473 Mcycles/s before
+  (noise, no regression). Idle 15.0 MB + 1.2 MB watchdog, 0.06% CPU, exe 1.44 MB (+0.18: TOML table paths).
+  178 tests (+6).

@@ -50,7 +50,7 @@ pub(super) extern "system" fn wndproc(
                 }
                 tick_clock(hwnd); // maybe the time/date format changed
                 want_backdrop(); // maybe the wallpaper changed (6.2b)
-                let on = TRAIL_SETTING.load(Ordering::SeqCst) && animations_enabled();
+                let on = trail_on();
                 DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.set_trail(on)).ok());
                 STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_trail(on)).ok());
                 DefWindowProcW(hwnd, msg, wparam, lparam)

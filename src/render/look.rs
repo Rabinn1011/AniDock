@@ -25,7 +25,8 @@ use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::core::w;
 
-use crate::render::{ink, rgba};
+use crate::render::ink::ink;
+use crate::theme::Role;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "lowercase")] // written as look = "acrylic" in config.toml
@@ -37,10 +38,6 @@ pub enum Look {
     Clear,
     Opaque,
 }
-
-/// The bar's colour (a deep blue-grey); the look decides how much of it covers the backdrop.
-/// Over light backdrops it's ink.rs's `LIGHT_BAR` instead (6.2b).
-pub const BAR_COLOUR: u32 = 0x1E1E2A;
 
 /// How long switching from one look to another takes.
 const FADE_SECS: f32 = 0.15;
@@ -74,7 +71,8 @@ impl Look {
         }
     }
 
-    /// The bar / island fill.
+    /// The bar / island fill: the theme's bar colour (6.1) — its light one over light
+    /// backdrops (6.2b) — and the look decides how much of it covers the backdrop.
     fn fill(self) -> D2D1_COLOR_F {
         let alpha = match self {
             Look::Acrylic | Look::Mica => 0.0, // the blur alone
@@ -82,16 +80,16 @@ impl Look {
             Look::Clear => 0.0,
             Look::Opaque => 1.0,
         };
-        rgba(BAR_COLOUR, alpha)
+        ink(Role::Bar, alpha)
     }
 
-    /// The 1 px light edge around the bar / island.
+    /// The 1 px edge around the bar / island (light; dark over light backdrops).
     fn outline(self) -> D2D1_COLOR_F {
         let alpha = match self {
             Look::Clear => 0.10,
             _ => 0.16,
         };
-        rgba(0xFFFFFF, alpha)
+        ink(Role::Ink, alpha)
     }
 
     /// Everything the painters and the renderer need to draw this look.
@@ -300,24 +298,10 @@ thread_local! {
 /// What to draw this frame.
 pub fn style() -> Style {
     let target = CURRENT.get().style();
-    let style = match FADE.get() {
+    match FADE.get() {
         // Ease out: quick start, gentle landing.
         Some((from, t)) => mix(from, target, 1.0 - (1.0 - t) * (1.0 - t)),
         None => target,
-    };
-    follow_backdrop(style)
-}
-
-/// Over a light backdrop (6.2b) the bar's fill turns light and its edge dark — same alphas,
-/// so a see-through look stays as see-through.
-fn follow_backdrop(style: Style) -> Style {
-    if !ink::dark() {
-        return style;
-    }
-    Style {
-        fill: rgba(ink::LIGHT_BAR, style.fill.a),
-        outline: ink::ink(0xFFFFFF, style.outline.a),
-        ..style
     }
 }
 

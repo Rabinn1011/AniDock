@@ -16,6 +16,7 @@ use windows::core::HSTRING;
 
 use super::{Canvas, Text, Widget, label_over_value};
 use crate::apps::winops::Action;
+use crate::theme::{Role, Tone};
 
 /// Fits "112 GB" / "1.2 TB".
 const WIDTH: f32 = 44.0;
@@ -23,8 +24,8 @@ const WIDTH: f32 = 44.0;
 const DRIVE_REMOVABLE: u32 = 2;
 const DRIVE_FIXED: u32 = 3;
 /// Low space colours (theme tokens in 6.1), like the battery's.
-const AMBER: (u32, f32) = (0xFFB02E, 1.0);
-const RED: (u32, f32) = (0xFF5A4F, 1.0);
+const AMBER: Tone = (Role::Warn, 1.0);
+const RED: Tone = (Role::Bad, 1.0);
 
 #[derive(Default)]
 pub struct Disk {
@@ -78,7 +79,7 @@ fn size(bytes: u64) -> String {
 }
 
 /// The free share as a colour: red under 5 %, amber under 10 %, else none.
-fn warning(free: u64, total: u64) -> Option<(u32, f32)> {
+fn warning(free: u64, total: u64) -> Option<Tone> {
     let share = free as f64 / total.max(1) as f64;
     if share < 0.05 {
         Some(RED)

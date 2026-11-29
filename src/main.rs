@@ -19,6 +19,7 @@ mod apps; // windows and apps: tracking, icons, pins, jump lists, actions
 mod config; // config.toml
 mod render; // GPU drawing + the dock's look (blur / tint)
 mod shell; // standing in for the Windows taskbar
+mod theme; // colours, corner roundness, font, effect preset: built-in + theme files
 mod ui; // what's on screen: dock, status island, previews, menus
 mod widgets; // CPU and friends: the Widget trait, its scheduler, the built-in widgets
 

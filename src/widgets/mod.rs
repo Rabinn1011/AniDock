@@ -58,6 +58,7 @@ use windows::core::{BOOL, HSTRING, PCWSTR, Result, w};
 
 use crate::apps::winops::Action;
 use crate::render::ink::ink;
+use crate::theme::{Role, Tone};
 
 /// One kind of widget. `Box<dyn Widget>` = "some widget, we don't care which": the dock holds
 /// them all the same way and calls these methods (Rust picks the right type's version at run
@@ -264,14 +265,14 @@ pub enum Text {
     Line,
 }
 
-const LABEL_COLOUR: (u32, f32) = (0xFFFFFF, 0.6);
-const VALUE_COLOUR: (u32, f32) = (0xFFFFFF, 0.95);
-const ICON_COLOUR: (u32, f32) = (0xFFFFFF, 0.8);
-const SMALL_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
-const BUTTON_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
-const LINE_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
+const LABEL_COLOUR: Tone = (Role::Ink, 0.6);
+const VALUE_COLOUR: Tone = (Role::Ink, 0.95);
+const ICON_COLOUR: Tone = (Role::Ink, 0.8);
+const SMALL_COLOUR: Tone = (Role::Ink, 0.9);
+const BUTTON_COLOUR: Tone = (Role::Ink, 0.9);
+const LINE_COLOUR: Tone = (Role::Ink, 0.9);
 /// A meter's empty part.
-const METER_TRACK: (u32, f32) = (0xFFFFFF, 0.18);
+const METER_TRACK: Tone = (Role::Ink, 0.18);
 
 /// The widgets' fonts (DirectWrite text formats), made once by the dock on its first paint.
 pub struct Fonts {
@@ -309,7 +310,10 @@ impl Fonts {
                 Ok(f)
             };
             // A line that ends in "…" when too long: left-aligned, trimmed per character.
-            let line = format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.0)?;
+            // The theme's text font (6.1); the icon font is Windows' own.
+            let font = crate::theme::font();
+            let text = PCWSTR(font.as_ptr()); // borrows `font`, which lives to the end
+            let line = format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.0)?;
             line.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
             let ellipsis = dwrite.CreateEllipsisTrimmingSign(&line)?;
             let trimming = DWRITE_TRIMMING {
@@ -319,10 +323,10 @@ impl Fonts {
             };
             line.SetTrimming(&trimming, &ellipsis)?;
             Ok(Self {
-                label: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.0)?,
-                value: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?,
+                label: format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.0)?,
+                value: format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?,
                 icon: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 11.0)?,
-                small: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5)?,
+                small: format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5)?,
                 button: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 13.0)?,
                 line,
             })
@@ -365,13 +369,13 @@ impl Canvas<'_> {
     }
 
     /// `text` in one of the shared styles but another colour (e.g. a low battery in amber).
-    pub fn text_tinted(&self, text: &str, style: Text, colour: (u32, f32), rect: D2D_RECT_F) {
+    pub fn text_tinted(&self, text: &str, style: Text, colour: Tone, rect: D2D_RECT_F) {
         let (format, _) = self.style(style);
         self.text_in(text, format, ink(colour.0, colour.1), rect);
     }
 
     /// A style's font and its usual colour.
-    fn style(&self, style: Text) -> (&IDWriteTextFormat, (u32, f32)) {
+    fn style(&self, style: Text) -> (&IDWriteTextFormat, Tone) {
         match style {
             Text::Label => (&self.fonts.label, LABEL_COLOUR),
             Text::Value => (&self.fonts.value, VALUE_COLOUR),
@@ -384,7 +388,7 @@ impl Canvas<'_> {
 
     /// A level meter (volume, 5.7): a thin rounded line across `rect`, filled `fraction`
     /// (0..1) from the left in `colour`, over a faint track.
-    pub fn meter(&self, fraction: f32, colour: (u32, f32), rect: D2D_RECT_F) {
+    pub fn meter(&self, fraction: f32, colour: Tone, rect: D2D_RECT_F) {
         let radius = (rect.bottom - rect.top) / 2.0;
         let rounded = |rect| D2D1_ROUNDED_RECT {
             rect,

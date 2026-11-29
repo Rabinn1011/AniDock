@@ -2,6 +2,7 @@
 //! line that fills up from 0 to 100 % (user's idea in 5.7). Dim when it's off (muted) or
 //! unknown.
 
+use crate::theme::{Role, Tone};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use super::{Canvas, Text};
@@ -13,8 +14,8 @@ const ICON_W: f32 = 16.0;
 /// The line: its height, and its gap from the bottom of the widget.
 const LINE: f32 = 3.0;
 const LINE_BOTTOM: f32 = 4.0;
-const INK: (u32, f32) = (0xFFFFFF, 0.9);
-const DIM: (u32, f32) = (0xFFFFFF, 0.35);
+const INK: Tone = (Role::Ink, 0.9);
+const DIM: Tone = (Role::Ink, 0.35);
 
 impl Canvas<'_> {
     /// `icon` and `percent` ("–" when `None`) over the level line, in `rect`; `dim` greys it

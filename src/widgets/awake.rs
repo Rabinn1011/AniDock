@@ -18,12 +18,13 @@ use windows::Win32::System::Power::{
 
 use super::{Canvas, Text, Widget};
 use crate::apps::winops::Action;
+use crate::theme::{Role, Tone};
 
 const WIDTH: f32 = 28.0;
 /// A coffee cup, from Windows' icon font.
 const CUP: &str = "\u{EC32}";
-const ON: (u32, f32) = (0xFFB02E, 1.0);
-const OFF: (u32, f32) = (0xFFFFFF, 0.45);
+const ON: Tone = (Role::Warn, 1.0);
+const OFF: Tone = (Role::Ink, 0.45);
 
 /// Whether we're keeping the PC awake. One setting for the whole dock (two cups show the
 /// same thing); only ever changed on the UI thread — the execution state belongs to the

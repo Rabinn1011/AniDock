@@ -15,6 +15,12 @@ pub(super) const CMD_GRAPH: u32 = 11;
 pub(super) const CMD_DRIVE: u32 = 500;
 pub(super) const CMD_EXIT: u32 = 100;
 pub(super) const CMD_BOOT: u32 = 101;
+/// Theme → Open themes folder (6.1).
+pub(super) const CMD_THEMES_FOLDER: u32 = 102;
+/// Theme → theme number i of `theme::names()` (6.1).
+pub(super) const CMD_THEME: u32 = 600;
+/// At most this many themes in the menu.
+const MAX_THEMES: usize = 99;
 /// Jump-list entry number i (3.9) is CMD_JUMP + i.
 pub(super) const CMD_JUMP: u32 = 1000;
 /// Appearance → Desktop → look number i is CMD_LOOK + i.
@@ -50,10 +56,27 @@ pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
         appearance.submenu(state.label(), sub);
     }
     m.submenu("Appearance", appearance);
+    // Themes (6.1): the built-in ones, then the files in the themes folder.
+    let themes = menu::Menu::new()?;
+    let current = theme_name();
+    for (i, name) in crate::theme::names().iter().take(MAX_THEMES).enumerate() {
+        themes.check_item(CMD_THEME + i as u32, &theme_label(name), *name == current);
+    }
+    themes.separator();
+    themes.item(CMD_THEMES_FOLDER, "Open themes folder");
+    m.submenu("Theme", themes);
     m.check_item(CMD_BOOT, "Open at boot", autostart::enabled());
     m.separator();
     m.item(CMD_EXIT, "Exit");
     Ok(m)
+}
+
+/// A theme's name in the menu: built-in ones capitalised ("Default"), files as named.
+fn theme_label(name: &str) -> String {
+    match name {
+        "default" => "Default".into(),
+        _ => name.to_owned(),
+    }
 }
 
 /// Settings picked in the Kiradock menu (wherever it was opened from). Exit is handled by the
@@ -61,6 +84,19 @@ pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
 pub(super) fn kiradock_command(picked: Option<u32>) {
     match picked {
         Some(CMD_BOOT) => autostart::set(!autostart::enabled()),
+        Some(CMD_THEMES_FOLDER) => {
+            crate::theme::write_example(); // (back, if it was deleted)
+            if let Some(dir) = crate::theme::themes_dir() {
+                winops::launch(&dir.to_string_lossy(), "");
+            }
+        }
+        Some(cmd) if (CMD_THEME..CMD_THEME + MAX_THEMES as u32).contains(&cmd) => {
+            let names = crate::theme::names();
+            if let Some(name) = names.get((cmd - CMD_THEME) as usize) {
+                use_theme(name);
+                config::save_theme(name);
+            }
+        }
         Some(cmd) if (CMD_LOOK..CMD_LOOK + look::Look::ALL.len() as u32).contains(&cmd) => {
             let chosen = look::Look::ALL[(cmd - CMD_LOOK) as usize];
             look::choose(chosen);
