@@ -36,6 +36,7 @@
 //!   layout.rs    rest / magnified layout, dividers, hit-testing, window region
 //!   actions.rs   clicks, pin / unpin, facts for menus and previews
 //!   drag.rs      drag and drop
+//!   effects.rs   where anime effects play: clicked tiles, Start, Search (6.3+, anim/fx)
 //!   arrange.rs   where dragged running apps sit (in memory, while they're open)
 //!   attention.rs flashing windows (3.10)
 //!   folders.rs   collapsed sections (4.3): folder tiles, collapse / expand, names on hover
@@ -48,6 +49,7 @@ mod actions;
 mod arrange;
 mod attention;
 mod drag;
+mod effects;
 mod folders;
 mod layout;
 mod model;
@@ -57,6 +59,7 @@ mod sections;
 mod tests;
 mod tile;
 
+pub use effects::FxSpot;
 pub use paint::SPARKLE_PINCH;
 pub use sections::NAME_MAX;
 // Shared with the other dock files (they all `use super::*`).
@@ -87,8 +90,11 @@ use crate::widgets;
 pub const BAR_HEIGHT: f32 = 48.0;
 /// Transparent space above the bar inside our window, for magnified icons to grow into
 /// (1.9 spike: the window is taller than the reserved strip; see app/frame.rs `layout`).
-/// Fits the largest magnification: 24 × 2.5 = 60 tall, minus the 34 below the icon top.
-pub const HEADROOM: f32 = 32.0;
+/// Fits the largest magnification (24 × 2.5 = 60 tall, minus the 34 below the icon top) —
+/// and since 6.3 the click effects flying up out of an icon (was 32: the first, small test
+/// burst was "so minimal", user). Only the window region takes clicks, so the extra space
+/// stays click-through; its cost is a taller GPU surface (~1 MB).
+pub const HEADROOM: f32 = 96.0;
 pub(crate) const ICON: f32 = 24.0; // like Windows 11's taskbar (was 32 until 2.2)
 const SPACING: f32 = 14.0; // between icons
 /// Room between the dock and the status island when the dock has to slide left (6.0).

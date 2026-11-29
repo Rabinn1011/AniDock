@@ -9,10 +9,11 @@
 //!  - `Tween`: goes from A to B in a fixed time along an easing curve — good for fades and
 //!    effects with a known length.
 
+pub mod dust;
+pub mod fx;
+
 /// Largest step the spring integrator takes. Bigger frames are split into steps this small:
 /// springs integrated in large steps can gain energy and explode.
-pub mod dust;
-
 const MAX_STEP: f32 = 1.0 / 240.0;
 
 #[derive(Clone, Copy, Debug)]
@@ -110,6 +111,13 @@ pub type Easing = fn(f32) -> f32;
 /// Starts fast, slows down at the end — the usual choice for things appearing.
 pub fn ease_out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
+}
+
+/// Overshoots slightly past 1 before settling there: things "pop" into existence.
+pub fn ease_out_back(t: f32) -> f32 {
+    let c = 1.7;
+    let u = t - 1.0;
+    1.0 + (c + 1.0) * u * u * u + c * u * u
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -3,9 +3,12 @@
 //! for theme files (6.1): any change in the config folder re-reads the theme in use.
 
 use super::*;
-use crate::theme;
+use crate::anim::fx;
+use crate::theme::{self, Preset};
 
 thread_local! {
+    /// The effect level picked in the Kiradock menu (6.3); `None` = the theme's preset.
+    static EFFECTS_SETTING: Cell<Option<Preset>> = const { Cell::new(None) };
     /// The theme config.toml names (6.1).
     static THEME_NAME: RefCell<String> = RefCell::new("default".into());
     /// The last theme problem we told the user about: not again on every folder change.
@@ -23,18 +26,53 @@ pub(super) fn apply_settings(dock: &mut Dock, settings: config::DockSettings) {
     look::choose(settings.look);
     look::set_overrides(settings.look_when);
     TRAIL_SETTING.store(settings.hover_trail, Ordering::SeqCst);
-    let trail = trail_on();
+    EFFECTS_SETTING.set(settings.effects);
+    let trail = update_effect_level();
     dock.set_trail(trail);
+    fx_level_changed();
     STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_trail(trail)).ok());
     THEME_NAME.with(|n| *n.borrow_mut() = settings.theme);
 }
 
-/// The dust trail plays: the user wants it, Windows' "Animation effects" are on, and the
-/// theme's effect preset isn't "none".
-pub(super) fn trail_on() -> bool {
-    TRAIL_SETTING.load(Ordering::SeqCst)
-        && animations_enabled()
-        && theme::preset() != theme::Preset::None
+/// The effect level (anim/fx): the user's pick in the Kiradock menu, else the theme's preset —
+/// and none at all while Windows' "Animation effects" are off (the user asked for less motion).
+fn effect_level() -> Preset {
+    if !animations_enabled() {
+        return Preset::None;
+    }
+    EFFECTS_SETTING.get().unwrap_or_else(theme::preset)
+}
+
+/// Re-work out the effect level (settings, theme or Windows' animation switch changed) and hand
+/// it to the effects. Returns whether the dust trail plays: the user wants it and the level
+/// allows it. The caller passes that on to the dock and the island.
+pub(super) fn update_effect_level() -> bool {
+    let level = effect_level();
+    if cfg!(debug_assertions) && level != fx::level() {
+        eprintln!("{} effects: now {level:?}", log_time());
+    }
+    fx::set_level(level);
+    TRAIL_SETTING.load(Ordering::SeqCst) && fx::allows(Preset::Subtle)
+}
+
+/// The effect level picked in the menu (`None` = the theme's).
+pub(super) fn effects_setting() -> Option<Preset> {
+    EFFECTS_SETTING.get()
+}
+
+/// Menu pick: use `level` (`None` = the theme's) from now on, and save it.
+pub(super) fn use_effects(level: Option<Preset>) {
+    EFFECTS_SETTING.set(level);
+    config::save_effects(level);
+    apply_effect_level();
+}
+
+/// `update_effect_level`, then tell the dock and the island (when they aren't busy).
+pub(super) fn apply_effect_level() {
+    let trail = update_effect_level();
+    DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.set_trail(trail)).ok());
+    fx_level_changed();
+    STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_trail(trail)).ok());
 }
 
 /// The theme in use, by name (for the menu's checkmark).
@@ -78,23 +116,9 @@ pub(super) fn refresh_theme() {
         eprintln!("{} theme: now {name}", log_time());
     }
     // Fonts are re-made with the theme's; cached drawings notice the new stamp by themselves.
-    let trail = trail_on(); // the effect preset may have changed
-    DOCK.with(|d| {
-        d.try_borrow_mut()
-            .map(|mut d| {
-                d.theme_changed();
-                d.set_trail(trail);
-            })
-            .ok()
-    });
-    STATUS.with(|s| {
-        s.try_borrow_mut()
-            .map(|mut s| {
-                s.theme_changed();
-                s.set_trail(trail);
-            })
-            .ok()
-    });
+    DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.theme_changed()).ok());
+    STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.theme_changed()).ok());
+    apply_effect_level(); // the theme's effect preset may be another
     request_frame();
 }
 

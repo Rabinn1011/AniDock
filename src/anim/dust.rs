@@ -12,8 +12,8 @@
 //! slope, kicked up and flying off (6.2, user) — then shrink away (no fading: fading would
 //! let the hidden inner outlines show through).
 //!
-//! Memory: a fixed array of puffs made once — nothing is allocated while effects play
-//! (PROJECT_SCOPE §4). When it's full, the oldest puff is reused.
+//! Memory: a fixed pool of puffs made once (anim/fx's `Pool`) — nothing is allocated while
+//! effects play (PROJECT_SCOPE §4). When it's full, the oldest puff is reused.
 
 use std::cell::RefCell;
 
@@ -24,6 +24,8 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows_numerics::Vector2;
 
+use super::ease_out_back;
+use super::fx::{Pool, Rng, Spent};
 use crate::render::{cache, rgba};
 use crate::theme;
 
@@ -56,8 +58,9 @@ struct Puff {
     /// Drift speed (px per second).
     vx: f32,
     vy: f32,
-    /// Seconds since spawned; the puff is alive while `age < LIFE`.
+    /// Seconds since spawned, and how many it lives (`LIFE` for the trail and the poof).
     age: f32,
+    life: f32,
     /// Size multiplier (faster sweeps make bigger puffs).
     size: f32,
     /// The circles making up this puff: (x offset, y offset, radius), in multiples of
@@ -65,14 +68,24 @@ struct Puff {
     lobes: [(f32, f32, f32); 3],
 }
 
-impl Puff {
-    fn alive(&self) -> bool {
-        self.age < LIFE
+impl Spent for Puff {
+    fn progress(&self) -> f32 {
+        if self.life > 0.0 {
+            self.age / self.life
+        } else {
+            1.0
+        }
     }
 
+    fn end(&mut self) {
+        self.age = self.life;
+    }
+}
+
+impl Puff {
     /// Current scale, 0..~1.15: pop in with overshoot, swell a little, shrink away.
     fn scale(&self) -> f32 {
-        let t = self.age / LIFE;
+        let t = self.progress().min(1.0);
         if t < 0.18 {
             ease_out_back(t / 0.18)
         } else if t < 0.55 {
@@ -82,13 +95,6 @@ impl Puff {
             1.12 * (1.0 - k * k) // accelerating shrink: lingers, then pops away
         }
     }
-}
-
-/// Overshoots slightly past 1 before settling there: things "pop" into existence.
-fn ease_out_back(t: f32) -> f32 {
-    let c = 1.7;
-    let u = t - 1.0;
-    1.0 + (c + 1.0) * u * u * u + c * u * u
 }
 
 /// Hover trail (2.3): sweeps slower than this (logical px/s) leave no puffs...
@@ -146,20 +152,20 @@ impl Sweep {
 }
 
 pub struct Puffs {
-    slots: [Puff; CAPACITY],
-    /// Tiny random-number generator state (xorshift; quality doesn't matter here).
-    rng: u32,
+    pool: Pool<Puff, CAPACITY>,
+    rng: Rng,
 }
 
 impl Default for Puffs {
     fn default() -> Self {
         Self {
             // `LIFE` as the age = "dead": every slot starts free.
-            slots: [Puff {
+            pool: Pool::new(Puff {
                 age: LIFE,
+                life: LIFE,
                 ..Default::default()
-            }; CAPACITY],
-            rng: 0x9E37_79B9,
+            }),
+            rng: Rng::default(),
         }
     }
 }
@@ -167,11 +173,7 @@ impl Default for Puffs {
 impl Puffs {
     /// A random number in `lo..hi`.
     fn random(&mut self, lo: f32, hi: f32) -> f32 {
-        // xorshift32: shift-and-xor scrambling, a classic 3-line generator.
-        self.rng ^= self.rng << 13;
-        self.rng ^= self.rng >> 17;
-        self.rng ^= self.rng << 5;
-        lo + (hi - lo) * (self.rng >> 8) as f32 / (1u32 << 24) as f32
+        self.rng.range(lo, hi)
     }
 
     /// Kick up a puff at (`x`, `y`). `dir` = which way the mouse is going (−1 left, +1 right);
@@ -179,7 +181,7 @@ impl Puffs {
     pub fn spawn(&mut self, x: f32, y: f32, dir: f32, size: f32) {
         let vx = -dir * self.random(25.0, 55.0) * size;
         let vy = -self.random(RISE.0, RISE.1);
-        self.spawn_moving(x, y, vx, vy, size);
+        self.spawn_moving(x, y, vx, vy, size, LIFE);
     }
 
     /// The unpin "poof" (2.5): a ring of bigger puffs bursting outwards from (`x`, `y`), the
@@ -201,20 +203,48 @@ impl Puffs {
                 // A little lift: dust rises.
                 sin * speed - 20.0,
                 size,
+                LIFE,
+            );
+        }
+    }
+
+    /// A billowing cloud (6.3's click impact): `count` puffs fanned over `angles` (degrees,
+    /// −90 = up) from (`x`, `y`), starting `start` px out, flying at `speed` px/s with `lift`
+    /// px/s extra upwards, each `size` big (× the trail's) and living `life` seconds. Every pair
+    /// is a random range. They merge into one outlined cloud like the trail's puffs.
+    #[allow(clippy::too_many_arguments)] // one call site, reading like a recipe
+    pub fn billow(
+        &mut self,
+        (x, y): (f32, f32),
+        count: u32,
+        angles: (f32, f32),
+        start: (f32, f32),
+        speed: (f32, f32),
+        size: (f32, f32),
+        life: (f32, f32),
+        lift: f32,
+    ) {
+        let step = (angles.1 - angles.0) / count.max(1) as f32;
+        for i in 0..count {
+            let deg = angles.0 + step * (i as f32 + 0.5 + self.random(-0.3, 0.3));
+            let (sin, cos) = deg.to_radians().sin_cos();
+            let out = self.random(start.0, start.1);
+            let v = self.random(speed.0, speed.1);
+            let size = self.random(size.0, size.1);
+            let life = self.random(life.0, life.1);
+            self.spawn_moving(
+                x + cos * out,
+                y + sin * out,
+                cos * v,
+                sin * v - lift,
+                size,
+                life,
             );
         }
     }
 
     /// A puff at (`x`, `y`) drifting at (`vx`, `vy`) px/s (slowed down by drag).
-    fn spawn_moving(&mut self, x: f32, y: f32, vx: f32, vy: f32, size: f32) {
-        // A free slot, or else the oldest puff (it's nearly gone anyway).
-        let i = (0..CAPACITY)
-            .find(|&i| !self.slots[i].alive())
-            .unwrap_or_else(|| {
-                (0..CAPACITY)
-                    .max_by(|&a, &b| self.slots[a].age.total_cmp(&self.slots[b].age))
-                    .unwrap_or(0)
-            });
+    fn spawn_moving(&mut self, x: f32, y: f32, vx: f32, vy: f32, size: f32, life: f32) {
         let lobes = [
             (0.0, 0.0, 1.0),
             (
@@ -228,22 +258,25 @@ impl Puffs {
                 self.random(0.5, 0.7),
             ),
         ];
-        self.slots[i] = Puff {
+        // A free slot, or else the oldest puff (it's nearly gone anyway).
+        let puff = Puff {
             x: x + self.random(-1.5, 1.5),
             y: y + self.random(-1.5, 1.5),
             vx,
             vy,
             age: 0.0,
+            life,
             size: size * self.random(0.85, 1.1),
             lobes,
         };
+        self.pool.spawn(puff);
     }
 
     /// Advance by `dt` seconds. Returns true while any puff is alive (keep drawing).
     pub fn step(&mut self, dt: f32) -> bool {
         let slow = (-DRAG * dt).exp(); // drag over this frame
         let mut any = false;
-        for p in self.slots.iter_mut().filter(|p| p.alive()) {
+        for p in self.pool.live_mut() {
             p.x += p.vx * dt;
             p.y += p.vy * dt;
             p.vx *= slow;
@@ -256,21 +289,19 @@ impl Puffs {
 
     /// Forget every puff (effect switched off).
     pub fn clear(&mut self) {
-        for p in &mut self.slots {
-            p.age = LIFE;
-        }
+        self.pool.clear();
     }
 
     /// Any puffs alive (still to be drawn)?
     pub fn any(&self) -> bool {
-        self.slots.iter().any(Puff::alive)
+        self.pool.any()
     }
 
     /// Every disc of every live puff, in drawing order: all ink outlines first, then all
     /// shade fills, then all light discs (see module docs). `f` gets (layer 0..3 = ink /
     /// shade / light, centre x, centre y, radius).
     fn each_disc(&self, mut f: impl FnMut(usize, f32, f32, f32)) {
-        let live = || self.slots.iter().filter(|p| p.alive());
+        let live = || self.pool.live();
         // Each lobe as a circle: (centre x, centre y, radius).
         let circles = |p: &Puff| {
             let r = RADIUS * p.size * p.scale();
@@ -450,8 +481,8 @@ mod tests {
         }
         puffs.spawn(999.0, 0.0, 1.0, 1.0);
         // Slot 0 (the oldest) now holds the new puff.
-        assert_eq!(puffs.slots[0].age, 0.0);
-        assert!((puffs.slots[0].x - 999.0).abs() < 2.0);
+        assert_eq!(puffs.pool.slot(0).age, 0.0);
+        assert!((puffs.pool.slot(0).x - 999.0).abs() < 2.0);
     }
 
     #[test]
@@ -459,20 +490,23 @@ mod tests {
         let mut puffs = Puffs::default();
         puffs.spawn(100.0, 40.0, 1.0, 1.0); // mouse going right
         puffs.step(0.1);
-        assert!(puffs.slots[0].x < 100.0, "drifts left (behind)");
-        assert!(puffs.slots[0].y < 40.0, "drifts up");
+        assert!(puffs.pool.slot(0).x < 100.0, "drifts left (behind)");
+        assert!(puffs.pool.slot(0).y < 40.0, "drifts up");
         // Over its life it rises clearly, more than it falls behind: the trail slopes up (6.2).
         for _ in 0..20 {
             puffs.step(0.02);
         }
-        let p = puffs.slots[0];
+        let p = *puffs.pool.slot(0);
         assert!(40.0 - p.y > 8.0, "rose {}", 40.0 - p.y);
         assert!(40.0 - p.y > 100.0 - p.x, "rises more than it trails");
     }
 
     #[test]
     fn scale_pops_in_and_shrinks_to_nothing() {
-        let mut p = Puff::default();
+        let mut p = Puff {
+            life: LIFE,
+            ..Default::default()
+        };
         assert!(p.scale().abs() < 1e-6);
         p.age = LIFE * 0.12;
         assert!(p.scale() > 1.0, "overshoot while popping in");
@@ -485,7 +519,7 @@ mod tests {
         let mut puffs = Puffs::default();
         puffs.burst(100.0, 100.0);
         puffs.step(0.15);
-        let live: Vec<&Puff> = puffs.slots.iter().filter(|p| p.alive()).collect();
+        let live: Vec<&Puff> = puffs.pool.live().collect();
         assert_eq!(live.len(), 9);
         // Some left, some right, some above, some below the centre.
         assert!(live.iter().any(|p| p.x < 90.0) && live.iter().any(|p| p.x > 110.0));

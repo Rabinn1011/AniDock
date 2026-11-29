@@ -145,9 +145,12 @@ Repo stays **private** until this milestone is done.
   the bar surface with it (Tinted / Opaque fill turns light, the edge dark — free). One brightness value from
   the screen just above / below the bar, read only on scene changes (focus, windows, settings, wallpaper),
   instant switch, always automatic (user picks).
-- ☐ 6.3 FX core: fixed-capacity particle pool, effect timelines, reduce-motion support
-- ☐ 6.4 Effects: squash & stretch, impact flash, speed lines
-- ☐ 6.5 Effects: shard burst, sparkles/glints, smoke & dust puffs
+- ✅ 6.3 FX core: fixed-capacity particle pool, effect timelines, reduce-motion support — plus (user) the click
+  impact on everything clickable (apps, widgets, Start, Search, island buttons): flash, dark aura ring + black
+  lightning (red rim), lavender cloud billow, violet shards / stars / glints, halo, speed lines; Effects ▸ menu
+- ☐ 6.4 Effects: squash & stretch (press/release); per-action variants of the impact (effect map, Scope §8)
+- ☐ 6.5 Effects: smoke & dust puffs for window open/close, landing dust on drop (shards, sparkles, glints and
+  the impact flash exist since 6.3)
 - ☐ 6.6 Onomatopoeia lettering (DirectWrite, outlined + skewed katakana)
 - ☐ 6.7 Emote marks (!, sweat drop, anger vein) for attention/error/CPU spike
 - ☐ 6.8 Anime theme: ink outlines, screentone dock surface, wire up effect map (Scope §8)
@@ -862,3 +865,21 @@ Repo stays **private** until this milestone is done.
   rounds): 7.1–12.4 vs 9.2–10.9 Mcycles/s, 0.05–0.09% vs 0.03–0.07% (TotalProcessorTime ticks are 15.6 ms =
   ~0.01% steps); a minute of debug log shows nothing new running at idle (one backdrop read at startup). Idle
   15.1 MB + 1.2 MB watchdog, exe 1.46 MB. 178 tests. Also logged A.5 (dock size setting, user).
+- 2026-11-29 — 6.3 done. FX core in src/anim/fx/: `Pool<T, N>` (fixed array, a dead slot or else the one
+  nearest its end; the dust trail moved onto it) + shared xorshift `Rng`; `Particle` (drift, drag, gravity,
+  spin; per kind a size / opacity curve); timelines = constant `Effect { needs, reach, cues }`, each cue a
+  `Burst` or `Clouds` at a time; a `Play` follows its anchor (a tile's hashed app id, Start, Search; island
+  buttons stay put) and fires cues as they come due. One player for dock + island (app/fx.rs), stepped and
+  drawn after both. Drawing: stars / shards / speed lines / glints pre-drawn as images at 4 sizes and pasted
+  turned (re-made on theme stamp); the aura ring, halo and bolts are made-once jagged geometries (4 rings, 8
+  bolts) stroked in glow / rim / core layers and flickering between variations every 50 ms; the flash is a
+  disc. Effect level none / subtle / anime: Kiradock menu → Effects ▸ (Theme's choice / None / Subtle / Anime,
+  `[dock] effects`), else the theme's preset, and none while Windows' "Animation effects" are off (trail and
+  unpin poof need subtle; magnify, slides, bounce always play). The impact needs anime. User iterations: test
+  spark fan "so minimal" → impact on every click; HEADROOM 32 → 96 px so it can fly (click-through; while an
+  effect plays its box joins the window region, set at start and end only); dark aura per the user's
+  reference (our own take: black lightning, red rim / glow; theme `aura`, `aura_core`), then purple-white
+  (stars / shards / glints / flash / halo in the clouds' colours, a 9-puff cloud billow via `Puffs::billow`,
+  puffs got their own life), bolts 6 → 4 → 3. User (Task Manager, debug build): clicks 1.5–3.5 %, spamming
+  < 4 %. Idle A/B vs 6.2 (release, alternating): 14.18 / 14.23 vs 14.55 / 14.20 MB, 0.01–0.04 vs 0.02–0.03 %
+  CPU, GPU 0 — no change. Exe 1.52 MB. 185 tests.

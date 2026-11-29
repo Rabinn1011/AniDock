@@ -196,6 +196,9 @@ pub struct DockSettings {
     /// The theme (6.1): a built-in one or a file in the themes folder, by name.
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// Effect level (6.3): none / subtle / anime. Left out = the theme's preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effects: Option<crate::theme::Preset>,
     /// Looks per state (3.7b), `[dock.look_when]`: a state left out keeps `look`.
     #[serde(default)]
     pub look_when: crate::render::look::Overrides,
@@ -223,6 +226,7 @@ impl Default for DockSettings {
             hover_trail: yes(),
             look: Default::default(),
             theme: default_theme(),
+            effects: None,
             look_when: Default::default(),
         }
     }
@@ -283,6 +287,8 @@ const HEADER: &str = "\
 #        theme = 'default' or the name of a file in the themes folder next to this file
 #        (colours, roundness, font, effects; see themes\\example.toml) — also in the
 #        Kiradock menu → Theme.
+#        effects = 'none', 'subtle' (dust trail, poof) or 'anime' (plus the anime effects);
+#        left out = the theme's choice — also in the Kiradock menu → Effects.
 # [dock.look_when] a different look while: window_open, maximized, start_search, task_view,
 #        energy_saver (e.g. maximized = 'opaque'). Left out = same as `look`.
 #
@@ -423,6 +429,11 @@ pub fn save_look(look: crate::render::look::Look) {
 /// Save the theme (picked in the Kiradock menu).
 pub fn save_theme(name: &str) {
     modify(|config| config.dock.theme = name.to_owned());
+}
+
+/// Save the effect level (`None` = the theme's; picked in the Kiradock menu).
+pub fn save_effects(effects: Option<crate::theme::Preset>) {
+    modify(|config| config.dock.effects = effects);
 }
 
 /// Save the per-state looks.

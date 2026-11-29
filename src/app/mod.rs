@@ -11,6 +11,7 @@
 mod behind;
 mod events;
 mod frame;
+mod fx;
 mod menus;
 mod mouse;
 pub(crate) mod profile;
@@ -23,6 +24,7 @@ mod wndproc;
 use behind::*;
 use events::*;
 use frame::*;
+use fx::*;
 use menus::*;
 use mouse::*;
 use reload::*;
@@ -130,7 +132,7 @@ thread_local! {
     /// The drag window (ghost.rs), while a drag or its landing / poof plays.
     static GHOST: RefCell<Option<ghost::Ghost>> = const { RefCell::new(None) };
     /// The window region last set (physical px), to skip setting an identical one.
-    static LAST_REGION: Cell<Option<(RECT, RECT)>> = const { Cell::new(None) };
+    static LAST_REGION: Cell<Option<(RECT, RECT, Option<RECT>)>> = const { Cell::new(None) };
     /// Something changed: draw a frame at the next opportunity.
     static NEEDS_FRAME: Cell<bool> = const { Cell::new(false) };
     /// An animation is running: keep drawing a frame per screen refresh until it settles.

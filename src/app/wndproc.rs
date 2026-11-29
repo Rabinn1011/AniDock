@@ -50,9 +50,7 @@ pub(super) extern "system" fn wndproc(
                 }
                 tick_clock(hwnd); // maybe the time/date format changed
                 want_backdrop(); // maybe the wallpaper changed (6.2b)
-                let on = trail_on();
-                DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.set_trail(on)).ok());
-                STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_trail(on)).ok());
+                apply_effect_level(); // maybe "Animation effects" went off: effects off
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             // Screen resolution changed.
@@ -366,12 +364,14 @@ pub(super) extern "system" fn wndproc(
                         && speaker
                         && mouse_over(hwnd)
                     {
+                        island_fx(pressed, x);
                         status::quick::toggle_mute();
                         // The press hid the label: bring it back, saying "Muted (45%)".
                         preview::hover(Some(SPEAKER_KEY));
                         return LRESULT(0);
                     }
                     if at == Some(pressed) && mouse_over(hwnd) {
+                        island_fx(pressed, x);
                         match pressed {
                             status::Part::Tray => {
                                 // Keep the flyout above the island (8 px gap).
@@ -394,6 +394,8 @@ pub(super) extern "system" fn wndproc(
                         && mouse_over(hwnd)
                         && (!START_WAS_OPEN.get() || still_open)
                     {
+                        let start = on_start(hwnd, lparam);
+                        click_fx(DOCK.with(|d| d.try_borrow().ok()?.shell_fx_spot(start)));
                         winops::press_keys(keys);
                     }
                     return LRESULT(0);
@@ -413,6 +415,9 @@ pub(super) extern "system" fn wndproc(
                 if let Some(i) = at
                     && pressed == Some(i)
                 {
+                    // The click effect (6.3+, anime level only), on any tile — before acting,
+                    // as acting can re-enter wndproc.
+                    click_fx(DOCK.with(|d| d.try_borrow().ok()?.fx_spot(i)));
                     // A collapsed section's folder (4.3): open the section.
                     let opened = DOCK.with(|d| d.try_borrow_mut().ok()?.expand(i));
                     if let Some(sections) = opened {

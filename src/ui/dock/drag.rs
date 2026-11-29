@@ -222,7 +222,10 @@ impl Dock {
             icon.app_id.clone_from(&self.tiles[i].app_id);
             if phase == Phase::Poof {
                 icon.vanish.set_target(0.0);
-                self.poof.burst(icon.x.value(), icon.y.value());
+                // The dust is an effect (off at effect level none); the icon shrinks away anyway.
+                if crate::anim::fx::allows(theme::Preset::Subtle) {
+                    self.poof.burst(icon.x.value(), icon.y.value());
+                }
             }
         }
         self.rebuild();

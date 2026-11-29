@@ -206,3 +206,29 @@ fn magnification_setting_is_clamped() {
 }
 
 // ---- Dragging (2.5) ----
+
+#[test]
+fn click_effects_go_where_the_clicked_thing_is() {
+    let mut dock = magnified_dock(3, 0.0);
+    let (ox, oy) = dock.bar_origin();
+    // An app icon: its middle, full size; and found again by its anchor as it moves.
+    let (anchor, at, scale) = dock.fx_spot(1).expect("spot");
+    let (l, t, r, b) = dock.shown[1].drawn();
+    assert_eq!(at, (ox + (l + r) / 2.0, oy + (t + b) / 2.0));
+    assert_eq!(scale, 1.0);
+    dock.pointer = at.0; // magnify around it: it grows and moves
+    dock.place();
+    let (l, t, r, b) = dock.shown[1].drawn();
+    assert_eq!(
+        dock.locate_fx(anchor),
+        Some((ox + (l + r) / 2.0, oy + (t + b) / 2.0))
+    );
+    // Start and Search: smaller, over the button.
+    let (start, at, scale) = dock.shell_fx_spot(true).unwrap();
+    assert!(scale < 1.0 && at.0 < dock.locate_fx(anchor).unwrap().0);
+    let (search, s_at, _) = dock.shell_fx_spot(false).unwrap();
+    assert!(start != search && s_at.0 > at.0);
+    // Nothing for a tile that isn't there; an unknown anchor isn't found.
+    assert!(dock.fx_spot(9).is_none());
+    assert!(dock.locate_fx(0).is_none());
+}

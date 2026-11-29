@@ -138,6 +138,7 @@ pub(super) fn render_frame() {
             dock.set_island_left(island);
             let mut moving = profile::timed("tick", || dock.tick(dt));
             moving |= look::tick(dt); // fading from one look to another
+            moving |= step_fx(dt, &dock); // anime effects (6.3+), before the region below
             STATUS.with(|s| {
                 let mut status = s.try_borrow_mut().ok()?;
                 status.set_surface(renderer.size());
@@ -162,7 +163,9 @@ pub(super) fn render_frame() {
                 renderer.draw_with(|dc, _| {
                     profile::timed("paint", || {
                         dock.paint(dc)?;
-                        STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))
+                        STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))?;
+                        paint_fx(dc); // over both
+                        Ok(())
                     })
                 })
             });
@@ -221,18 +224,30 @@ pub(super) fn update_region(dock: &Dock, status: &status::Status) {
         right: (r.right * scale).ceil() as i32,
         bottom: (r.bottom * scale).ceil() as i32,
     };
-    // The dock and the status island (3.2): two rectangles, joined.
-    let rects = (physical(dock.hot_rect()), physical(status.rect()));
+    // The dock and the status island (3.2): two rectangles, joined — and while an anime
+    // effect plays (6.3+), the box it draws in, so it isn't clipped. That box blocks clicks
+    // to what's behind it for the effect's half second; it's set when the effect starts and
+    // ends, not per frame.
+    let rects = (
+        physical(dock.hot_rect()),
+        physical(status.rect()),
+        fx_rect().map(physical),
+    );
     if LAST_REGION.replace(Some(rects)) == Some(rects) {
         return;
     }
     let started = Instant::now();
     unsafe {
-        let (a, b) = rects;
+        let (a, b, fx) = rects;
         let region = CreateRectRgn(a.left, a.top, a.right, a.bottom);
         let island = CreateRectRgn(b.left, b.top, b.right, b.bottom);
         CombineRgn(Some(region), Some(region), Some(island), RGN_OR);
         let _ = DeleteObject(island.into()); // copied into `region`; ours to free
+        if let Some(f) = fx {
+            let effects = CreateRectRgn(f.left, f.top, f.right, f.bottom);
+            CombineRgn(Some(region), Some(region), Some(effects), RGN_OR);
+            let _ = DeleteObject(effects.into());
+        }
         // `false` = don't repaint: DirectComposition draws us, not WM_PAINT.
         SetWindowRgn(hwnd, Some(region), false);
     }

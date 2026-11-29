@@ -291,6 +291,30 @@ impl Status {
         x >= left - ICON_GAP / 2.0 && x < right + ICON_GAP / 2.0 && y >= r.top && y < r.bottom
     }
 
+    /// Where a click effect (6.3+, anim/fx) plays for a click at `x` on `part`: the middle of
+    /// the `^`, of the quick icon nearest `x` (network, speaker, battery), or of the clock
+    /// (surface coordinates).
+    pub fn fx_spot(&self, part: Part, x: f32) -> (f32, f32) {
+        let r = self.rect();
+        let y = r.top + BAR_HEIGHT / 2.0;
+        let left = r.left + PAD;
+        let cx = match part {
+            Part::Tray => left + CHEVRON_W / 2.0,
+            Part::Clock => (self.split() + r.right - PAD) / 2.0,
+            Part::Quick => {
+                let network = left + CHEVRON_W + ICON_GAP + ICON / 2.0;
+                let speaker = self.speaker_span().map(|(l, r)| (l + r) / 2.0);
+                let battery = self.battery_span().map(|(l, _)| l + BATTERY_W / 2.0);
+                [Some(network), speaker, battery]
+                    .into_iter()
+                    .flatten()
+                    .min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))
+                    .unwrap_or(network)
+            }
+        };
+        (cx, y)
+    }
+
     /// Is the mouse at (`x`, `y`) (window coordinates) on the battery (or its percentage)?
     pub fn on_battery(&self, x: f32, y: f32) -> bool {
         self.in_span(self.battery_span(), x, y)

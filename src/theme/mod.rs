@@ -17,7 +17,7 @@
 
 use std::cell::{Cell, RefCell};
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use windows::core::HSTRING;
 
 mod file;
@@ -116,19 +116,38 @@ pub struct Effects {
     pub dust: Hex,
     pub dust_shade: Hex,
     pub dust_outline: Hex,
+    /// The click impact's dark aura (6.3, user): the shockwave ring and the lightning — a
+    /// blood-red rim and glow around a near-black core.
+    pub aura: Hex,
+    pub aura_core: Hex,
 }
 
-/// How much effect the dock plays (6.3+ builds on it).
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+/// How much effect the dock plays: the effect level (anim/fx). In order, least first — an
+/// effect that needs *subtle* plays at *anime* too.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Preset {
-    /// No dust trail (and, later, no anime effects).
+    /// No effects: no dust trail, no poof (motion that shows what happens stays: the launch
+    /// bounce, icons sliding and growing).
     None,
-    /// Today's effects: the dust trail, bounces, poofs.
+    /// The dust trail and the unpin poof.
     #[default]
     Subtle,
-    /// Phase 6's anime effects (until they exist: same as subtle).
+    /// Plus the anime effects (Phase 6: for now 6.3's test burst on clicks).
     Anime,
+}
+
+impl Preset {
+    pub const ALL: [Preset; 3] = [Preset::None, Preset::Subtle, Preset::Anime];
+
+    /// For menus.
+    pub fn label(self) -> &'static str {
+        match self {
+            Preset::None => "None",
+            Preset::Subtle => "Subtle",
+            Preset::Anime => "Anime",
+        }
+    }
 }
 
 /// Accent colours over light backdrops, when the theme doesn't give one: this much of their
@@ -150,6 +169,8 @@ struct Palette {
     preset: Preset,
     /// Dust layers in drawing order: outline, shade, light (anim/dust.rs).
     dust: [u32; 3],
+    /// The aura: red rim / glow, black core (anim/fx).
+    aura: [u32; 2],
 }
 
 impl Palette {
@@ -174,6 +195,7 @@ impl Palette {
                 theme.effects.dust_shade.0,
                 theme.effects.dust.0,
             ],
+            aura: [theme.effects.aura.0, theme.effects.aura_core.0],
         }
     }
 }
@@ -242,6 +264,11 @@ pub fn tile_radius() -> f32 {
 
 pub fn preset() -> Preset {
     palette().preset
+}
+
+/// The click impact's aura colours: red (rim, glow), black (core).
+pub fn aura() -> [u32; 2] {
+    palette().aura
 }
 
 /// The dust clouds' colours, in drawing order: outline, shade, light.
