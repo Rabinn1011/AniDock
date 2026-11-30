@@ -156,7 +156,8 @@ Repo stays **private** until this milestone is done.
   (user, 2026-11-30: lettering is the loudest effect, so opt-in): none → subtle → anime → manga; manga = anime
   + lettering. Nothing lettering-related loaded or drawn below manga. Emote marks (6.7) stay at anime.
   ゴゴゴ (CPU spike) and キラッ (Pomodoro done) come with their triggers (6.7 / later)
-- ☐ 6.7 Emote marks (!, sweat drop, anger vein) for attention/error/CPU spike
+- ✅ 6.7 Emote marks (!, sweat drop, anger vein) for attention/error/CPU spike (anime level; user picks: sweat =
+  launch problems, vein = CPU ≥ 90% for 5 s, once until it drops below 70%)
 - ☐ 6.8 Anime theme: ink outlines, screentone dock surface, wire up effect map (Scope §8)
 - ☐ 6.9 Optional SFX sounds (off by default)
 - Budget check: —
@@ -976,3 +977,11 @@ Repo stays **private** until this milestone is done.
   config with effects anime vs manga, 8 window open+close per round, 4 alternating rounds: 6842–6937 vs
   7025–7457 Mcycles (+~4%, ~17 Mcycles a word incl. the one-time drawing), memory +0.5 MB working set; idle
   unchanged (nothing runs without a word playing). 197 tests.
+- 2026-11-30 — 6.7 done (`anim/fx/emotes.rs`): emote marks at the anime level, our own drawings baked once like the
+  lettering (violet shadow, ink outline): yellow "!" (theme `warn`) pops above an icon and wobbles when one of its
+  windows starts flashing (once per flashing spell); sky-blue sweat drop when a launch goes wrong — Windows refused
+  it (the launch thread posts LAUNCH_FAILED_MSG, the icon lands at once) or no window/focus by the time the bounce
+  gives up; red anger vein (the aura's red) throbbing on the CPU widget when the CPU has been ≥ 90% for 5 s, once
+  until it drops below 70% (`Widget::take_alarm`), plus ゴゴゴ at manga. User saw "!" and the vein live. Cost:
+  nothing until a mark plays (same paste path as the words). Seen while testing, not yet looked into: under a
+  full 8-thread load Windows' counter read 96–100% while the CPU widget showed 54–73%. 200 tests.

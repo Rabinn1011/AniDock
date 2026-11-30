@@ -71,7 +71,19 @@ impl Dock {
             .iter_mut()
             .filter(|t| !t.hidden()) // folded away: nobody sees it, so don't update it
             .filter_map(|t| t.widget.as_mut().map(|w| &mut w.live));
-        widgets::run_due(live, now)
+        let (mut changed, next) = widgets::run_due(live, now);
+        // A widget raising an alarm (6.7: CPU flat out) gets its emote.
+        for t in &mut self.tiles {
+            if let Some(w) = t.widget.as_mut()
+                && w.live.widget.take_alarm()
+                && !t.hidden()
+            {
+                let anchor = super::effects::anchor_of(&t.app_id);
+                self.fx_events.push((anchor, DockFx::Spike));
+                changed = true; // a frame, so the effect gets played
+            }
+        }
+        (changed, next)
     }
 
     /// Windows says devices changed: widgets that care re-read within `soon` (devices
@@ -320,6 +332,7 @@ impl Dock {
                     || (focused == Some(i) && !b.focused_at_start))
             {
                 b.done = true;
+                b.answered = true;
             }
         }
         self.set_targets();
@@ -455,13 +468,21 @@ impl Dock {
                 if b.step(dt) {
                     moving = true;
                 } else {
-                    g.bounce = None; // landed
+                    // Landed. No answer (time ran out, or Windows refused the launch): a
+                    // sweat drop instead of the launch's dust (6.7).
+                    let gave_up = b.failed || !b.answered;
+                    g.bounce = None;
                     // With a little squash and dust (6.5): its window opened (or it gave up).
                     if crate::anim::fx::allows(theme::Preset::Subtle) {
                         g.squash.land();
                     }
                     let anchor = super::effects::anchor_of(&g.app_id);
-                    self.fx_events.push((anchor, DockFx::Launched));
+                    let kind = if gave_up {
+                        DockFx::GaveUp
+                    } else {
+                        DockFx::Launched
+                    };
+                    self.fx_events.push((anchor, kind));
                     g.launched_at = None; // (its window opened while it bounced, or it gave up)
                 }
             }

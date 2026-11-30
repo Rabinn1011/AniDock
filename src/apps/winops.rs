@@ -232,10 +232,11 @@ pub fn launch_in(target: &str, args: &str, dir: &str) {
                 dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
                 SW_SHOWNORMAL,
             );
-            // ShellExecute's odd convention: values above 32 mean success. (A failed launch
-            // just bounces until the bounce times out.)
+            // ShellExecute's odd convention: values above 32 mean success. A failed launch:
+            // the icon stops bouncing, with a sweat drop (6.7).
             if result.0 as usize <= 32 {
                 eprintln!("launch failed ({}) for {target}", result.0 as usize);
+                crate::app::launch_failed();
             }
             if com.is_ok() {
                 CoUninitialize();

@@ -96,6 +96,11 @@ pub trait Widget {
     fn scroll(&mut self, _notches: i32) -> bool {
         false
     }
+    /// Something worth an emote happened since the last call (6.7: the CPU widget saw the CPU
+    /// flat out). Asked after each `update`; true once per event.
+    fn take_alarm(&mut self) -> bool {
+        false
+    }
     /// Whether its mini graph is shown; `None` = it has no graph (no "Show graph" menu item).
     fn graph(&self) -> Option<bool> {
         None

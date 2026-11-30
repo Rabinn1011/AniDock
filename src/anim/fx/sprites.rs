@@ -153,7 +153,8 @@ impl Sprites {
                     | Kind::Implode
                     | Kind::Bolt
                     | Kind::Flash
-                    | Kind::Word(_) => {}
+                    | Kind::Word(_)
+                    | Kind::Emote(_) => {}
                 }
                 Ok(())
             })?;
@@ -264,7 +265,14 @@ pub fn paint<'a>(dc: &ID2D1DeviceContext, particles: impl Iterator<Item = &'a Pa
                     }
                 }
             }
-            // Lettering last: manga letters sit on top of the action.
+            // Emote marks over the effects (6.7)...
+            let marks = particles
+                .clone()
+                .filter(|p| matches!(p.kind, Kind::Emote(_)));
+            if marks.clone().next().is_some() {
+                super::emotes::paint(dc, marks, &base, k);
+            }
+            // ...and lettering last: manga letters sit on top of the action.
             let words = particles.filter(|p| matches!(p.kind, Kind::Word(_)));
             if words.clone().next().is_some() {
                 super::lettering::paint(dc, words, &base, k);

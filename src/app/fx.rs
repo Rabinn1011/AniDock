@@ -69,6 +69,10 @@ pub(super) fn play_dock_fx(dock: &mut Dock) {
                 &[&fx::CLOSE_SMOKE, &fx::CLOSE_SPARKLE, &fx::WORD_CLOSE],
             ),
             DockFx::Landed => (&[&fx::LAND_DUST, &fx::LAND_SPARKLE], &[&fx::WORD_LAND]),
+            // Emote marks (6.7).
+            DockFx::Attention => (&[], &[&fx::EMOTE_ALERT]),
+            DockFx::GaveUp => (&[&fx::OPEN_DUST], &[&fx::EMOTE_SWEAT]),
+            DockFx::Spike => (&[], &[&fx::EMOTE_VEIN, &fx::WORD_RUMBLE]),
         };
         for &effect in on_ground {
             click_fx(ground, effect);

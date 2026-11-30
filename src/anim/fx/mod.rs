@@ -6,6 +6,7 @@
 //!  - sprites.rs   particles drawn once into small images, pasted each frame
 //!  - library.rs   the effects themselves
 //!  - lettering.rs onomatopoeia words (manga level), drawn once from a font's outlines
+//!  - emotes.rs    emote marks: "!", sweat drop, anger vein (anime level)
 //!
 //! The app keeps one `Fx` for the dock and the status island: `play` starts an effect, `step` moves everything once
 //! per frame and says whether anything is still playing (the frame loop stops drawing when
@@ -19,6 +20,7 @@
 //! magnification, slides, pop-ins, the launch bounce — isn't an effect and always plays.
 
 mod aura;
+mod emotes;
 mod lettering;
 mod library;
 mod particle;
@@ -36,8 +38,9 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 
 pub use library::{
-    CLOSE_SMOKE, CLOSE_SPARKLE, IMPACT, LAND_DUST, LAND_SPARKLE, LAUNCH, MINIMIZE, OPEN_AURA,
-    OPEN_DUST, WORD_CLOSE, WORD_LAND, WORD_LAUNCH, WORD_MINIMIZE, WORD_OPEN,
+    CLOSE_SMOKE, CLOSE_SPARKLE, EMOTE_ALERT, EMOTE_SWEAT, EMOTE_VEIN, IMPACT, LAND_DUST,
+    LAND_SPARKLE, LAUNCH, MINIMIZE, OPEN_AURA, OPEN_DUST, WORD_CLOSE, WORD_LAND, WORD_LAUNCH,
+    WORD_MINIMIZE, WORD_OPEN, WORD_RUMBLE,
 };
 pub use pool::{Pool, Rng, Spent};
 pub use timeline::{Anchor, Effect};

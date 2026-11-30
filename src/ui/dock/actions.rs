@@ -22,6 +22,7 @@ impl Dock {
             Some(b) => {
                 b.t %= BOUNCE_PERIOD;
                 b.done = false;
+                b.failed = false;
             }
             None => {
                 g.bounce = Some(Bounce {
@@ -29,10 +30,27 @@ impl Dock {
                     done: false,
                     windows_at_start: g.windows.len(),
                     focused_at_start: focused,
+                    answered: false,
+                    failed: false,
                 })
             }
         }
         true
+    }
+
+    /// Windows refused to start the app we launched last (ShellExecute failed, 6.7): its
+    /// bounce lands at the end of this hop, with a sweat drop. The newest launch still
+    /// bouncing is the one (launches go out one click at a time).
+    pub fn launch_failed(&mut self) {
+        let newest = self
+            .tiles
+            .iter_mut()
+            .filter(|g| g.bounce.is_some())
+            .max_by_key(|g| g.launched_at);
+        if let Some(b) = newest.and_then(|g| g.bounce.as_mut()) {
+            b.done = true;
+            b.failed = true;
+        }
     }
 
     /// The icon at `index` was clicked. Behaves like the Windows taskbar:

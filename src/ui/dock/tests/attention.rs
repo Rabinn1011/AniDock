@@ -84,4 +84,18 @@ fn closing_the_last_used_window_brings_the_other_one() {
     assert!(matches!(dock.click(0, false), Some(Action::Activate(h)) if h.0 as usize == 1));
 }
 
+#[test]
+fn a_new_flash_asks_for_the_alert_mark_once() {
+    let mut dock = Dock::default();
+    dock.update(&tracker(&["a", "b"]));
+    dock.take_fx();
+    let b = HWND(2 as *mut _);
+    assert!(dock.flash(b));
+    let fx: Vec<_> = dock.take_fx().into_iter().map(|(.., k)| k).collect();
+    assert_eq!(fx, [DockFx::Attention]);
+    // Still blinking: no second "!".
+    dock.flash(b);
+    assert!(dock.take_fx().is_empty());
+}
+
 // ---- Sections (4.1) ----

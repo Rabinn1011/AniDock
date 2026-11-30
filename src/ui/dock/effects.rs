@@ -24,6 +24,13 @@ pub enum DockFx {
     Closed,
     /// It was dropped back into the dock (a drag): landing dust.
     Landed,
+    /// One of its windows started flashing for attention (6.7): "!".
+    Attention,
+    /// Its launch went wrong (6.7): Windows refused to start it, or no window came by the
+    /// time the bounce gave up — it lands, with a sweat drop.
+    GaveUp,
+    /// The CPU widget saw the CPU flat out (6.7): anger vein (and ゴゴゴ at manga).
+    Spike,
 }
 
 /// A window that shows up this soon after its icon was clicked to launch counts as launched

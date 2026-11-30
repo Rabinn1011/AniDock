@@ -299,6 +299,11 @@ struct Bounce {
     windows_at_start: usize,
     /// Whether the app had focus when clicked (if not, gaining it also counts).
     focused_at_start: bool,
+    /// The app answered (a window, or the focus): the bounce ends happy. Not answered by the
+    /// time it lands = it gave up (6.7: sweat drop).
+    answered: bool,
+    /// Windows refused to start it (`Dock::launch_failed`): land now, sweating.
+    failed: bool,
 }
 
 /// What a right-click menu shows for one tile (see `Dock::menu_facts`).

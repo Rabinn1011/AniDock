@@ -142,6 +142,8 @@ fn bounce_gives_up_after_the_timeout() {
         done: false,
         windows_at_start: 0,
         focused_at_start: false,
+        answered: false,
+        failed: false,
     };
     let mut frames = 0;
     while b.step(1.0 / 60.0) {
@@ -344,4 +346,55 @@ fn a_pressed_icon_squashes_on_the_bar_and_springs_back() {
     crate::anim::fx::set_level(crate::theme::Preset::None);
     assert!(!dock.press(Press::Start));
     crate::anim::fx::set_level(crate::theme::Preset::Subtle);
+}
+
+#[test]
+fn launches_land_happy_or_sweating() {
+    let kinds = |dock: &mut Dock| -> Vec<DockFx> {
+        dock.take_fx().into_iter().map(|(.., kind)| kind).collect()
+    };
+    let land = |dock: &mut Dock| {
+        let mut frames = 0;
+        while dock.tiles[0].bounce.is_some() {
+            dock.tick(1.0 / 60.0);
+            frames += 1;
+            assert!(frames < 60 * 10, "didn't land");
+        }
+    };
+    // Its window came: the launch's dust.
+    let mut dock = Dock::default();
+    dock.update(&tracker(&["a"]));
+    dock.take_fx();
+    dock.launching(0);
+    let mut t = tracker(&["a", "a"]);
+    t.windows[1].hwnd = HWND(9 as *mut _);
+    dock.update(&t);
+    land(&mut dock);
+    assert!(kinds(&mut dock).contains(&DockFx::Launched));
+
+    // No window by the time the bounce gives up: a sweat drop (6.7).
+    let mut dock = Dock::default();
+    dock.update(&tracker(&["a"]));
+    dock.take_fx();
+    dock.launching(0);
+    land(&mut dock);
+    assert_eq!(kinds(&mut dock), [DockFx::GaveUp]);
+
+    // Windows refused it: lands within a hop, sweating.
+    let mut dock = Dock::default();
+    dock.update(&tracker(&["a"]));
+    dock.take_fx();
+    dock.launching(0);
+    dock.tick(0.1);
+    dock.launch_failed();
+    let mut frames = 0;
+    while dock.tiles[0].bounce.is_some() {
+        dock.tick(1.0 / 60.0);
+        frames += 1;
+        assert!(
+            frames <= (BOUNCE_PERIOD * 60.0) as i32 + 1,
+            "didn't land at once"
+        );
+    }
+    assert_eq!(kinds(&mut dock), [DockFx::GaveUp]);
 }

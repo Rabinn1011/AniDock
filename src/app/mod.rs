@@ -207,6 +207,8 @@ const FRAME_WAIT_MS: u32 = 100;
 
 /// Posted to ourselves to re-layout once a paint that blocked the resize has finished.
 const RELAYOUT_LATER_MSG: u32 = WM_APP + 3;
+/// Posted by a launch thread (6.7): Windows refused to start what we launched.
+const LAUNCH_FAILED_MSG: u32 = WM_APP + 12;
 
 /// Timer ID for `--test-panic`.
 #[cfg(debug_assertions)]
@@ -520,6 +522,15 @@ fn exit_now() -> ! {
         let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
     std::process::exit(0) // not reached; satisfies the "never returns" type
+}
+
+/// Windows refused a launch (called from the launch thread, apps/winops): the bouncing icon
+/// lands with a sweat drop (6.7). Posted, so the dock is touched on its own thread.
+pub fn launch_failed() {
+    let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), LAUNCH_FAILED_MSG, WPARAM(0), LPARAM(0));
+    }
 }
 
 /// Wall-clock time of day (UTC) as `hh:mm:ss.mmm`, for debug logs — so a log line can be

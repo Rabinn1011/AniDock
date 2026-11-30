@@ -176,6 +176,8 @@ fn every_effect_stays_inside_its_reach() {
                         Kind::Implode => 9.0,
                         // A word is ~3 letters wide (its radius = the letters' height).
                         Kind::Word(_) => p.radius() * 0.8,
+                        // A mark's picture has room round it for the outline and shadow.
+                        Kind::Emote(_) => p.radius() * 0.35,
                         _ => 0.0,
                     };
                     let out = (p.x - x).abs().max((p.y - y).abs()) + p.radius() + edge;

@@ -37,6 +37,28 @@ pub enum Kind {
     /// away. `size` = its letters' height (logical px); drawn on top of everything
     /// (fx/lettering.rs), tilted a little by `seed`.
     Word(Word),
+    /// An emote mark (6.7, anime level) beside an icon, like the marks manga draw beside a
+    /// character's head. Drawn from pre-made pictures (fx/emotes.rs), over the effects and
+    /// under the lettering.
+    Emote(Emote),
+}
+
+/// The emote marks (6.7). Our own drawings of general manga symbols.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Emote {
+    /// "!" — an app wants your attention (its window flashed): pops up above the icon and
+    /// wobbles.
+    Alert,
+    /// A sweat drop — a launch went wrong (Windows refused, or no window after the bounce):
+    /// beside the icon, sliding down a little.
+    Sweat,
+    /// An anger vein (the cross of bulging veins) — the CPU has been flat out: throbs on the
+    /// CPU widget.
+    Vein,
+}
+
+impl Emote {
+    pub const ALL: [Emote; 3] = [Emote::Alert, Emote::Sweat, Emote::Vein];
 }
 
 /// The sound-effect words (katakana, as manga letter them). PROJECT_SCOPE §8's effect map.
@@ -52,10 +74,19 @@ pub enum Word {
     Zusha,
     /// ヒュン — "fwoop", something zipping away: a window minimizes (user, 2026-11-30).
     Hyun,
+    /// ゴゴゴ — a low, menacing rumble: the CPU has been flat out (with the anger vein, 6.7).
+    Gogo,
 }
 
 impl Word {
-    pub const ALL: [Word; 5] = [Word::Ban, Word::Shu, Word::Pon, Word::Zusha, Word::Hyun];
+    pub const ALL: [Word; 6] = [
+        Word::Ban,
+        Word::Shu,
+        Word::Pon,
+        Word::Zusha,
+        Word::Hyun,
+        Word::Gogo,
+    ];
 
     pub fn text(self) -> &'static str {
         match self {
@@ -64,6 +95,7 @@ impl Word {
             Word::Pon => "ポン",
             Word::Zusha => "ズシャ",
             Word::Hyun => "ヒュン",
+            Word::Gogo => "ゴゴゴ",
         }
     }
 }
@@ -201,6 +233,17 @@ impl Particle {
                     let k = (t - SNAP) / (1.0 - SNAP);
                     1.0 - k * k
                 }
+            }
+            // Pops up with an overshoot, holds, shrinks away.
+            Kind::Emote(Emote::Alert | Emote::Sweat) => pop_hold_shrink(t, 0.14, 0.82),
+            // Pops, then throbs twice (a pulsing vein), then shrinks away.
+            Kind::Emote(Emote::Vein) => {
+                let throb = if t < 0.6 {
+                    0.18 * (t / 0.3 * std::f32::consts::PI).sin().abs()
+                } else {
+                    0.0
+                };
+                pop_hold_shrink(t, 0.12, 0.82) * (1.0 + throb)
             }
         }
     }

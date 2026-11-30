@@ -1,7 +1,7 @@
 //! The effects themselves, as timelines (constant data, nothing to set up at runtime).
 //! Our own designs (PROJECT_SCOPE §8: originality rule).
 
-use super::particle::{Kind, Tint, Word};
+use super::particle::{Emote, Kind, Tint, Word};
 use super::timeline::{Burst, Clouds, Cue, Do, Effect};
 use crate::theme::Preset;
 
@@ -637,9 +637,92 @@ pub static WORD_MINIMIZE: Effect = Effect {
     }],
 };
 
+/// The CPU has been flat out (6.7, with the anger vein): ゴゴゴ
+pub static WORD_RUMBLE: Effect = Effect {
+    name: "word rumble",
+    needs: Preset::Manga,
+    reach: WORD_REACH,
+    cues: &[Cue {
+        at: 0.1,
+        what: Do::Burst(Burst {
+            kind: Kind::Word(Word::Gogo),
+            // Lingers: a rumble, not a bang.
+            life: (1.3, 1.3),
+            ..WORD
+        }),
+    }],
+};
+
+// ---- Emote marks (6.7, anime level): one mark beside the icon. ----
+
+const MARK: Burst = Burst {
+    kind: Kind::Emote(Emote::Alert),
+    count: 1,
+    ..BASE
+};
+
+/// The furthest a mark gets: ~30 px out, plus its picture (radius × 1.35, ×1.2 at most when
+/// it pops or throbs).
+const MARK_REACH: f32 = 56.0;
+
+/// A window flashed for attention: "!" pops up above its icon and wobbles.
+pub static EMOTE_ALERT: Effect = Effect {
+    name: "emote alert",
+    needs: Preset::Anime,
+    reach: MARK_REACH,
+    cues: &[Cue {
+        at: 0.0,
+        what: Do::Burst(Burst {
+            kind: Kind::Emote(Emote::Alert),
+            angles: (-90.0, -90.0),
+            start: (30.0, 30.0),
+            size: (11.0, 11.0),
+            life: (1.4, 1.4),
+            ..MARK
+        }),
+    }],
+};
+
+/// A launch went wrong: a sweat drop at the icon's upper right, sliding down a little.
+pub static EMOTE_SWEAT: Effect = Effect {
+    name: "emote sweat",
+    needs: Preset::Anime,
+    reach: MARK_REACH,
+    cues: &[Cue {
+        at: 0.0,
+        what: Do::Burst(Burst {
+            kind: Kind::Emote(Emote::Sweat),
+            angles: (-40.0, -40.0),
+            start: (22.0, 22.0),
+            size: (8.0, 8.0),
+            life: (1.6, 1.6),
+            gravity: 12.0,
+            ..MARK
+        }),
+    }],
+};
+
+/// The CPU has been flat out: an anger vein throbs at the widget's upper right.
+pub static EMOTE_VEIN: Effect = Effect {
+    name: "emote vein",
+    needs: Preset::Anime,
+    reach: MARK_REACH,
+    cues: &[Cue {
+        at: 0.0,
+        what: Do::Burst(Burst {
+            kind: Kind::Emote(Emote::Vein),
+            angles: (-55.0, -55.0),
+            start: (24.0, 24.0),
+            size: (10.0, 10.0),
+            life: (1.6, 1.6),
+            ..MARK
+        }),
+    }],
+};
+
 /// Every effect (for the tests).
 #[cfg(test)]
-pub static ALL: [&Effect; 14] = [
+pub static ALL: [&Effect; 18] = [
     &IMPACT,
     &LAUNCH,
     &MINIMIZE,
@@ -654,6 +737,10 @@ pub static ALL: [&Effect; 14] = [
     &WORD_CLOSE,
     &WORD_LAND,
     &WORD_MINIMIZE,
+    &WORD_RUMBLE,
+    &EMOTE_ALERT,
+    &EMOTE_SWEAT,
+    &EMOTE_VEIN,
 ];
 
 /// Seconds the minimize's ring takes to close in (its pop comes as it arrives).

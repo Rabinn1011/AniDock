@@ -586,6 +586,11 @@ pub(super) extern "system" fn wndproc(
                 relayout(hwnd, GetDpiForWindow(hwnd));
                 LRESULT(0)
             }
+            LAUNCH_FAILED_MSG => {
+                DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.launch_failed()).ok());
+                request_frame();
+                LRESULT(0)
+            }
             // Temporary way to quit until we have a menu.
             // Right-click: the icon's menu, or the Kiradock menu on the bar's empty ends.
             // On the Start button: Windows' own Win+X menu (Power User menu), as on the taskbar.
