@@ -19,11 +19,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, GW_HWNDNEXT, GetForegroundWindow, GetShellWindow,
-    GetTopWindow, GetWindow, GetWindowThreadProcessId, IsIconic, PostMessageW, SC_CLOSE,
-    SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindowAsync,
-    SwitchToThisWindow, WM_SYSCOMMAND,
+    GetTopWindow, GetWindow, GetWindowThreadProcessId, IsIconic, PostMessageW,
+    RegisterWindowMessageW, SC_CLOSE, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL,
+    SetForegroundWindow, ShowWindowAsync, SwitchToThisWindow, WM_SYSCOMMAND,
 };
-use windows::core::{HSTRING, PCWSTR};
+use windows::core::{HSTRING, PCWSTR, w};
 
 use crate::apps::tracker::is_app_window;
 
@@ -145,6 +145,18 @@ pub fn press_keys(keys: &[VIRTUAL_KEY]) {
         .chain(keys.iter().rev().map(|&k| key(k, true)))
         .collect();
     unsafe {
+        // While an app running as administrator has the focus (Task Manager, an admin
+        // Terminal), Windows silently drops input a normal app types for you (UIPI) — none of
+        // the island's buttons, Start or Win+X opened (found 2026-11-30). Posting them a
+        // message of our own is refused for exactly those windows, so it tells us (not WM_NULL:
+        // Windows lets a few harmless messages through, that one included — tried first). Then
+        // hand the focus to the desktop (the shell, a normal app — like clicking the real
+        // taskbar takes it). Apps ignore a registered message they don't know.
+        let fg = GetForegroundWindow();
+        let probe = RegisterWindowMessageW(w!("Kiradock.InputProbe"));
+        if !fg.is_invalid() && PostMessageW(Some(fg), probe, WPARAM(0), LPARAM(0)).is_err() {
+            let _ = SetForegroundWindow(GetShellWindow());
+        }
         SendInput(&inputs, size_of::<INPUT>() as i32);
     }
 }
