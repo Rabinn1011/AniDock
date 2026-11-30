@@ -290,6 +290,14 @@ impl Dock {
             g.folded = collapsed && g.folder.is_none();
         }
 
+        // Forget a "last used" window that has closed while the app kept running: clicking
+        // the icon would bring back a window that no longer exists — nothing happened (found
+        // 2026-11-30: closed one VS Code window, the other one, minimized, never came back).
+        for g in &mut self.tiles {
+            if g.last_active.is_some_and(|h| !g.windows.contains(&h)) {
+                g.last_active = None;
+            }
+        }
         let focused_before = self.focused;
         let foreground = self.foreground;
         self.focused = foreground.and_then(|fg| {

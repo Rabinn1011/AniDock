@@ -71,4 +71,17 @@ fn clicking_brings_the_window_that_wants_attention() {
     assert!(matches!(dock.click(0, false), Some(Action::Activate(h)) if h.0 as usize == 2));
 }
 
+#[test]
+fn closing_the_last_used_window_brings_the_other_one() {
+    let mut dock = Dock::default();
+    let mut t = tracker(&["a", "a"]); // one app, two windows (handles 1 and 2)
+    let two = HWND(2 as *mut _);
+    t.foreground = Some(two);
+    dock.update(&t); // window 2 used last
+    t.windows.remove(1); // ...then closed; nothing has the focus
+    t.foreground = None;
+    dock.update(&t);
+    assert!(matches!(dock.click(0, false), Some(Action::Activate(h)) if h.0 as usize == 1));
+}
+
 // ---- Sections (4.1) ----
