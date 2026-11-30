@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, GW_HWNDNEXT, GetForegroundWindow, GetShellWindow,
     GetTopWindow, GetWindow, GetWindowThreadProcessId, IsIconic, PostMessageW, SC_CLOSE,
     SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, SetForegroundWindow, ShowWindowAsync,
-    WM_SYSCOMMAND,
+    SwitchToThisWindow, WM_SYSCOMMAND,
 };
 use windows::core::{HSTRING, PCWSTR};
 
@@ -49,8 +49,14 @@ pub fn perform(action: Action) {
 /// Bring `hwnd` to the front, restoring it first if it's minimized.
 pub fn activate(hwnd: HWND) {
     unsafe {
-        if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+        if IsIconic(hwnd).as_bool() && !ShowWindowAsync(hwnd, SW_RESTORE).as_bool() {
+            // Refused: the window belongs to an app running as administrator (Task Manager,
+            // an admin Terminal) and Windows won't let a normal app post it messages (UIPI).
+            // Bringing it forward anyway left it minimized *and* focused: the dock showed it
+            // active, nothing on screen (found 2026-11-30). SwitchToThisWindow is done by
+            // Windows itself (what window switchers use): restores + activates, and gets through.
+            SwitchToThisWindow(hwnd, true);
+            return;
         }
         if !SetForegroundWindow(hwnd).as_bool() {
             eprintln!(

@@ -135,7 +135,21 @@ pub(super) extern "system" fn wndproc(
                     // hidden taskbar while it's up — taking it would close the menu (found
                     // 3.4: right-click on the sparkle, menu vanished after 600 ms). Look
                     // again later; cheap, and only while the hidden taskbar has the focus.
-                    if taskbar_popup_open() {
+                    let open = taskbar_popup_open();
+                    if open {
+                        TASKBAR_POPUP_SEEN.set(true);
+                    }
+                    // Not showing *yet* counts too: the menu's first opening can take over a
+                    // second. Taking the focus before it shows leaves it open without the
+                    // focus, and then clicking elsewhere never closes it (found 2026-11-30:
+                    // right-click on Start, menu stuck over the dock). Once it has shown and
+                    // closed (Esc), hand the focus on at once.
+                    let waits = TASKBAR_FOCUS_WAITS.get();
+                    let still_coming = !TASKBAR_POPUP_SEEN.get() && waits < TASKBAR_FOCUS_MAX_WAITS;
+                    if open || still_coming {
+                        if !open {
+                            TASKBAR_FOCUS_WAITS.set(waits + 1);
+                        }
                         SetTimer(
                             Some(hwnd),
                             TASKBAR_FOCUS_TIMER,

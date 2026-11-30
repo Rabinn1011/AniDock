@@ -59,6 +59,8 @@ pub(super) unsafe extern "system" fn on_window_event(
         request_rescan();
         recheck_fullscreen_soon();
         if is_taskbar(hwnd) {
+            TASKBAR_FOCUS_WAITS.set(0);
+            TASKBAR_POPUP_SEEN.set(false);
             let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
             unsafe {
                 SetTimer(

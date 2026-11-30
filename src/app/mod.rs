@@ -141,6 +141,10 @@ thread_local! {
     static LAST_FRAME: Cell<Option<Instant>> = const { Cell::new(None) };
     /// A RESCAN_MSG is already on its way (many window events coalesce into one re-scan).
     static RESCAN_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// While the hidden taskbar holds the focus: extra grace rounds used so far, and whether a
+    /// taskbar popup (Win+X menu) has shown since. Reset each time the taskbar gets the focus.
+    static TASKBAR_FOCUS_WAITS: Cell<u8> = const { Cell::new(0) };
+    static TASKBAR_POPUP_SEEN: Cell<bool> = const { Cell::new(false) };
     /// Windows' change notification on the config folder (4.5): the main loop waits on it.
     static CONFIG_WATCH: RefCell<Option<config::Watch>> = const { RefCell::new(None) };
     /// Debug builds: frames drawn in the current burst, and when the burst began.
@@ -216,6 +220,9 @@ const TASKBAR_FOCUS_TIMER: usize = 3;
 /// How long the hidden taskbar may keep the focus: Win+B / Win+X sequences pass through it
 /// on their way to the flyout or menu.
 const TASKBAR_FOCUS_GRACE_MS: u32 = 600;
+/// Extra grace rounds while no popup has shown yet: the Win+X menu's first opening (XAML
+/// warming up) can take well over 600 ms. 4 more rounds = up to 3 s in all.
+const TASKBAR_FOCUS_MAX_WAITS: u8 = 4;
 
 /// Timer ID: windows moved (maybe maximized / restored) — look at the screen once they've
 /// settled. Every move restarts it, so a burst of moves costs one check.
