@@ -1,7 +1,7 @@
 //! The effects themselves, as timelines (constant data, nothing to set up at runtime).
 //! Our own designs (PROJECT_SCOPE §8: originality rule).
 
-use super::particle::{Kind, Tint};
+use super::particle::{Kind, Tint, Word};
 use super::timeline::{Burst, Clouds, Cue, Do, Effect};
 use crate::theme::Preset;
 
@@ -546,9 +546,100 @@ pub static LAND_SPARKLE: Effect = Effect {
     ],
 };
 
+// ---- Lettering (6.6, manga level): one word slammed down above the icon. ----
+
+/// A word: just above the icon and a little to the right (where a manga panel would letter
+/// the sound), drifting up a touch while it holds. `kind` picks the word.
+const WORD: Burst = Burst {
+    kind: Kind::Word(Word::Ban),
+    count: 1,
+    angles: (-72.0, -72.0),
+    start: (34.0, 34.0),
+    speed: (26.0, 26.0),
+    // The letters' height (logical px).
+    size: (20.0, 20.0),
+    life: (0.85, 0.85),
+    drag: 3.0,
+    ..BASE
+};
+
+/// The furthest a word gets: its centre ~42 px out (start + drift), plus half of its
+/// widest picture (ズシャ ~3 em, 1.6× at the slam).
+const WORD_REACH: f32 = 96.0;
+
+/// Launching an app: バン！
+pub static WORD_LAUNCH: Effect = Effect {
+    name: "word launch",
+    needs: Preset::Manga,
+    reach: WORD_REACH,
+    cues: &[Cue {
+        at: 0.0,
+        what: Do::Burst(Burst {
+            kind: Kind::Word(Word::Ban),
+            ..WORD
+        }),
+    }],
+};
+
+/// A window appeared (not one the dock just launched: that one already got バン！): シュッ
+pub static WORD_OPEN: Effect = Effect {
+    name: "word open",
+    needs: Preset::Manga,
+    reach: WORD_REACH,
+    cues: &[Cue {
+        at: 0.05,
+        what: Do::Burst(Burst {
+            kind: Kind::Word(Word::Shu),
+            ..WORD
+        }),
+    }],
+};
+
+/// A window went away: ポン
+pub static WORD_CLOSE: Effect = Effect {
+    name: "word close",
+    needs: Preset::Manga,
+    reach: WORD_REACH,
+    cues: &[Cue {
+        at: 0.05,
+        what: Do::Burst(Burst {
+            kind: Kind::Word(Word::Pon),
+            ..WORD
+        }),
+    }],
+};
+
+/// A dragged icon landed: ズシャ
+pub static WORD_LAND: Effect = Effect {
+    name: "word land",
+    needs: Preset::Manga,
+    reach: WORD_REACH,
+    cues: &[Cue {
+        at: 0.0,
+        what: Do::Burst(Burst {
+            kind: Kind::Word(Word::Zusha),
+            ..WORD
+        }),
+    }],
+};
+
+/// A window minimized (user, 2026-11-30): ヒュン
+pub static WORD_MINIMIZE: Effect = Effect {
+    name: "word minimize",
+    needs: Preset::Manga,
+    reach: WORD_REACH,
+    cues: &[Cue {
+        at: 0.0,
+        what: Do::Burst(Burst {
+            kind: Kind::Word(Word::Hyun),
+            ..WORD
+        }),
+    }],
+};
+
 /// Every effect (for the tests).
 #[cfg(test)]
-pub static ALL: [&Effect; 9] = [
+pub static ALL: [&Effect; 14] = [
     &IMPACT,
     &LAUNCH,
     &MINIMIZE,
@@ -558,6 +649,11 @@ pub static ALL: [&Effect; 9] = [
     &CLOSE_SPARKLE,
     &LAND_DUST,
     &LAND_SPARKLE,
+    &WORD_LAUNCH,
+    &WORD_OPEN,
+    &WORD_CLOSE,
+    &WORD_LAND,
+    &WORD_MINIMIZE,
 ];
 
 /// Seconds the minimize's ring takes to close in (its pop comes as it arrives).

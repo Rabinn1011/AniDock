@@ -148,7 +148,12 @@ impl Sprites {
                         fill(&shapes.thin_star, 1.0, 1.0, &c.violet);
                         fill(&shapes.thin_star, 0.8, 0.8, &c.white);
                     }
-                    Kind::Ring | Kind::Halo | Kind::Implode | Kind::Bolt | Kind::Flash => {}
+                    Kind::Ring
+                    | Kind::Halo
+                    | Kind::Implode
+                    | Kind::Bolt
+                    | Kind::Flash
+                    | Kind::Word(_) => {}
                 }
                 Ok(())
             })?;
@@ -258,6 +263,11 @@ pub fn paint<'a>(dc: &ID2D1DeviceContext, particles: impl Iterator<Item = &'a Pa
                         _ => flash(dc, &brush, &colours, p, r, &base),
                     }
                 }
+            }
+            // Lettering last: manga letters sit on top of the action.
+            let words = particles.filter(|p| matches!(p.kind, Kind::Word(_)));
+            if words.clone().next().is_some() {
+                super::lettering::paint(dc, words, &base, k);
             }
             dc.SetTransform(&base);
         }

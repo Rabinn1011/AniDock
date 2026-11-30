@@ -4,20 +4,22 @@
 //!  - particle.rs  one particle: drift, drag, gravity, spin, pop in, shrink away
 //!  - timeline.rs  an effect = a script of timed cues, played on an anchor (a tile)
 //!  - sprites.rs   particles drawn once into small images, pasted each frame
-//!  - library.rs   the effects themselves (for now: the click impact)
+//!  - library.rs   the effects themselves
+//!  - lettering.rs onomatopoeia words (manga level), drawn once from a font's outlines
 //!
 //! The app keeps one `Fx` for the dock and the status island: `play` starts an effect, `step` moves everything once
 //! per frame and says whether anything is still playing (the frame loop stops drawing when
 //! nothing is — zero frames at idle), `paint` draws, `bounds` says where the window region must
 //! let it show.
 //!
-//! **Effect level** (`set_level`): none / subtle / anime — the theme's preset, or the user's
+//! **Effect level** (`set_level`): none / subtle / anime / manga — the theme's preset, or the user's
 //! pick in the Kiradock menu → Effects, and *none* whenever Windows' "Animation effects" are off
 //! (Settings → Accessibility → Visual effects: the user asked for less motion). Each effect says
 //! which level it needs; the hover trail and the unpin poof need *subtle*. Functional motion —
 //! magnification, slides, pop-ins, the launch bounce — isn't an effect and always plays.
 
 mod aura;
+mod lettering;
 mod library;
 mod particle;
 mod pool;
@@ -35,7 +37,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 
 pub use library::{
     CLOSE_SMOKE, CLOSE_SPARKLE, IMPACT, LAND_DUST, LAND_SPARKLE, LAUNCH, MINIMIZE, OPEN_AURA,
-    OPEN_DUST,
+    OPEN_DUST, WORD_CLOSE, WORD_LAND, WORD_LAUNCH, WORD_MINIMIZE, WORD_OPEN,
 };
 pub use pool::{Pool, Rng, Spent};
 pub use timeline::{Anchor, Effect};
@@ -49,8 +51,8 @@ use crate::theme::Preset;
 
 /// Most particles alive at once (the impact uses 40; quick clicks reuse the oldest).
 const PARTICLES: usize = 128;
-/// Most effects playing at once.
-const PLAYS: usize = 8;
+/// Most effects playing at once (a launch is up to four: impact, dust, aura, word).
+const PLAYS: usize = 12;
 
 thread_local! {
     /// The effect level in use (see module docs). Painting and the dock live on the UI thread.

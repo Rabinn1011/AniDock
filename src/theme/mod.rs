@@ -133,7 +133,7 @@ pub struct Effects {
 }
 
 /// How much effect the dock plays: the effect level (anim/fx). In order, least first — an
-/// effect that needs *subtle* plays at *anime* too.
+/// effect that needs *subtle* plays at *anime* and *manga* too.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Preset {
@@ -143,12 +143,15 @@ pub enum Preset {
     /// The dust trail and the unpin poof.
     #[default]
     Subtle,
-    /// Plus the anime effects (Phase 6: for now 6.3's test burst on clicks).
+    /// Plus the anime effects (impacts, auras, sparkles, 6.3–6.5).
     Anime,
+    /// Plus onomatopoeia lettering (6.6): バン！ on a launch, シュッ / ポン as windows open and
+    /// close, ズシャ on a drop. Its own level (user, 2026-11-30: the loudest effect, so opt-in).
+    Manga,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 3] = [Preset::None, Preset::Subtle, Preset::Anime];
+    pub const ALL: [Preset; 4] = [Preset::None, Preset::Subtle, Preset::Anime, Preset::Manga];
 
     /// For menus.
     pub fn label(self) -> &'static str {
@@ -156,6 +159,7 @@ impl Preset {
             Preset::None => "None",
             Preset::Subtle => "Subtle",
             Preset::Anime => "Anime",
+            Preset::Manga => "Manga",
         }
     }
 }

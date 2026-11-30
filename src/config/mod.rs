@@ -196,7 +196,7 @@ pub struct DockSettings {
     /// The theme (6.1): a built-in one or a file in the themes folder, by name.
     #[serde(default = "default_theme")]
     pub theme: String,
-    /// Effect level (6.3): none / subtle / anime. Left out = the theme's preset.
+    /// Effect level (6.3): none / subtle / anime / manga. Left out = the theme's preset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effects: Option<crate::theme::Preset>,
     /// Looks per state (3.7b), `[dock.look_when]`: a state left out keeps `look`.
@@ -287,8 +287,8 @@ const HEADER: &str = "\
 #        theme = 'default' or the name of a file in the themes folder next to this file
 #        (colours, roundness, font, effects; see themes\\example.toml) — also in the
 #        Kiradock menu → Theme.
-#        effects = 'none', 'subtle' (dust trail, poof) or 'anime' (plus the anime effects);
-#        left out = the theme's choice — also in the Kiradock menu → Effects.
+#        effects = 'none', 'subtle' (dust trail, poof), 'anime' (plus the anime effects) or
+#        'manga' (plus sound-effect lettering); left out = the theme's choice — also in the Kiradock menu → Effects.
 # [dock.look_when] a different look while: window_open, maximized, start_search, task_view,
 #        energy_saver (e.g. maximized = 'opaque'). Left out = same as `look`.
 #

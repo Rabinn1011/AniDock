@@ -33,6 +33,39 @@ pub enum Kind {
     Bolt,
     /// The impact flash: a white disc over the icon for a split second.
     Flash,
+    /// Onomatopoeia lettering (6.6, manga level): a word slammed down big, held, then snapped
+    /// away. `size` = its letters' height (logical px); drawn on top of everything
+    /// (fx/lettering.rs), tilted a little by `seed`.
+    Word(Word),
+}
+
+/// The sound-effect words (katakana, as manga letter them). PROJECT_SCOPE §8's effect map.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Word {
+    /// バン！ — "bang": launching an app.
+    Ban,
+    /// シュッ — "whoosh": a window appears.
+    Shu,
+    /// ポン — "pop": a window goes away.
+    Pon,
+    /// ズシャ — "thud-skid": a dragged icon lands.
+    Zusha,
+    /// ヒュン — "fwoop", something zipping away: a window minimizes (user, 2026-11-30).
+    Hyun,
+}
+
+impl Word {
+    pub const ALL: [Word; 5] = [Word::Ban, Word::Shu, Word::Pon, Word::Zusha, Word::Hyun];
+
+    pub fn text(self) -> &'static str {
+        match self {
+            Word::Ban => "バン！",
+            Word::Shu => "シュッ",
+            Word::Pon => "ポン",
+            Word::Zusha => "ズシャ",
+            Word::Hyun => "ヒュン",
+        }
+    }
 }
 
 impl Kind {
@@ -154,6 +187,21 @@ impl Particle {
             Kind::Flash => 0.85 + 0.3 * t,
             // Shoots out to full length in the first moments (its thinning is in `fx/sprites`).
             Kind::Bolt => ease_out_cubic((t / 0.15).min(1.0)),
+            // Slammed down: starts 1.6× big and lands at full size in a blink, holds, then
+            // snaps away (shrinks to nothing, faster and faster).
+            Kind::Word(_) => {
+                const SLAM: f32 = 0.09;
+                const SNAP: f32 = 0.8;
+                if t < SLAM {
+                    let k = 1.0 - t / SLAM;
+                    1.0 + 0.6 * k * k
+                } else if t < SNAP {
+                    1.0
+                } else {
+                    let k = (t - SNAP) / (1.0 - SNAP);
+                    1.0 - k * k
+                }
+            }
         }
     }
 

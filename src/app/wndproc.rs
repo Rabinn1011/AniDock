@@ -470,6 +470,17 @@ pub(super) extern "system" fn wndproc(
                         _ => &IMPACT,
                     };
                     click_fx(spot, effect);
+                    // Manga level (6.6): a launch or a minimize gets its sound effect
+                    // lettered (switching windows doesn't: too frequent, user).
+                    match &action {
+                        Some(winops::Action::Launch { .. }) => {
+                            click_fx(spot, &crate::anim::fx::WORD_LAUNCH)
+                        }
+                        Some(winops::Action::Minimize(_)) => {
+                            click_fx(spot, &crate::anim::fx::WORD_MINIMIZE)
+                        }
+                        _ => {}
+                    }
                     if let Some(action) = action {
                         // Launching: start the icon's bounce first (the launch itself can
                         // re-enter wndproc, see 1.8).

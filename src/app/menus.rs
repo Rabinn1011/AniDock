@@ -117,7 +117,10 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
                 config::save_theme(name);
             }
         }
-        Some(cmd) if (CMD_EFFECTS..=CMD_EFFECTS + 3).contains(&cmd) => {
+        Some(cmd)
+            if (CMD_EFFECTS..=CMD_EFFECTS + crate::theme::Preset::ALL.len() as u32)
+                .contains(&cmd) =>
+        {
             let level = (cmd - CMD_EFFECTS)
                 .checked_sub(1) // 0 = the theme's choice
                 .map(|i| crate::theme::Preset::ALL[i as usize]);

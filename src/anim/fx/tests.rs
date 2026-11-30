@@ -102,6 +102,16 @@ fn level_gates_effects() {
         "anime plays everything"
     );
     assert!(allows(Preset::Subtle) && !allows(Preset::None));
+    assert!(
+        !fx.play(&WORD_LAUNCH, 1, (0.0, 0.0), 1.0),
+        "lettering needs manga (user: opt-in)"
+    );
+    set_level(Preset::Manga);
+    assert!(fx.play(&WORD_LAUNCH, 1, (0.0, 0.0), 1.0));
+    assert!(
+        fx.play(&IMPACT, 1, (0.0, 0.0), 1.0),
+        "manga plays anime's too"
+    );
     fx.clear();
     assert!(!fx.any());
 }
@@ -148,7 +158,7 @@ fn a_full_pool_reuses_the_oldest() {
 
 #[test]
 fn every_effect_stays_inside_its_reach() {
-    set_level(Preset::Anime);
+    set_level(Preset::Manga); // plays everything
     let (x, y) = (500.0, 120.0);
     for effect in super::library::ALL {
         let mut fx = Fx::default();
@@ -164,6 +174,8 @@ fn every_effect_stays_inside_its_reach() {
                     let edge = match p.kind {
                         Kind::Ring => 5.0,
                         Kind::Implode => 9.0,
+                        // A word is ~3 letters wide (its radius = the letters' height).
+                        Kind::Word(_) => p.radius() * 0.8,
                         _ => 0.0,
                     };
                     let out = (p.x - x).abs().max((p.y - y).abs()) + p.radius() + edge;

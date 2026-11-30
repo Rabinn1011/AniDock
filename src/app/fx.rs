@@ -61,10 +61,14 @@ pub(super) fn play_dock_fx(dock: &mut Dock) {
         // following the icon, which may still be growing in); the rest plays on the icon.
         let ground = Some((0, (x, foot), scale));
         let (on_ground, on_icon): (&[&'static fx::Effect], &[&'static fx::Effect]) = match kind {
-            DockFx::Opened => (&[&fx::OPEN_DUST], &[&fx::OPEN_AURA]),
+            DockFx::Opened => (&[&fx::OPEN_DUST], &[&fx::OPEN_AURA, &fx::WORD_OPEN]),
+            // (Its click already got バン！: no シュッ on top.)
             DockFx::Launched => (&[&fx::OPEN_DUST], &[]),
-            DockFx::Closed => (&[], &[&fx::CLOSE_SMOKE, &fx::CLOSE_SPARKLE]),
-            DockFx::Landed => (&[&fx::LAND_DUST, &fx::LAND_SPARKLE], &[]),
+            DockFx::Closed => (
+                &[],
+                &[&fx::CLOSE_SMOKE, &fx::CLOSE_SPARKLE, &fx::WORD_CLOSE],
+            ),
+            DockFx::Landed => (&[&fx::LAND_DUST, &fx::LAND_SPARKLE], &[&fx::WORD_LAND]),
         };
         for &effect in on_ground {
             click_fx(ground, effect);
@@ -93,6 +97,7 @@ pub(super) fn minimized_fx(hwnd: HWND) {
     });
     if wanted {
         click_fx(spot, &fx::MINIMIZE);
+        click_fx(spot, &fx::WORD_MINIMIZE);
     }
 }
 

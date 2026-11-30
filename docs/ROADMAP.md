@@ -152,7 +152,10 @@ Repo stays **private** until this milestone is done.
   per-action variants of the impact at anime: launch (upward jet + second ring), minimize (implodes, then pops)
 - ✅ 6.5 Effects: dust when a window opens (the icon lands with a squash), smoke when one closes, landing dust
   on a drop; at subtle and up. At anime: a green aura for windows opened other than from the dock, sparkle extras
-- ☐ 6.6 Onomatopoeia lettering (DirectWrite, outlined + skewed katakana)
+- ✅ 6.6 Onomatopoeia lettering (DirectWrite, outlined + skewed katakana) at a new top effect level, **Manga**
+  (user, 2026-11-30: lettering is the loudest effect, so opt-in): none → subtle → anime → manga; manga = anime
+  + lettering. Nothing lettering-related loaded or drawn below manga. Emote marks (6.7) stay at anime.
+  ゴゴゴ (CPU spike) and キラッ (Pomodoro done) come with their triggers (6.7 / later)
 - ☐ 6.7 Emote marks (!, sweat drop, anger vein) for attention/error/CPU spike
 - ☐ 6.8 Anime theme: ink outlines, screentone dock surface, wire up effect map (Scope §8)
 - ☐ 6.9 Optional SFX sounds (off by default)
@@ -963,3 +966,13 @@ Repo stays **private** until this milestone is done.
   first (detected by posting a registered message; WM_NULL is let through, so it can't tell). Minimizing
   them is refused by every API → 8.8. An app's "last used" window that closed while the app kept running
   made its icon do nothing → forgotten on update. 197 tests.
+- 2026-11-30 — 6.6 done (`anim/fx/lettering.rs`): new effect level **Manga** (anime + lettering; user: lettering is
+  the loudest effect, so opt-in). Words: バン！ launch, シュッ window opens (not after our own launch: it already got
+  バン！), ポン closes, ズシャ drop, ヒュン minimize (user's addition); none on plain switching (too frequent). Look:
+  letter outlines from Yu Gothic Bold (DirectWrite glyph run → Direct2D path), leaned forward, letters jiggled up/
+  down and packed tight, baked once into a picture (violet drop shadow, thick ink outline, white fill); per frame
+  one paste, slammed in at 1.6×, held, snapped away (0.85 s). The font is opened only on the first word and let go
+  after. Also fixed: the Effects menu only took 4 commands (now follows the level list). A/B, same exe, user's
+  config with effects anime vs manga, 8 window open+close per round, 4 alternating rounds: 6842–6937 vs
+  7025–7457 Mcycles (+~4%, ~17 Mcycles a word incl. the one-time drawing), memory +0.5 MB working set; idle
+  unchanged (nothing runs without a word playing). 197 tests.
