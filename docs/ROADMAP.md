@@ -181,6 +181,11 @@ Repo stays **private** until this milestone is done.
   doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off). 6.0a measured: what's
   left per frame is fixed overhead (an empty frame costs ~60% of a full one), so this mostly saves GPU /
   compositor work, not dock CPU — decide with the user whether it's still worth it
+- ☐ 8.8 Minimize admin windows (user, 2026-11-30): Windows blocks a normal app from minimizing an
+  elevated window (Task Manager, admin Terminal) — ShowWindow, ShowWindowAsync, CloseWindow all refused.
+  Today the click only moves the focus to the next window, which covers it (nothing visible when it's the
+  only window). Fix: a tiny helper exe with `uiAccess="true"` in its manifest (must be signed and live in
+  Program Files, so it ships with the installer, 8.5); the dock asks it to minimize. Keep it idle-free.
 - Budget check: —
 
 ## After v1.0 — nice to have
@@ -951,3 +956,10 @@ Repo stays **private** until this milestone is done.
   A/B hover sweep, red-only vs red-red-purple, 4 alternating rounds of 8 s each (x 880–1200, pass 0.8 s): old
   349–469 Mcycles/s, 1.93–2.51% CPU; new 381–545 Mcycles/s, 1.97–2.61% CPU — overlapping, within this laptop's
   noise. 196 tests.
+- 2026-11-30 — Fixes on phase 6 (user-reported): Win+X menu could open without the focus and get stuck
+  (the 600 ms taskbar-focus guard fired before it showed; now waits until a popup is seen, up to 3 s).
+  Admin windows (Task Manager, admin Terminal): restoring them is refused (UIPI) → `SwitchToThisWindow`;
+  our keypresses (island buttons, Start, Win+X) were dropped while one had the focus → focus the desktop
+  first (detected by posting a registered message; WM_NULL is let through, so it can't tell). Minimizing
+  them is refused by every API → 8.8. An app's "last used" window that closed while the app kept running
+  made its icon do nothing → forgotten on update. 197 tests.
