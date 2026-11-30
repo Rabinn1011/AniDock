@@ -983,5 +983,6 @@ Repo stays **private** until this milestone is done.
   it (the launch thread posts LAUNCH_FAILED_MSG, the icon lands at once) or no window/focus by the time the bounce
   gives up; red anger vein (the aura's red) throbbing on the CPU widget when the CPU has been ≥ 90% for 5 s, once
   until it drops below 70% (`Widget::take_alarm`), plus ゴゴゴ at manga. User saw "!" and the vein live. Cost:
-  nothing until a mark plays (same paste path as the words). Seen while testing, not yet looked into: under a
-  full 8-thread load Windows' counter read 96–100% while the CPU widget showed 54–73%. 200 tests.
+  nothing until a mark plays (same paste path as the words). A capture once showed the CPU widget at 54–73%
+  while Windows' counter read 96–100%: checked — the widget's formula matches the counter window for window
+  (86/86, 97/97, 98/98, 91/91 %); the gap was the test (8 load jobs starting and stopping seconds apart). 200 tests.
