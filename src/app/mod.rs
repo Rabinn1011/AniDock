@@ -141,6 +141,8 @@ thread_local! {
     static NEEDS_FRAME: Cell<bool> = const { Cell::new(false) };
     /// An animation is running: keep drawing a frame per screen refresh until it settles.
     static ANIMATING: Cell<bool> = const { Cell::new(false) };
+    /// How the real taskbar is put aside (command line), for `take_over_taskbar`.
+    static TASKBAR_MODE: Cell<taskbar::Mode> = const { Cell::new(taskbar::Mode::Hidden) };
     /// When the previous frame was drawn (to know how far to advance animations).
     static LAST_FRAME: Cell<Option<Instant>> = const { Cell::new(None) };
     /// A RESCAN_MSG is already on its way (many window events coalesce into one re-scan).
@@ -213,6 +215,8 @@ const FRAME_WAIT_MS: u32 = 100;
 const RELAYOUT_LATER_MSG: u32 = WM_APP + 3;
 /// Posted by a launch thread (6.7): Windows refused to start what we launched.
 const LAUNCH_FAILED_MSG: u32 = WM_APP + 12;
+/// Posted once the first frame is on screen (cold start): now take the taskbar's place.
+const TAKE_OVER_MSG: u32 = WM_APP + 13;
 
 /// Timer ID for `--test-panic`.
 #[cfg(debug_assertions)]
@@ -306,6 +310,10 @@ pub fn run(args: &[String]) -> Result<()> {
     // Safety net for crashes a panic hook can't see (killed, access violation...). Started
     // before we touch the taskbar, so there's no window where we've changed it unguarded.
     watchdog::spawn();
+    // The GPU device takes ~0.5 s to make (the graphics driver loading): on its own thread,
+    // while the rest of startup goes on (budget check 2026-12-01).
+    let device = crate::render::start_device();
+    TASKBAR_MODE.set(mode);
 
     unsafe {
         // The shell's icon APIs are COM objects, which need COM set up on this thread.
@@ -360,16 +368,9 @@ pub fn run(args: &[String]) -> Result<()> {
             Ordering::SeqCst,
         );
 
-        // Move the real taskbar aside *before* claiming the edge, so our first layout already
-        // gets the bottom of the screen. (If it settles later, ABN_POSCHANGED re-lays us out.)
-        taskbar::take_over(mode);
-        // Auto-hide mode: block the taskbar's edge reveal (see edge_guard.rs). Hidden mode
-        // doesn't need it — there's nothing left to reveal.
-        if mode == taskbar::Mode::AutoHide
-            && let Err(e) = edge_guard::create(hwnd)
-        {
-            eprintln!("edge guard failed ({e}); taskbar may pop up at the screen edge");
-        }
+        // The taskbar is moved aside only once the first frame is on screen (TAKE_OVER_MSG,
+        // `take_over_taskbar`): Explorer takes ~0.6 s to switch it, and the dock appearing
+        // waited for that (budget check 2026-12-01).
         if let Err(e) = corner::create(hwnd) {
             eprintln!("show-desktop corner failed: {e}");
         }
@@ -397,15 +398,20 @@ pub fn run(args: &[String]) -> Result<()> {
         // Live reload (4.5): from now on, saving config.toml updates the dock.
         CONFIG_WATCH.with(|w| *w.borrow_mut() = config::Watch::start());
 
-        // Reserve the edge, place the bar, then create the renderer and draw once.
+        // Place the bar where its strip will be (reserved once the taskbar is out of the way),
+        // then the renderer (its GPU device should be ready by now), and draw once.
         let dpi = GetDpiForWindow(hwnd);
-        let (width, height, _) = layout(hwnd, dpi)?;
-        let renderer = Renderer::new(hwnd, width as u32, height as u32, dpi as f32)?;
+        let (width, height, _) = place_bar(hwnd, dpi, false)?;
+        let renderer = Renderer::new(hwnd, width as u32, height as u32, dpi as f32, device)?;
         look::set_wallpaper_supported(renderer.supports(look::Blur::Wallpaper));
         RENDERER.with(|r| *r.borrow_mut() = Some(renderer));
         request_frame();
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        // The first frame now (topmost, it covers the taskbar for the moment), then — after
+        // the rest of startup — the taskbar steps aside.
+        render_frame();
+        let _ = PostMessageW(Some(hwnd), TAKE_OVER_MSG, WPARAM(0), LPARAM(0));
         trayicon::add(hwnd);
         // Don't let a config problem pass silently (it once looked like "all my pins are gone").
         if let Some(problem) = config_problem {

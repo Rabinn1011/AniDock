@@ -173,8 +173,16 @@ Repo stays **private** until this milestone is done.
   - ✗ 6.8c Hover glint — dropped (user, 2026-12-01: "no need for hover glints")
   - ✅ 6.8d Tile plates (user, from a reference screenshot): a rounded plate a shade darker than the bar behind every
     app icon and widget — on in all three built-in themes (Paper lighter)
-- ☐ 6.9 Optional SFX sounds (off by default)
-- Budget check: —
+- ✗ 6.9 Optional SFX sounds — skipped (user, 2026-12-01: a "nice to have" at most; maybe never)
+- Budget check (2026-12-01, release, user's config: 3 sections + left island, 11 widgets, effects manga):
+  idle **21.6 MB** after a day's use (17.4–17.7 MB fresh) + **1.4 MB** watchdog, idle CPU 0.05%, GPU 0.02%,
+  exe 1.72 MB ✅; hover sweeps over the whole dock and left island 1.91–1.96% of all cores ✅ (< 3%); effects
+  (8 windows opened + closed at manga) peak 19.8 MB ✅ (≤ 100 MB). **Cold start 1.3–1.5 s → 0.55–0.58 s**, still
+  over the 300 ms budget (user's pick: the simple fix): it waited for Explorer switching the taskbar (~630 ms) and
+  for the GPU device (~510 ms: NVIDIA's driver loading; this laptop is dGPU-only, WARP takes 41 ms). Now the device
+  is made on a background thread from the first line of `run`, and the taskbar steps aside after the first frame
+  (TAKE_OVER_MSG); the first frame places the bar on its strip without reserving it, so it doesn't jump when the
+  reservation follows. Left over: the driver's ~0.5 s (the WARP-first option, declined for now)
 
 ## Phase 7 — Settings window
 - ☐ 7.1 Decide: WebView2 (`wry`) vs native for the on-demand settings process
@@ -1046,3 +1054,11 @@ Repo stays **private** until this milestone is done.
   peak size (corners and edge scaled, so pasted at rest it matches) and pasted under each icon, and a widget's plate
   is drawn into its cached picture: +~0.1% (noise level). Hover highlight on a plated widget goes over the plate.
   Region height includes the plate. Start stays bare (like the reference's), Search has its pill. 215 tests.
+- 2026-12-01 — Phase 6 budget check + cold start: lap timers in `run` showed `taskbar::take_over` ~630 ms (Explorer's
+  ABM_SETSTATE ~430 ms, hiding its windows ~200 ms) and `Renderer::new` ~530 ms (D3D11CreateDevice ~510 ms, the
+  rest 30 ms); everything else ~100 ms. Fix: `render::start_device` (device on a "gpu device" thread; D3D11 devices
+  are free-threaded, so handed over with `unsafe impl Send`), `place_bar(.., reserve: false)` + `appbar::bottom_strip`
+  for the first placement, `render_frame()` right after ShowWindow, then TAKE_OVER_MSG → `take_over_taskbar` (take
+  over, edge guard in auto-hide mode, relayout = reserve the same strip). Window rect logged every 3 ms through a
+  start: never moves; Explorer flips its taskbar on/off a few times for ~0.4 s while switching (under the dock), ends
+  hidden; taskbar back on exit. 215 tests.

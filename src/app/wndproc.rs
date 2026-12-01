@@ -582,6 +582,10 @@ pub(super) extern "system" fn wndproc(
                 }
                 LRESULT(0)
             }
+            TAKE_OVER_MSG => {
+                take_over_taskbar(hwnd);
+                LRESULT(0)
+            }
             RELAYOUT_LATER_MSG => {
                 relayout(hwnd, GetDpiForWindow(hwnd));
                 LRESULT(0)

@@ -15,11 +15,21 @@ use super::*;
 /// A fixed-size window also means opening/closing apps never resizes the GPU surface.
 /// Returns the window size in physical pixels, and whether its placement changed.
 pub(super) fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
+    place_bar(hwnd, dpi, true)
+}
+
+/// `layout`; `reserve` = false places the bar where its strip will be without reserving it
+/// (the first frame at cold start, while the taskbar is still in the way).
+pub(super) fn place_bar(hwnd: HWND, dpi: u32, reserve: bool) -> Result<(i32, i32, bool)> {
     let scale = |v: f32| (v * dpi as f32 / 96.0).round() as i32;
     let bar_height = scale(dock::BAR_HEIGHT);
     let gap = scale(GAP as f32);
 
-    let strip = appbar::reserve_bottom(hwnd, bar_height + 2 * gap);
+    let strip = if reserve {
+        appbar::reserve_bottom(hwnd, bar_height + 2 * gap)
+    } else {
+        appbar::bottom_strip(hwnd, bar_height + 2 * gap)
+    };
     let bar_bottom = strip.bottom - gap;
     let height = bar_height + scale(dock::HEADROOM);
     let (x, y, width) = (strip.left, bar_bottom - height, strip.right - strip.left);
@@ -50,6 +60,21 @@ pub(super) fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
         ..strip
     });
     Ok((width, height, moved))
+}
+
+/// Cold start, once the first frame is on screen (TAKE_OVER_MSG): move the real taskbar aside
+/// and reserve the edge — the same strip the bar was placed on, so it doesn't move.
+pub(super) fn take_over_taskbar(hwnd: HWND) {
+    let mode = TASKBAR_MODE.get();
+    taskbar::take_over(mode);
+    // Auto-hide mode: block the taskbar's edge reveal (see edge_guard.rs). Hidden mode
+    // doesn't need it — there's nothing left to reveal.
+    if mode == taskbar::Mode::AutoHide
+        && let Err(e) = edge_guard::create(hwnd)
+    {
+        eprintln!("edge guard failed ({e}); taskbar may pop up at the screen edge");
+    }
+    relayout(hwnd, unsafe { GetDpiForWindow(hwnd) });
 }
 
 /// Re-run layout after something changed (taskbar moved, resolution or scaling changed,

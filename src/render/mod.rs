@@ -96,25 +96,22 @@ struct Backdrop {
 
 impl Renderer {
     /// `width`/`height` are physical pixels; `dpi` is the window's DPI (96 = 100% scaling).
-    pub fn new(hwnd: HWND, width: u32, height: u32, dpi: f32) -> Result<Self> {
+    ///
+    /// `device`: the GPU device if one is being made already (`start_device`); `None` = make
+    /// it here.
+    pub fn new(
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+        dpi: f32,
+        device: Option<PendingDevice>,
+    ) -> Result<Self> {
         unsafe {
-            // 1) GPU device. Fall back to WARP (Microsoft's CPU renderer) if there's no usable
-            //    GPU. Set KIRADOCK_FORCE_WARP=1 to test the fallback.
-            let d3d = if std::env::var_os("KIRADOCK_FORCE_WARP").is_some() {
-                create_d3d_device(None, D3D_DRIVER_TYPE_WARP)?
-            } else {
-                // On laptops with two GPUs, use the power-saving (integrated) one: a dock
-                // must never wake the gaming GPU and drain the battery.
-                let factory: IDXGIFactory6 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
-                let low_power: Option<IDXGIAdapter> = factory
-                    .EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER)
-                    .ok();
-                match low_power {
-                    // An explicit adapter requires driver type UNKNOWN (D3D11 rule).
-                    Some(adapter) => create_d3d_device(Some(&adapter), D3D_DRIVER_TYPE_UNKNOWN),
-                    None => create_d3d_device(None, D3D_DRIVER_TYPE_HARDWARE),
-                }
-                .or_else(|_| create_d3d_device(None, D3D_DRIVER_TYPE_WARP))?
+            // 1) GPU device: made on a background thread while startup went on, or here.
+            let made = device.and_then(PendingDevice::take);
+            let d3d = match made {
+                Some(device) => device,
+                None => gpu_device()?,
             };
             // `cast()` asks a COM object for another of its interfaces (like a typed downcast).
             let dxgi_device: IDXGIDevice = d3d.cast()?;
@@ -419,6 +416,53 @@ impl Drop for Renderer {
             let _ = CloseHandle(self.waitable);
         }
     }
+}
+
+/// The GPU device, being made on a background thread (budget check, 2026-12-01: making it
+/// took ~510 ms on the dev laptop — mostly NVIDIA's driver loading into the process — and
+/// cold start waited for it; now the rest of startup runs meanwhile).
+pub struct PendingDevice(std::thread::JoinHandle<Option<SendDevice>>);
+
+/// A device handed from that thread to the UI thread.
+struct SendDevice(ID3D11Device);
+// SAFETY: a Direct3D 11 device made without D3D11_CREATE_DEVICE_SINGLETHREADED is
+// free-threaded: any thread may use it. (Rust can't know that about a COM pointer, so we say
+// it: `unsafe impl` = "I checked this".)
+unsafe impl Send for SendDevice {}
+
+impl PendingDevice {
+    /// Wait for it. `None` if making it failed (the renderer then tries again itself).
+    fn take(self) -> Option<ID3D11Device> {
+        self.0.join().ok().flatten().map(|d| d.0)
+    }
+}
+
+/// Start making the GPU device on another thread (call first thing; `Renderer::new` takes it).
+pub fn start_device() -> Option<PendingDevice> {
+    std::thread::Builder::new()
+        .name("gpu device".into())
+        .spawn(|| unsafe { gpu_device() }.ok().map(SendDevice))
+        .ok()
+        .map(PendingDevice)
+}
+
+/// The GPU device. Falls back to WARP (Microsoft's CPU renderer) if there's no usable GPU.
+/// Set KIRADOCK_FORCE_WARP=1 to test the fallback.
+unsafe fn gpu_device() -> Result<ID3D11Device> {
+    if std::env::var_os("KIRADOCK_FORCE_WARP").is_some() {
+        return create_d3d_device(None, D3D_DRIVER_TYPE_WARP);
+    }
+    // On laptops with two GPUs, use the power-saving (integrated) one: a dock must never wake
+    // the gaming GPU and drain the battery.
+    let factory: IDXGIFactory6 = unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))? };
+    let low_power: Option<IDXGIAdapter> =
+        unsafe { factory.EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER) }.ok();
+    match low_power {
+        // An explicit adapter requires driver type UNKNOWN (D3D11 rule).
+        Some(adapter) => create_d3d_device(Some(&adapter), D3D_DRIVER_TYPE_UNKNOWN),
+        None => create_d3d_device(None, D3D_DRIVER_TYPE_HARDWARE),
+    }
+    .or_else(|_| create_d3d_device(None, D3D_DRIVER_TYPE_WARP))
 }
 
 fn create_d3d_device(
