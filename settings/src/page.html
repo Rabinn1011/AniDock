@@ -68,6 +68,8 @@
     font: 600 28px/36px "Segoe UI Variable Display", "Segoe UI", sans-serif;
     margin: 4px 0 20px;
   }
+  h2 { font-size: 14px; font-weight: 600; margin: 22px 0 8px; }
+  h1 + h2 { margin-top: 0; }
   .card {
     display: flex;
     align-items: center;
@@ -79,11 +81,11 @@
     background: var(--card);
     border: 1px solid var(--card-line);
   }
-  .card .what { flex: 1; }
+  .card .what { flex: 1; min-width: 0; }
   .card .hint { font-size: 12px; line-height: 16px; color: var(--dim); }
   .card.off { opacity: 0.45; }
   .value { min-width: 44px; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
-  input[type=range] { width: 200px; accent-color: var(--accent); }
+  input[type=range] { width: 170px; accent-color: var(--accent); }
   select {
     min-width: 200px;
     padding: 5px 8px;
@@ -128,6 +130,7 @@
 <main>
   <h1>General</h1>
 
+  <h2>Dock</h2>
   <div class="card">
     <div class="what">
       <div>Dock mode</div>
@@ -140,14 +143,22 @@
     </select>
   </div>
 
-  <div class="card" id="size-card">
+  <div class="card" id="reserve-card">
     <div class="what">
-      <div>Dock size</div>
-      <div class="hint">In Dodge windows and Auto-hide the dock floats over your apps, so it can be
-        bigger. 100% = as thin as Windows' taskbar.</div>
+      <div>Size in Reserve space</div>
+      <div class="hint">100% = Windows' taskbar height. Bigger reserves a taller strip.</div>
     </div>
-    <span class="value" id="size-value"></span>
-    <input type="range" id="size" min="1" max="1.5" step="0.05" aria-label="Dock size">
+    <span class="value" id="rsize-value"></span>
+    <input type="range" id="rsize" min="1" max="1.5" step="0.05" aria-label="Dock size in Reserve space">
+  </div>
+
+  <div class="card" id="overlay-card">
+    <div class="what">
+      <div>Size in Dodge windows and Auto-hide</div>
+      <div class="hint">The dock floats over your apps here, so bigger takes no room.</div>
+    </div>
+    <span class="value" id="osize-value"></span>
+    <input type="range" id="osize" min="1" max="1.5" step="0.05" aria-label="Dock size in Dodge windows and Auto-hide">
   </div>
 
   <div class="card">
@@ -167,10 +178,33 @@
     <label class="switch"><input type="checkbox" id="trail" aria-label="Hover trail"><span></span></label>
   </div>
 
+  <h2>Windows</h2>
+  <div class="card">
+    <div class="what">
+      <div>Start with Windows</div>
+      <div class="hint">Open Kiradock when you sign in. (Also in Task Manager → Startup apps.)</div>
+    </div>
+    <label class="switch"><input type="checkbox" id="boot" aria-label="Start with Windows"><span></span></label>
+  </div>
+
+  <div class="card">
+    <div class="what">
+      <div>Windows' taskbar</div>
+      <div class="hint" id="taskbar-hint"></div>
+    </div>
+    <select id="taskbar" aria-label="Windows' taskbar">
+      <option value="hide">Hide it</option>
+      <option value="auto-hide">Only auto-hide it</option>
+    </select>
+  </div>
+
   <div id="status">Changes apply to the dock right away.</div>
 </main>
 <script>
-  const kd = window.kd || { magnification: 1.75, hover_trail: true, mode: "reserve", overlay_size: 1.25 };
+  const kd = window.kd || {
+    magnification: 1.75, hover_trail: true, mode: "reserve", overlay_size: 1.25,
+    reserve_size: 1, taskbar: "hide", start_with_windows: false,
+  };
   const send = (key, value) => window.ipc.postMessage(`set ${key} ${value}`);
 
   const status = document.getElementById("status");
@@ -197,7 +231,9 @@
   }
   slider("mag", "magnification", kd.magnification, (v) => v.toFixed(2) + "×", 100);
   // Resizing the dock is heavier (new surface, icons fetched again): fewer steps.
-  slider("size", "overlay_size", kd.overlay_size, (v) => Math.round(v * 100) + "%", 250);
+  const percent = (v) => Math.round(v * 100) + "%";
+  slider("rsize", "reserve_size", kd.reserve_size, percent, 250);
+  slider("osize", "overlay_size", kd.overlay_size, percent, 250);
 
   // Dock mode (7.1b), with a line saying what the picked one does.
   const mode = document.getElementById("mode");
@@ -207,11 +243,13 @@
     "dodge": "Windows use the whole screen. The dock slides away while a maximized or snapped window is over it; rest the mouse on the bottom edge (or press Win+Shift+D) to bring it back.",
     "auto-hide": "The dock stays hidden until you rest the mouse on the bottom edge or press Win+Shift+D.",
   };
-  const sizeCard = document.getElementById("size-card");
-  // The size only matters in the floating modes: dimmed (still usable) in Reserve space.
+  // Each size applies in its own mode(s): the other one is dimmed (still usable).
+  const reserveCard = document.getElementById("reserve-card");
+  const overlayCard = document.getElementById("overlay-card");
   const showMode = () => {
     modeHint.textContent = hints[mode.value];
-    sizeCard.classList.toggle("off", mode.value === "reserve");
+    reserveCard.classList.toggle("off", mode.value !== "reserve");
+    overlayCard.classList.toggle("off", mode.value === "reserve");
   };
   mode.value = kd.mode;
   showMode();
@@ -223,6 +261,24 @@
   const trail = document.getElementById("trail");
   trail.checked = kd.hover_trail;
   trail.addEventListener("change", () => send("hover_trail", trail.checked));
+
+  const boot = document.getElementById("boot");
+  boot.checked = kd.start_with_windows;
+  boot.addEventListener("change", () => send("start_with_windows", boot.checked));
+
+  // Windows' taskbar (7.2), with what each choice means.
+  const taskbar = document.getElementById("taskbar");
+  const taskbarHint = document.getElementById("taskbar-hint");
+  const taskbarHints = {
+    "hide": "Hidden while Kiradock runs, and back as you had it when Kiradock closes.",
+    "auto-hide": "Only switched to auto-hide: Windows may slide it up over the dock now and then, but it's always reachable at the screen edge.",
+  };
+  taskbar.value = kd.taskbar;
+  taskbarHint.textContent = taskbarHints[taskbar.value];
+  taskbar.addEventListener("change", () => {
+    taskbarHint.textContent = taskbarHints[taskbar.value];
+    send("taskbar", taskbar.value);
+  });
 </script>
 </body>
 </html>

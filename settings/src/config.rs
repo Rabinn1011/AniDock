@@ -57,12 +57,22 @@ pub struct Dock {
     pub hover_trail: bool,
     /// "reserve", "dodge" or "auto-hide" (7.1b).
     pub mode: String,
-    /// The dock's size in Dodge / Auto-hide, × the reserved size (7.1b).
+    /// The dock's size in Dodge / Auto-hide (7.1b) and in Reserve space (7.2), × 100%.
     pub overlay_size: f64,
+    pub reserve_size: f64,
+    /// Windows' taskbar: "hide" or "auto-hide" (7.2).
+    pub taskbar: String,
 }
 
 /// The dock modes the page offers, as the file spells them (the dock's `DockMode`).
 const MODES: [&str; 3] = ["reserve", "dodge", "auto-hide"];
+/// What can happen to Windows' taskbar (the dock's `TaskbarSetting`).
+const TASKBAR: [&str; 2] = ["hide", "auto-hide"];
+
+/// A number in the file: `1` and `1.5` are both fine (an integer or a float).
+fn number(v: &toml_edit::Item) -> Option<f64> {
+    v.as_float().or(v.as_integer().map(|i| i as f64))
+}
 
 impl Dock {
     /// Current values; the dock's defaults for anything left out (or unreadable).
@@ -71,19 +81,20 @@ impl Dock {
         let dock = doc.get("dock");
         let get = |key: &str| dock.and_then(|d| d.get(key));
         Self {
-            magnification: get("magnification")
-                // `1` and `1.5` are both fine in the file: an integer or a float.
-                .and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64)))
-                .unwrap_or(1.75),
+            magnification: get("magnification").and_then(number).unwrap_or(1.75),
             hover_trail: get("hover_trail").and_then(|v| v.as_bool()).unwrap_or(true),
             mode: get("mode")
                 .and_then(|v| v.as_str())
                 .filter(|m| MODES.contains(m))
                 .unwrap_or("reserve")
                 .to_owned(),
-            overlay_size: get("overlay_size")
-                .and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64)))
-                .unwrap_or(1.25),
+            overlay_size: get("overlay_size").and_then(number).unwrap_or(1.25),
+            reserve_size: get("reserve_size").and_then(number).unwrap_or(1.0),
+            taskbar: get("taskbar")
+                .and_then(|v| v.as_str())
+                .filter(|t| TASKBAR.contains(t))
+                .unwrap_or("hide")
+                .to_owned(),
         }
     }
 }
@@ -97,12 +108,13 @@ pub fn set(key: &str, text: &str) -> Result<(), String> {
             // Two decimals, within the range the dock accepts (it clamps to 1.0–2.5 too).
             value((x.clamp(1.0, 2.5) * 100.0).round() / 100.0)
         }
-        "overlay_size" => {
+        "overlay_size" | "reserve_size" => {
             let x: f64 = text.parse().map_err(|_| format!("Not a number: {text}"))?;
             value((x.clamp(1.0, 1.5) * 100.0).round() / 100.0)
         }
         "hover_trail" => value(text == "true"),
         "mode" if MODES.contains(&text) => value(text),
+        "taskbar" if TASKBAR.contains(&text) => value(text),
         _ => return Err(format!("Unknown setting: {key}")),
     };
     let mut doc = read()?;

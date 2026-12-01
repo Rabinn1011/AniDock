@@ -9,6 +9,7 @@
 // A second start just brings the open window to the front.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod config;
 
 use std::cell::RefCell;
@@ -39,7 +40,7 @@ use wry::{WebViewBuilderExtWindows, WebViewExtWindows};
 const CLASS: PCWSTR = w!("KiradockSettings");
 /// Window size in logical pixels (× the monitor's scale).
 const WIDTH: i32 = 760;
-const HEIGHT: i32 = 540;
+const HEIGHT: i32 = 640;
 const MIN_WIDTH: i32 = 520;
 const MIN_HEIGHT: i32 = 380;
 
@@ -217,8 +218,15 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
     let dock = config::Dock::load();
     // The page reads its starting values from `window.kd` (set before any of its own script runs).
     let init = format!(
-        "window.kd = {{ magnification: {}, hover_trail: {}, mode: \"{}\", overlay_size: {} }};",
-        dock.magnification, dock.hover_trail, dock.mode, dock.overlay_size
+        "window.kd = {{ magnification: {}, hover_trail: {}, mode: \"{}\", overlay_size: {}, \
+         reserve_size: {}, taskbar: \"{}\", start_with_windows: {} }};",
+        dock.magnification,
+        dock.hover_trail,
+        dock.mode,
+        dock.overlay_size,
+        dock.reserve_size,
+        dock.taskbar,
+        autostart::enabled(),
     );
     let hwnd_value = hwnd.0 as isize; // closures below must be 'static: copy the handle as a number
     WebViewBuilder::new_with_web_context(&mut context)
@@ -254,6 +262,8 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
 fn on_message(text: &str) {
     let mut parts = text.splitn(3, ' ');
     let reply = match (parts.next(), parts.next(), parts.next()) {
+        // Start with Windows lives in the registry, not config.toml (see autostart.rs).
+        (Some("set"), Some("start_with_windows"), Some(on)) => autostart::set(on == "true"),
         (Some("set"), Some(key), Some(value)) => config::set(key, value),
         _ => Err(format!("Unknown message: {text}")),
     };

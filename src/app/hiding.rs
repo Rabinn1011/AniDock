@@ -30,8 +30,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 
 thread_local! {
     static MODE: Cell<DockMode> = const { Cell::new(DockMode::Reserve) };
-    /// The dock's size in the floating modes (config `overlay_size`).
+    /// The dock's size in the floating modes (config `overlay_size`) and in Reserve space
+    /// (`reserve_size`, 7.2).
     static OVERLAY_SIZE: Cell<f32> = const { Cell::new(1.25) };
+    static RESERVE_SIZE: Cell<f32> = const { Cell::new(1.0) };
     /// Physical px between the bar's bottom and the window's (= the screen's) bottom edge in the
     /// floating modes; 0 when reserving (the window ends at the bar). Set by `place_bar`.
     static BELOW_BAR: Cell<i32> = const { Cell::new(0) };
@@ -86,12 +88,32 @@ const SLIDE_EXTRA: f32 = 8.0;
 /// the screen's scale; user: "lift them ~10 px").
 const LIFT: f32 = 10.0;
 
-/// The floating modes' size (from the config). Applied like a mode change.
-pub(super) fn want_size(size: f32) {
-    let size = size.clamp(1.0, 1.5);
-    if OVERLAY_SIZE.replace(size) == size || reserving() {
+/// The sizes from the config (Reserve space, floating modes). Applied like a mode change.
+pub(super) fn want_sizes(reserve: f32, overlay: f32) {
+    let (reserve, overlay) = (reserve.clamp(1.0, 1.5), overlay.clamp(1.0, 1.5));
+    let reserve_changed = RESERVE_SIZE.replace(reserve) != reserve;
+    let overlay_changed = OVERLAY_SIZE.replace(overlay) != overlay;
+    if (reserving() && reserve_changed) || (!reserving() && overlay_changed) {
+        post_mode_msg();
+    }
+}
+
+/// Windows' taskbar setting from the config (7.2). The `--auto-hide-taskbar` flag wins.
+pub(super) fn want_taskbar(setting: config::TaskbarSetting) {
+    if TASKBAR_FORCED.get() {
         return;
     }
+    let mode = match setting {
+        config::TaskbarSetting::Hide => taskbar::Mode::Hidden,
+        config::TaskbarSetting::AutoHide => taskbar::Mode::AutoHide,
+    };
+    if TASKBAR_MODE.replace(mode) != mode {
+        post_mode_msg();
+    }
+}
+
+/// Before the taskbar is taken over, `take_over_taskbar` uses the new values anyway.
+fn post_mode_msg() {
     let main = MAIN_HWND.load(Ordering::SeqCst);
     if main != 0 {
         unsafe {
@@ -100,11 +122,31 @@ pub(super) fn want_size(size: f32) {
     }
 }
 
+/// Bring the real taskbar in line with `TASKBAR_MODE` once it's been taken over (7.2).
+fn switch_taskbar(hwnd: HWND) {
+    if !taskbar::active() {
+        return;
+    }
+    let mode = TASKBAR_MODE.get();
+    taskbar::switch(mode);
+    if mode == taskbar::Mode::AutoHide {
+        if let Err(e) = edge_guard::create(hwnd) {
+            eprintln!("edge guard failed ({e}); taskbar may pop up at the screen edge");
+        }
+    } else {
+        edge_guard::hide();
+    }
+}
+
 /// The DPI the dock draws at, for a screen at `screen_dpi`: bigger in the floating modes. The
 /// whole dock is drawn in logical px, so this one number grows everything in it together — bar,
 /// icons, pills, widgets, text, both islands — as Windows' display scaling does.
 pub(super) fn dock_dpi(screen_dpi: u32) -> u32 {
-    let size = if reserving() { 1.0 } else { OVERLAY_SIZE.get() };
+    let size = if reserving() {
+        RESERVE_SIZE.get()
+    } else {
+        OVERLAY_SIZE.get()
+    };
     (screen_dpi as f32 * size).round() as u32
 }
 
@@ -160,13 +202,14 @@ pub(super) fn want_mode(new: DockMode) {
     }
 }
 
-/// `MODE_MSG`: claim or give back the strip, watch window moves if Dodge needs them, and see
+/// `MODE_MSG` (also sent for a new size or taskbar setting): claim or give back the strip, watch window moves if Dodge needs them, and see
 /// whether the dock should be up.
 pub(super) fn mode_changed(hwnd: HWND) {
     if cfg!(debug_assertions) {
         eprintln!("{} dock mode: {:?}", log_time(), mode());
     }
     stop_watching(hwnd); // a new mode decides afresh
+    switch_taskbar(hwnd); // (or the taskbar setting changed: same message)
     relayout(hwnd, unsafe { GetDpiForWindow(hwnd) });
     watch_locations();
     reconsider(hwnd);

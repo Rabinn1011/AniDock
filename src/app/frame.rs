@@ -64,9 +64,11 @@ pub(super) fn place_bar(hwnd: HWND, screen_dpi: u32, reserve: bool) -> Result<(i
     if moved {
         LAST_REGION.set(None); // force the region to be re-set
     }
-    // The guard fills the gap under the bar, full width, down to the screen edge.
+    // The guard fills the gap under the bar, full width, down to the screen edge — in the
+    // floating modes (7.1b) only the bottom rows, where the taskbar's sliver is, so the lifted
+    // dock's gap doesn't swallow clicks meant for the app behind.
     edge_guard::place(RECT {
-        top: bar_bottom,
+        top: bar_bottom.max(strip.bottom - crate::shell::edge_reveal::HEIGHT),
         ..strip
     });
     // Show-desktop sliver in the bottom-right corner, the strip's full height (placed after

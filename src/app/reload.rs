@@ -32,7 +32,8 @@ pub(super) fn apply_settings(dock: &mut Dock, settings: config::DockSettings) {
     fx_level_changed();
     STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_trail(trail)).ok());
     THEME_NAME.with(|n| *n.borrow_mut() = settings.theme);
-    want_size(settings.overlay_size);
+    want_sizes(settings.reserve_size, settings.overlay_size);
+    want_taskbar(settings.taskbar);
     want_mode(settings.mode); // (both applied from the message loop)
 }
 

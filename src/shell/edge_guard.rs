@@ -22,6 +22,8 @@ use windows::core::{Result, w};
 thread_local! {
     static GUARD: Cell<Option<HWND>> = const { Cell::new(None) };
     static BAR: Cell<Option<HWND>> = const { Cell::new(None) };
+    /// In use (auto-hide taskbar mode). Switched off in Settings (7.2) → hidden, `place` no-op.
+    static ON: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Create the (still hidden) guard window. Call once, on the UI thread. `bar` is the dock
@@ -30,6 +32,10 @@ thread_local! {
 /// Deliberately *not* owned by the bar: an owned window can only sit just above its owner in
 /// the z-order, and then the taskbar's sliver stays on top and still reveals (measured).
 pub fn create(bar: HWND) -> Result<()> {
+    ON.set(true);
+    if GUARD.get().is_some() {
+        return Ok(()); // made before (the taskbar mode was switched back and forth, 7.2)
+    }
     unsafe {
         let instance = GetModuleHandleW(None)?;
         let class_name = w!("KiradockEdgeGuard");
@@ -67,7 +73,7 @@ pub fn create(bar: HWND) -> Result<()> {
 /// sliver. Called on every layout, which also re-raises us if the taskbar pushed itself on top.
 /// No-op when there's no guard (hide-completely mode).
 pub fn place(rect: RECT) {
-    if let Some(hwnd) = GUARD.get() {
+    if let Some(hwnd) = GUARD.get().filter(|_| ON.get()) {
         unsafe {
             let _ = SetWindowPos(
                 hwnd,
@@ -82,11 +88,34 @@ pub fn place(rect: RECT) {
     }
 }
 
+/// Not needed any more (the taskbar is hidden completely now, 7.2).
+pub fn hide() {
+    ON.set(false);
+    if let Some(hwnd) = GUARD.get() {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         // Someone asked the guard to close — e.g. .NET's `CloseMainWindow`, which picks the
         // topmost unowned window, i.e. us. That should mean "quit Kiradock" (so the taskbar
         // gets restored), not "silently drop the guard". Pass it to the bar.
+        // The guard sits on the screen's bottom edge too: tell the dock the mouse is there, as
+        // the edge reveal strip would (7.1b; it may be under the guard).
+        if msg == WM_MOUSEMOVE {
+            if let Some(bar) = BAR.get() {
+                let _ = PostMessageW(
+                    Some(bar),
+                    super::edge_reveal::MOUSE_MSG,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+            return LRESULT(0);
+        }
         if msg == WM_CLOSE {
             if let Some(bar) = BAR.get() {
                 let _ = PostMessageW(Some(bar), WM_CLOSE, WPARAM(0), LPARAM(0));

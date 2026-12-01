@@ -146,6 +146,8 @@ thread_local! {
     static ANIMATING: Cell<bool> = const { Cell::new(false) };
     /// How the real taskbar is put aside (command line), for `take_over_taskbar`.
     static TASKBAR_MODE: Cell<taskbar::Mode> = const { Cell::new(taskbar::Mode::Hidden) };
+    /// `--auto-hide-taskbar` was given: the config's `taskbar` setting doesn't apply.
+    static TASKBAR_FORCED: Cell<bool> = const { Cell::new(false) };
     /// When the previous frame was drawn (to know how far to advance animations).
     static LAST_FRAME: Cell<Option<Instant>> = const { Cell::new(None) };
     /// A RESCAN_MSG is already on its way (many window events coalesce into one re-scan).
@@ -317,6 +319,7 @@ pub fn run(args: &[String]) -> Result<()> {
     // while the rest of startup goes on (budget check 2026-12-01).
     let device = crate::render::start_device();
     TASKBAR_MODE.set(mode);
+    TASKBAR_FORCED.set(mode == taskbar::Mode::AutoHide);
 
     unsafe {
         // The shell's icon APIs are COM objects, which need COM set up on this thread.

@@ -195,14 +195,14 @@ Repo stays **private** until this milestone is done.
   together (user). In the floating modes the dock is bigger (`overlay_size`, default 125%, 100–150% in Settings)
   and lifted 10 px off the edge (user).
 - ✅ 7.1c Hidden-dock extras (user, 2026-12-01): an app's attention flash peeks the hidden dock; a hotkey shows it
-- ☐ 7.2 General: position, size, auto-hide, taskbar hide mode, start with Windows
+- ✅ 7.2 General: position, size, auto-hide, taskbar hide mode, start with Windows (position = top edge, stays 8.3)
 - ☐ 7.3 Sections & widgets editor (drag & drop) (user, 4.2): create / rename / delete / reorder your own
   sections; put widgets anywhere — any section, any position, including the very left of the dock
   (before Start + Search, which today are fixed first: make them movable tiles too, or allow a section
   in front of them)
 - ☐ 7.3b "Pin apps" page (user, 4.1): installed apps (Start menu) with a pin toggle + section picker —
   pin apps without opening them first
-- ☐ 7.4 Theme picker + live preview; effect intensity slider
+- ☐ 7.4 Theme picker + live preview; effect intensity slider; Appearance (look + looks per state, now only in the menu)
 - Budget check: —
 
 ## Phase 8 — Polish & ship (→ v1.0)
@@ -1101,3 +1101,12 @@ Repo stays **private** until this milestone is done.
   Win+Shift+D (user's pick; Win+J / Win+Y / Win+` were also free on this PC) shows / hides the away dock. Neither over a
   fullscreen app. No idle cost (no timers; RegisterHotKey + the existing flash events). Tested with a non-activating
   flashing WinForms window (one peek, up 2.8 s) and by the user (hotkey). 220 tests.
+- 2026-12-01 — 7.2 done: Settings → General has two groups. Dock: mode, size in Reserve space (`reserve_size`, user: "in case
+  some users want it" — 100–150%, the reserved strip grows with it), size in the floating modes, magnification, hover
+  trail. Windows: Start with Windows (settings/src/autostart.rs writes the same HKCU Run value as the menu's Open at boot,
+  pointing at kiradock.exe beside it; the registry stays the setting) and Windows' taskbar (`taskbar = hide | auto-hide`,
+  switched live: `taskbar::switch` + edge guard made / hidden; `--auto-hide-taskbar` still wins). Edge guard in the floating
+  modes covers only the bottom 2 px (not the lifted dock's gap) and forwards the mouse to the edge reveal. Tested on a scratch
+  config: work area bottom 1018 → 1001 at 125% and back; hide ↔ auto-hide live (taskbar + guard shown / hidden); after exit
+  the user's own setting is back (auto-hide off, work area 1020). Right-click menu ↔ Settings map (user asked): settings move
+  into Settings over 7.2–7.4 (Appearance looks → 7.4), per-app actions stay right-click only. 220 tests.
