@@ -120,7 +120,7 @@ impl Dock {
         }
         let magnifying = self.magnify.value() > 0.0 || self.magnify.target() > 0.0;
         if magnifying {
-            r.right = EDGE_MARGIN + self.left_rest_width() + self.max_spread();
+            r.right = EDGE_MARGIN + self.left_rest_width() + self.max_spread(true);
         }
         r.top = hot.top; // as tall as the dock's (same icons, same growth)
         Some(r)

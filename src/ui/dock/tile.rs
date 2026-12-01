@@ -51,6 +51,7 @@ impl Tile {
                 item: item.clone(),
                 live,
                 cache: Cached::default(),
+                big: Cached::default(),
             }),
             ..Self::new(id, String::new(), None)
         }

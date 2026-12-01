@@ -100,14 +100,12 @@ impl Dock {
             if g.section == left_s {
                 g.rest_left = left_rest;
                 let center = left_rest + g.shift.value() + base / 2.0;
-                let size = if g.widget.is_some() {
-                    base
-                } else {
-                    base * (1.0 + growth * falloff(center - at))
-                };
+                let mag = 1.0 + growth * falloff(center - at);
+                let size = base * mag;
                 self.shown.push(Place {
                     left: left_rest + g.shift.value() + left_extra,
                     size,
+                    mag,
                     lift: g.lift(),
                     pop: g.pop.value().max(0.0),
                     squash: g.squash.scale(),
@@ -122,17 +120,15 @@ impl Dock {
             }
             g.rest_left = rest_left;
             // An icon sliding to a new place (`shift`) magnifies by where it's drawn. Widgets
-            // keep their size (user, 4.2) and just move over as icons before them grow.
+            // magnify too (user, 2026-12-01; they kept their size from 4.2 until then).
             let center = rest_left + g.shift.value() + base / 2.0;
-            let size = if g.widget.is_some() {
-                base
-            } else {
-                base * (1.0 + growth * falloff(center - at))
-            };
+            let mag = 1.0 + growth * falloff(center - at);
+            let size = base * mag;
             // Every icon to the left grew by its share: shift right by all of that.
             self.shown.push(Place {
                 left: rest_left + g.shift.value() + extra,
                 size,
+                mag,
                 lift: g.lift(),
                 pop: g.pop.value().max(0.0),
                 squash: g.squash.scale(),
@@ -316,7 +312,7 @@ impl Dock {
         let (ox, oy) = self.bar_origin();
         let magnifying = self.magnify.value() > 0.0 || self.magnify.target() > 0.0;
         let (spread, scale) = if magnifying {
-            (self.max_spread(), self.magnification)
+            (self.max_spread(false), self.magnification)
         } else {
             (0.0, 1.0)
         };
@@ -335,8 +331,14 @@ impl Dock {
         let squashing =
             self.start_squash.is_moving() || self.tiles.iter().any(|g| g.squash.is_moving());
         let stretch = if squashing { Squash::MAX_STRETCH } else { 1.0 };
-        // Tallest icon top above the bar's top edge (icons grow up from their bottom).
-        let rise = (ICON * scale * pop * stretch + lift - (ICON_TOP + ICON)).max(0.0);
+        // Tallest icon top above the bar's top edge (icons grow up from their bottom). A
+        // widget stands 4 px taller than an icon above the floor, and magnifies too (6.7c).
+        let tall = if self.tiles.iter().any(|g| g.widget.is_some() && !g.hidden()) {
+            ICON + 4.0
+        } else {
+            ICON
+        };
+        let rise = (tall * scale * pop * stretch + lift - (ICON_TOP + ICON)).max(0.0);
         D2D_RECT_F {
             left: ox - left,
             top: oy - rise,
@@ -345,16 +347,41 @@ impl Dock {
         }
     }
 
-    /// The most extra width the magnified dock can need.
+    /// The most extra width the magnified dock (or, `left`, the left island) can need.
     ///
-    /// Each icon grows by `ICON × (magnification − 1) × falloff`, and the falloffs of all
-    /// icons add up to at most `MAGNIFY_REACH / slot` (= 2.5). That's exact, not a guess:
-    /// the bell is a raised cosine 5 slots wide, and 5 evenly spaced samples of a full cosine
-    /// period sum to 0 — so mid-dock the total is the same wherever the pointer is; near the
-    /// ends some samples fall outside the dock and it's less. (A unit test checks this.)
+    /// With icons only: each grows by `ICON × (magnification − 1) × falloff`, and the falloffs
+    /// of all icons add up to at most `MAGNIFY_REACH / slot` (= 2.5). That's exact, not a
+    /// guess: the bell is a raised cosine 5 slots wide, and 5 evenly spaced samples of a full
+    /// cosine period sum to 0 — so mid-dock the total is the same wherever the pointer is; near
+    /// the ends some samples fall outside the dock and it's less. (A unit test checks this.)
     /// Icons that are only partly present grow less, so they stay inside it too.
-    pub(super) fn max_spread(&self) -> f32 {
-        ICON * (self.magnification - 1.0) * MAGNIFY_REACH / (ICON + SPACING)
+    ///
+    /// Widgets magnify too (6.7c) and are wider, so they grow more: then the growth with the
+    /// peak on each tile's centre is added up (rest layout — it doesn't change while the
+    /// mouse moves), with 10% to spare for a peak between two centres.
+    pub(super) fn max_spread(&self, left: bool) -> f32 {
+        let growth = self.magnification - 1.0;
+        let icons = ICON * growth * MAGNIFY_REACH / (ICON + SPACING);
+        let left_s = self.left_section();
+        let mine = |g: &&Tile| (g.section == left_s) == left;
+        if !self.tiles.iter().filter(mine).any(|g| g.widget.is_some()) {
+            return icons;
+        }
+        let center = |g: &Tile| g.rest_left + g.width() * g.presence() / 2.0;
+        let start = (!left).then_some((SIDE_PAD + ICON / 2.0, ICON));
+        let sizes = || {
+            let tiles = self.tiles.iter().filter(mine);
+            start
+                .into_iter()
+                .chain(tiles.map(|g| (center(g), g.width() * g.presence())))
+        };
+        let most = sizes()
+            .map(|(peak, _)| {
+                let grown: f32 = sizes().map(|(c, w)| w * falloff(c - peak)).sum();
+                grown * growth * 1.1
+            })
+            .fold(0.0, f32::max);
+        most.max(icons)
     }
 
     /// Where the icon of `app_id` is drawn right now: centre (window coordinates) and size.
@@ -396,11 +423,9 @@ impl Dock {
         }
         let hovered = x.and_then(|x| self.hit_test(x));
         if magnifying {
-            // The growing icon is the hover feedback; the highlight (and its fade frames)
-            // is only for magnification = off — except on widgets, which don't grow (like
-            // the Search pill).
-            let widget = hovered.filter(|&i| self.tiles[i].widget.is_some());
-            return changed | self.set_hovered(widget);
+            // The growing tile is the hover feedback; the highlight (and its fade frames) is
+            // only for magnification = off. (Widgets grow too, since 2026-12-01.)
+            return changed | self.set_hovered(None);
         }
         let on_start = x.is_some_and(|x| self.start_hit(x));
         let target = if on_start { 1.0 } else { 0.0 };

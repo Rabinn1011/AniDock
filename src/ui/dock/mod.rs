@@ -254,6 +254,9 @@ struct WidgetTile {
     live: widgets::Live,
     /// Its last drawing (6.0a), redrawn when `live.revision()` moves.
     cache: Cached<u64>,
+    /// The same drawing at the magnification's peak size, pasted (shrunk) while it's
+    /// magnified, so it stays sharp; made on its first hover (6.7c).
+    big: Cached<(u64, u32)>,
 }
 
 /// A collapsed section's tile (4.3): a mini grid of the section's first four tiles. The
@@ -279,6 +282,9 @@ pub enum Change {
 struct Place {
     left: f32,
     size: f32,
+    /// How magnified it is: `size` over its unmagnified width (1 = not at all). A widget is
+    /// scaled by it as a whole (it's wider than tall, so `size` alone doesn't say).
+    mag: f32,
     /// Launch bounce: how far the icon is lifted off its resting spot.
     lift: f32,
     /// Pop-in scale of the icon itself (the slot is `size` wide regardless).
@@ -528,6 +534,7 @@ impl Default for Dock {
             start: Place {
                 left: SIDE_PAD,
                 size: ICON,
+                mag: 1.0,
                 lift: 0.0,
                 pop: 1.0,
                 squash: (1.0, 1.0),

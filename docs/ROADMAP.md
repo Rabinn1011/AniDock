@@ -162,6 +162,8 @@ Repo stays **private** until this milestone is done.
   invisible while empty, shows an empty slot while you drag ("there's a place here too"). Widgets / pins dropped
   there are saved there; running apps sit there unpinned while open (pin via right-click, as in the dock). Room
   (my pick, user OK'd "the dock comes first"): the dock never moves for it; it folds into its folder first.
+- ✅ 6.7c Widgets magnify on hover like icons (user, 2026-12-01; they kept their size since 4.2): grow from the floor,
+  stay sharp (a second picture drawn at the peak size, shrunk smoothly), menu and label just above them.
 - ☐ 6.8 Anime theme: ink outlines, screentone dock surface, wire up effect map (Scope §8)
 - ☐ 6.9 Optional SFX sounds (off by default)
 - Budget check: —
@@ -1001,3 +1003,11 @@ Repo stays **private** until this milestone is done.
   other event) — now any self-fold re-runs the scheduler. Live: CPU widget + Discord + a running Character Map
   dragged in and out, slot while dragging, magnification, config round trip. Idle unchanged: 0.046% CPU, 17.2 MB
   private WS + 1.4 MB watchdog (release). 210 tests.
+- 2026-12-01 — 6.7c done: widgets join the magnification bell (`Place::mag`; presence scales about the centre, the
+  magnification about the floor, like icons). Sharp: while magnified, a widget pastes a second cached picture drawn
+  `magnification`× finer (`Cached::draw_sharp_at`, multi-sample shrink); at rest the pixel-exact one as before —
+  made on first hover, ~0.1 MB per widget. The window region's width bound assumed icon-sized tiles (exact 2.5-slot
+  sum); with widgets it sums the bell over every tile centre (+10%) — a test sweeps the mouse over three wide widgets
+  and fails with the old bound (bar 1.5 px outside the region). Region height: widgets stand 4 px taller. Hover
+  plate on widgets only with magnification off now. Live: brightness widget magnified, crisp, label above it. No
+  idle work added (paste only while hovering). 211 tests.

@@ -66,14 +66,30 @@ impl<K: PartialEq> Cached<K> {
         key: K,
         paint: impl FnOnce(&ID2D1DeviceContext, D2D_RECT_F) -> Result<()>,
     ) -> Result<()> {
-        let (mut dpi, mut _dpi_y) = (96.0, 96.0);
-        unsafe { dc.GetDpi(&mut dpi, &mut _dpi_y) };
+        self.draw_sharp_at(dc, rect, key, 1.0, paint)
+    }
+
+    /// `draw`, with the picture drawn `zoom` times finer than the screen's pixels (same
+    /// logical size): sharp when the context's transform blows it up to `zoom` (a magnified
+    /// widget, 6.7c), and shrunk smoothly below that.
+    pub fn draw_sharp_at(
+        &mut self,
+        dc: &ID2D1DeviceContext,
+        rect: D2D_RECT_F,
+        key: K,
+        zoom: f32,
+        paint: impl FnOnce(&ID2D1DeviceContext, D2D_RECT_F) -> Result<()>,
+    ) -> Result<()> {
+        let (mut screen_dpi, mut _dpi_y) = (96.0, 96.0);
+        unsafe { dc.GetDpi(&mut screen_dpi, &mut _dpi_y) };
+        let screen_k = screen_dpi / 96.0;
+        let dpi = screen_dpi * zoom.max(1.0); // the bitmap's
         let k = dpi / 96.0;
         let size = (rect.right - rect.left, rect.bottom - rect.top);
         if size.0 <= 0.0 || size.1 <= 0.0 {
             return Ok(());
         }
-        let margin = MARGIN_PX / k; // logical px
+        let margin = MARGIN_PX / screen_k; // logical px
         let stamp = crate::theme::stamp();
         let fresh = self.bitmap.is_some()
             && matches!(&self.drawn, Some((was, s, d, i))
@@ -99,7 +115,7 @@ impl<K: PartialEq> Cached<K> {
             return Ok(());
         };
         // Whole-pixel top-left, so the bitmap's pixels land exactly on the screen's.
-        let snap = |v: f32| (v * k).round() / k;
+        let snap = |v: f32| (v * screen_k).round() / screen_k;
         let (left, top) = (snap(rect.left) - margin, snap(rect.top) - margin);
         let (w, h, _) = self.format;
         let dest = D2D_RECT_F {
@@ -114,8 +130,12 @@ impl<K: PartialEq> Cached<K> {
                 Some(&dest),
                 1.0,
                 // 1:1 when unscaled (identical to nearest-neighbour); smooth when a transform
-                // scales it.
-                D2D1_INTERPOLATION_MODE_LINEAR,
+                // scales it. A finer picture shrunk onto the screen: averaged, not skipped.
+                if dpi > screen_dpi {
+                    D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR
+                } else {
+                    D2D1_INTERPOLATION_MODE_LINEAR
+                },
                 None,
                 None,
             );

@@ -144,14 +144,11 @@ impl Dock {
         let (x, y, size) = self.slot_center(&g.app_id)?;
         // The menu opens above the tile's top edge. An icon is square, so that's centre − size
         // ÷ 2 — and it's under the mouse, so magnified: its menu sits a little above the bar.
-        // A widget is wider than tall (its "size" is its width) and never magnifies, so its
-        // menu goes where a hovered icon's would (user, 5.6: the same gap for both); from its
-        // "size" it would float a whole widget width above the dock.
+        // A widget is wider than tall (its "size" is its width), so from its "size" its menu
+        // would float a whole widget width above the dock (5.6). Its menu goes just above its
+        // top as drawn under the mouse: 4 px taller than an icon, magnified like one (6.7c).
         let top = match &g.widget {
-            Some(_) => {
-                let bottom = self.bar_origin().1 + ICON_TOP + ICON;
-                bottom - ICON * self.magnification.max(1.0)
-            }
+            Some(_) => self.widget_top(),
             None => y - size / 2.0,
         };
         let section = self.sections.get(g.section);
@@ -199,7 +196,8 @@ impl Dock {
                 windows: Vec::new(), // no windows = just the label
                 pixels: None,
                 x,
-                bottom: self.preview_bottom(),
+                // Above the widget, which stands taller than an icon (6.7c).
+                bottom: self.preview_bottom().min(self.widget_top() - 8.0),
             });
         }
         let g = self
@@ -226,6 +224,13 @@ impl Dock {
             x,
             bottom: self.preview_bottom(),
         })
+    }
+
+    /// A hovered widget's top edge (window coordinates): it stands `ICON + 4` above the icon
+    /// row's floor and magnifies about it (6.7c).
+    pub(super) fn widget_top(&self) -> f32 {
+        let floor = self.bar_origin().1 + ICON_TOP + ICON;
+        floor - (ICON + 4.0) * self.magnification.max(1.0)
     }
 
     /// Where a hover popup's bottom edge goes (window coordinates): icons grow upwards from

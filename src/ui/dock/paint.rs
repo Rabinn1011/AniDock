@@ -165,7 +165,8 @@ impl Dock {
                 let hover = group.hover.value();
                 if let Some(w) = &mut group.widget {
                     if let Some(fonts) = &self.widget_fonts {
-                        paint_widget(dc, &brush, fonts, w, hover, place, &at);
+                        let peak = self.magnification;
+                        paint_widget(dc, &brush, fonts, w, hover, place, peak, &at);
                     }
                     continue;
                 }
@@ -451,9 +452,10 @@ pub(super) fn search_font() -> Result<IDWriteTextFormat> {
     }
 }
 
-/// A widget tile: hover highlight (always — widgets don't magnify), then the widget itself in
-/// its rect. While its slot grows in or shrinks out, the widget is scaled to match (and pops a
-/// little, like an icon).
+/// A widget tile: hover highlight (magnification off), then the widget itself in its rect.
+/// While its slot grows in or shrinks out, the widget is scaled to match (and pops a little,
+/// like an icon); under the mouse it magnifies like an icon (6.7c), up to `peak`.
+#[allow(clippy::too_many_arguments)] // all of them are needed, none belong together
 pub(super) fn paint_widget(
     dc: &ID2D1DeviceContext,
     brush: &ID2D1SolidColorBrush,
@@ -461,11 +463,15 @@ pub(super) fn paint_widget(
     w: &mut WidgetTile,
     hover: f32,
     place: &Place,
+    peak: f32,
     at: &impl Fn(f32, f32, f32, f32) -> D2D_RECT_F,
 ) {
     use windows_numerics::Matrix3x2;
     let width = w.live.widget.width();
-    let scale = place.size / width * place.pop;
+    // The slot is `size` = width × presence × mag: presence (with the pop) scales about the
+    // centre, the magnification about the floor.
+    let mag = place.mag.max(1.0);
+    let scale = place.size / mag / width * place.pop;
     if scale < 0.01 {
         return;
     }
@@ -475,14 +481,19 @@ pub(super) fn paint_widget(
         (rect.left + rect.right) / 2.0,
         (rect.top + rect.bottom) / 2.0,
     );
+    let magnified = mag > 1.001;
     unsafe {
         let (sx, sy) = place.squash;
-        let scaled = scale < 0.999 || (sx, sy) != (1.0, 1.0);
+        let scaled = scale < 0.999 || magnified || (sx, sy) != (1.0, 1.0);
         if scaled {
-            // Growing in: about the rect's centre. Then squashed (6.4) about the icon row's
-            // bottom middle: it stands on the bar, like an icon.
+            // Growing in: about the rect's centre. Then magnified, and squashed (6.4), about
+            // the icon row's bottom middle: it stands on the bar, like an icon.
             let floor = rect.bottom - 4.0;
-            dc.SetTransform(&(scale_about(scale, scale, cx, cy) * scale_about(sx, sy, cx, floor)));
+            dc.SetTransform(
+                &(scale_about(scale, scale, cx, cy)
+                    * scale_about(mag, mag, cx, floor)
+                    * scale_about(sx, sy, cx, floor)),
+            );
         }
         if hover > 0.0 {
             brush.SetColor(&ink(HOVER.0, HOVER.1 * hover));
@@ -499,13 +510,20 @@ pub(super) fn paint_widget(
             dc.FillRoundedRectangle(&plate, brush);
         }
         // The widget's own drawing comes from its cache (6.0a): redrawn only when the widget
-        // was re-read, clicked, scrolled or re-configured, not on every animation frame.
+        // was re-read, clicked, scrolled or re-configured, not on every animation frame. At
+        // rest, the screen-sharp picture; magnified, the one drawn finer, for the peak size.
         let live = &w.live;
-        let drawn = w.cache.draw(dc, rect, live.revision(), |dc, rect| {
+        let paint = |dc: &ID2D1DeviceContext, rect| {
             let canvas = widgets::Canvas { dc, brush, fonts };
             live.widget.draw(&canvas, rect);
             Ok(())
-        });
+        };
+        let drawn = if magnified {
+            let key = (live.revision(), peak.to_bits());
+            w.big.draw_sharp_at(dc, rect, key, peak, paint)
+        } else {
+            w.cache.draw(dc, rect, live.revision(), paint)
+        };
         if let Err(e) = drawn {
             eprintln!("widget draw failed: {e}");
         }
