@@ -59,9 +59,13 @@ fill = 0.0
 # An ink edge around the bar: its thickness in pixels (0 = the look's thin edge) and colour.
 edge_width = 0
 edge = "#000000"
-# Screentone: halftone dots in the text colour, growing towards the bottom of the bar like a
-# printed gradient tone. How strong (0 = none, 1 = solid) and the distance between dots (px).
+# Screentone: halftone dots in the text colour over the lower half of the bar, growing towards
+# the bottom like a printed gradient tone. How strong (0 = none, 1 = solid) and the distance
+# between dots (px).
 tone = 0.0
 tone_spacing = 5
 # Cel shading: a hard-edged darker band over the lower part of the bar (0 = none, 1 = black).
 shade = 0.0
+# An outline around every app icon, in the text colour (light on a dark bar, dark on a light
+# one): its thickness in pixels (0 = none).
+icon_edge_width = 0

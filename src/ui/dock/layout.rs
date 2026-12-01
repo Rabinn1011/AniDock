@@ -333,10 +333,12 @@ impl Dock {
         let stretch = if squashing { Squash::MAX_STRETCH } else { 1.0 };
         // Tallest icon top above the bar's top edge (icons grow up from their bottom). A
         // widget stands 4 px taller than an icon above the floor, and magnifies too (6.7c).
+        // An icon's ink outline (6.8b) sticks out above it too.
+        let icon = ICON + theme::surface().icon_edge_width;
         let tall = if self.tiles.iter().any(|g| g.widget.is_some() && !g.hidden()) {
-            ICON + 4.0
+            icon.max(ICON + 4.0)
         } else {
-            ICON
+            icon
         };
         let rise = (tall * scale * pop * stretch + lift - (ICON_TOP + ICON)).max(0.0);
         D2D_RECT_F {

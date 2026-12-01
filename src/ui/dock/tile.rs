@@ -19,6 +19,8 @@ impl Tile {
             icon: None,
             pixels: None,
             icon_tried: false,
+            icon_edge: (0.0, 0),
+            icon_pad: 0.0,
             leaving: false,
             bounce: None,
             squash: Squash::default(),

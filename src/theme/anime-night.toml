@@ -31,6 +31,8 @@ preset = "anime"
 [surface]
 edge_width = 2.5
 edge = "#05040A"
-tone = 0.20
-tone_spacing = 5
+tone = 0.12
+tone_spacing = 7
 shade = 0.20
+# A light sticker-style outline (a dark one vanishes on the dark bar).
+icon_edge_width = 1.2

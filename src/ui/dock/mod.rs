@@ -207,6 +207,12 @@ struct Tile {
     pixels: Option<Pixels>,
     /// We tried loading the icon (so a missing icon isn't retried on every frame).
     icon_tried: bool,
+    /// The outline `icon` was made with (6.8b): (thickness in the icon's pixels, colour);
+    /// 0 thick = plain. A theme with another outline re-makes it from `pixels`.
+    icon_edge: (f32, u32),
+    /// How far the outline sticks out of the icon's square on each side, as a share of the
+    /// icon's width (`icon` is that much bigger; drawn that much bigger around its rect).
+    icon_pad: f32,
     /// An unpinned app whose last window closed: kept in the list while it shrinks away,
     /// not clickable, dropped by the next `update` once `presence` reaches 0.
     leaving: bool,

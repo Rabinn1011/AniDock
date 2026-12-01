@@ -218,10 +218,30 @@ impl Dock {
 impl Dock {
     /// Load the icons of apps that don't have theirs yet (once each: a missing icon isn't
     /// retried every frame).
+    ///
+    /// With an ink outline in the theme (6.8b), the uploaded picture is the outlined one (made
+    /// from `pixels` once, and again only when the theme's outline changes).
     pub(super) fn load_icons(&mut self, dc: &ID2D1DeviceContext, fetch_px: i32) {
-        let apps = self.tiles.iter_mut();
+        // The theme's icon outline, in the fetched icon's pixels (it's fetched bigger than
+        // drawn: the outline scales with it), in the ink colour: light on a dark bar, dark on
+        // a light one — so it's re-made when the content colour flips (6.2b).
+        let s = theme::surface();
+        let edge = (
+            s.icon_edge_width * fetch_px as f32 / ICON,
+            theme::rgb(Role::Ink),
+        );
+        let edge = if edge.0 > 0.0 { edge } else { (0.0, 0) };
         let has_icon = |g: &Tile| g.widget.is_none() && g.folder.is_none() && !g.drop_slot;
-        for group in apps.filter(|g| has_icon(g) && !g.icon_tried) {
+        for group in self.tiles.iter_mut().filter(|g| has_icon(g)) {
+            if group.icon_tried {
+                if group.icon_edge != edge
+                    && let Some(px) = &group.pixels
+                {
+                    (group.icon, group.icon_pad) = icon_bitmap(dc, px, edge);
+                    group.icon_edge = edge;
+                }
+                continue;
+            }
             group.icon_tried = true;
             let shortcut = group.pin.as_ref().and_then(Pin::shortcut_path);
             let shortcut = shortcut.as_deref().and_then(|p| p.to_str()).unwrap_or("");
@@ -232,7 +252,10 @@ impl Dock {
                 window: group.windows.first().copied(),
             };
             let pixels = icons::load(&source, fetch_px);
-            group.icon = pixels.as_ref().and_then(|px| upload(dc, px).ok());
+            if let Some(px) = &pixels {
+                (group.icon, group.icon_pad) = icon_bitmap(dc, px, edge);
+            }
+            group.icon_edge = edge;
             group.pixels = pixels;
         }
     }
@@ -597,10 +620,18 @@ pub(super) fn draw_icon(
     rect: &D2D_RECT_F,
 ) {
     unsafe {
+        // An outlined icon (6.8b) is bigger than its square: its outline goes around the rect.
+        let grow = (rect.right - rect.left) * group.icon_pad;
+        let outlined = D2D_RECT_F {
+            left: rect.left - grow,
+            top: rect.top - grow,
+            right: rect.right + grow,
+            bottom: rect.bottom + grow,
+        };
         match &group.icon {
             Some(bitmap) => dc.DrawBitmap(
                 bitmap,
-                Some(rect),
+                Some(&outlined),
                 1.0,
                 // Made for shrinking bitmaps (icons are fetched at 2x): as smooth as
                 // high-quality cubic here, at a quarter of the GPU-flush cost (measured in 2.2).
@@ -714,6 +745,22 @@ pub(super) fn draw_folder(
 }
 
 /// Copy icon pixels into a GPU bitmap.
+/// An icon's GPU picture: plain, or with the ink outline `edge` = (thickness in its pixels,
+/// colour) around it (6.8b) — then also how far that sticks out on each side, as a share of
+/// the icon's width.
+fn icon_bitmap(
+    dc: &ID2D1DeviceContext,
+    px: &icons::Pixels,
+    edge: (f32, u32),
+) -> (Option<ID2D1Bitmap1>, f32) {
+    if edge.0 <= 0.0 {
+        return (upload(dc, px).ok(), 0.0);
+    }
+    let (outlined, pad) = crate::render::outline::outlined(px, edge.0, edge.1);
+    let share = pad as f32 / px.width.max(1) as f32;
+    (upload(dc, &outlined).ok(), share)
+}
+
 pub(super) fn upload(dc: &ID2D1DeviceContext, px: &icons::Pixels) -> Result<ID2D1Bitmap1> {
     let props = D2D1_BITMAP_PROPERTIES1 {
         pixelFormat: D2D1_PIXEL_FORMAT {

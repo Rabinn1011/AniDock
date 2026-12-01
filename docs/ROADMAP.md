@@ -168,7 +168,8 @@ Repo stays **private** until this milestone is done.
   two switchable built-in themes (Anime Night, Anime Paper), ink outlines on app icons, hover glint.
   - ✅ 6.8a Both themes + the manga surface on the bar and both islands: ink edge, screentone, cel shade, least fill
     (theme `[surface]`, tunable live)
-  - ☐ 6.8b Ink outlines around app icons (drawn once per icon)
+  - ✅ 6.8b Outlines around app icons in the text colour (drawn once per icon). Also (user, after 6.8a: dots made
+    widget text hard to read): dots fainter and sparser, lower half of the bar only
   - ☐ 6.8c Hover glint (anime level)
 - ☐ 6.9 Optional SFX sounds (off by default)
 - Budget check: —
@@ -1028,3 +1029,11 @@ Repo stays **private** until this milestone is done.
   anime-paper (cream fill 0.96, black ink, grey dots). Cost, KIRADOCK_PROFILE=spin (frames non-stop, same exe,
   4 alternating rounds): default 1.94–2.06%, anime-night 1.90–2.24% of all cores (~+0.07%); idle unchanged.
   213 tests.
+- 2026-12-01 — 6.8b done (`render/outline.rs`): theme `[surface] icon_edge_width`; each icon's outlined picture is made
+  on the CPU from its kept pixels (dilate the alpha by the width with a one-pixel soft rim, ink behind, icon over it,
+  premultiplied), uploaded instead of the plain one and drawn that much bigger around its square; re-made only when
+  the outline's width or colour changes. Colour = the ink (text) colour, not a theme colour: a black outline vanished
+  on Night's dark bar, a light one would vanish over a white window — the ink flips with the backdrop (6.2b), so the
+  outline is light on Night, dark on Paper and on Night-over-white (checked live). Region height includes it. No
+  per-frame cost (same one bitmap per icon). Dots (user: "trippy" behind small widget text): tone only below half the
+  bar's height, Night 0.20 → 0.12 at 5 → 7 px, Paper 0.28 → 0.16 at 4 → 6 px. 215 tests.

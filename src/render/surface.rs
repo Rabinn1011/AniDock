@@ -4,8 +4,8 @@
 //!
 //!   fill    the fill covers at least this much of the backdrop (a paper bar stays paper over
 //!           Acrylic's blur)
-//!   tone    screentone: halftone dots in the ink colour, small at the top and growing towards
-//!           the bottom, like a printed gradient tone
+//!   tone    screentone: halftone dots in the ink colour over the lower half, growing towards
+//!           the bottom, like a printed gradient tone (the top half stays clean for text)
 //!   shade   cel shading: a hard-edged darker band over the lower part
 //!   edge    a thick ink edge instead of the look's thin one
 //!
@@ -30,8 +30,11 @@ use crate::theme::{self, Role};
 const SHADE_FROM: f32 = 0.62;
 /// Screentone dots: the biggest radius (at the bottom) is this share of the spacing...
 const DOT_MAX: f32 = 0.36;
-/// ...and at the top they're this share of that (a gradient tone, not a flat one).
-const DOT_TOP: f32 = 0.18;
+/// ...and where they start this share of that (a gradient tone, not a flat one).
+const DOT_TOP: f32 = 0.25;
+/// Dots only from here down (share of the bar's height): the top half, where widget text and
+/// most of the icons are, stays clean (user, 6.8a: dots behind small text read "trippy").
+const TONE_FROM: f32 = 0.5;
 
 /// What a screentone strip was made for: (theme stamp, DPI, bar height).
 type ToneKey = (u32, f32, f32);
@@ -148,7 +151,10 @@ fn make_tone(dc: &ID2D1DeviceContext, dpi: f32, height: f32) -> Result<ID2D1Bitm
         let rows = (height / spacing).ceil() as i32;
         for row in 0..=rows {
             let y = row as f32 * spacing + spacing / 2.0;
-            let t = (y / height).clamp(0.0, 1.0);
+            let t = ((y / height - TONE_FROM) / (1.0 - TONE_FROM)).min(1.0);
+            if t <= 0.0 {
+                continue;
+            }
             let r = spacing * DOT_MAX * (DOT_TOP + (1.0 - DOT_TOP) * t);
             // Odd rows sit on the strip's edges (half a dot each side, joined by the repeat).
             let xs: &[f32] = if row % 2 == 0 {

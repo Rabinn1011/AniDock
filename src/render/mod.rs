@@ -22,6 +22,7 @@
 pub mod cache;
 pub mod ink;
 pub mod look;
+pub mod outline;
 pub mod surface;
 
 use std::cell::Cell;

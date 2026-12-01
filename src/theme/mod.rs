@@ -84,6 +84,7 @@ pub struct Surface {
     pub tone: f32,
     pub tone_spacing: f32,
     pub shade: f32,
+    pub icon_edge_width: f32,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -186,6 +187,8 @@ const MAX_BAR_RADIUS: f32 = 24.0;
 const MAX_TILE_RADIUS: f32 = 12.0;
 /// The ink edge: thicker would eat into the icons' room (6.8).
 const MAX_EDGE: f32 = 6.0;
+/// The icons' ink outline: thicker swallows small icons.
+const MAX_ICON_EDGE: f32 = 3.0;
 /// Screentone dot spacing: finer is mush on screen, coarser isn't a tone any more.
 const MIN_TONE_SPACING: f32 = 3.0;
 const MAX_TONE_SPACING: f32 = 12.0;
@@ -224,6 +227,8 @@ pub struct SurfaceStyle {
     pub tone_spacing: f32,
     /// Cel shade band strength 0..1.
     pub shade: f32,
+    /// Outline around app icons (6.8b), in the ink colour: thickness (logical px; 0 = none).
+    pub icon_edge_width: f32,
 }
 
 impl Palette {
@@ -261,6 +266,7 @@ impl Palette {
                     tone: within(s.tone, 0.0, 1.0),
                     tone_spacing: within(s.tone_spacing, MIN_TONE_SPACING, MAX_TONE_SPACING),
                     shade: within(s.shade, 0.0, 1.0),
+                    icon_edge_width: within(s.icon_edge_width, 0.0, MAX_ICON_EDGE),
                 }
             },
         }
