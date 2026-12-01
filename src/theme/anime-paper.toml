@@ -38,3 +38,5 @@ tone = 0.16
 tone_spacing = 6
 shade = 0.10
 icon_edge_width = 1.5
+# Plates behind icons and widgets: lighter than on a dark bar (grey blocks otherwise).
+plate = 0.08

@@ -164,13 +164,15 @@ Repo stays **private** until this milestone is done.
   (my pick, user OK'd "the dock comes first"): the dock never moves for it; it folds into its folder first.
 - ✅ 6.7c Widgets magnify on hover like icons (user, 2026-12-01; they kept their size since 4.2): grow from the floor,
   stay sharp (a second picture drawn at the peak size, shrunk smoothly), menu and label just above them.
-- ◐ 6.8 Anime theme: ink outlines, screentone dock surface, wire up effect map (Scope §8). User picks (2026-12-01):
+- ✅ 6.8 Anime theme: ink outlines, screentone dock surface, wire up effect map (Scope §8). User picks (2026-12-01):
   two switchable built-in themes (Anime Night, Anime Paper), ink outlines on app icons, hover glint.
   - ✅ 6.8a Both themes + the manga surface on the bar and both islands: ink edge, screentone, cel shade, least fill
     (theme `[surface]`, tunable live)
   - ✅ 6.8b Outlines around app icons in the text colour (drawn once per icon). Also (user, after 6.8a: dots made
     widget text hard to read): dots fainter and sparser, lower half of the bar only
-  - ☐ 6.8c Hover glint (anime level)
+  - ✗ 6.8c Hover glint — dropped (user, 2026-12-01: "no need for hover glints")
+  - ✅ 6.8d Tile plates (user, from a reference screenshot): a rounded plate a shade darker than the bar behind every
+    app icon and widget — on in all three built-in themes (Paper lighter)
 - ☐ 6.9 Optional SFX sounds (off by default)
 - Budget check: —
 
@@ -1037,3 +1039,10 @@ Repo stays **private** until this milestone is done.
   outline is light on Night, dark on Paper and on Night-over-white (checked live). Region height includes it. No
   per-frame cost (same one bitmap per icon). Dots (user: "trippy" behind small widget text): tone only below half the
   bar's height, Night 0.20 → 0.12 at 5 → 7 px, Paper 0.28 → 0.16 at 4 → 6 px. 215 tests.
+- 2026-12-01 — 6.8d done: theme `[surface] plate` (darkness; Default and Night 0.25, Paper 0.08 — grey blocks on cream
+  otherwise): a rounded plate (tile radius + 2) 5 px around each icon, magnified and squashed with it; around each
+  widget's box. First version drew the plates as rounded rectangles every frame: spin A/B (same exe, plates off vs on,
+  4 rounds) +0.4–0.7% of all cores while animating. Now the icons' plate is one picture drawn at the magnification's
+  peak size (corners and edge scaled, so pasted at rest it matches) and pasted under each icon, and a widget's plate
+  is drawn into its cached picture: +~0.1% (noise level). Hover highlight on a plated widget goes over the plate.
+  Region height includes the plate. Start stays bare (like the reference's), Search has its pill. 215 tests.

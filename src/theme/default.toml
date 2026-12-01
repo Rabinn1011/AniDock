@@ -69,3 +69,6 @@ shade = 0.0
 # An outline around every app icon, in the text colour (light on a dark bar, dark on a light
 # one): its thickness in pixels (0 = none).
 icon_edge_width = 0
+# A plate behind every app icon and widget: a rounded square a shade darker than the bar,
+# with a faint edge. How dark (0 = no plates, 1 = black).
+plate = 0.25

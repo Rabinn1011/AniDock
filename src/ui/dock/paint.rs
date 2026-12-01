@@ -113,6 +113,10 @@ impl Dock {
                 dc.FillRoundedRectangle(&line, &brush);
             }
 
+            // The icons' plate picture (6.8d), if the theme has plates. (Before `lifted`
+            // below borrows the drag state: this needs all of `self`.)
+            let plate = self.plate_picture(dc);
+
             // The lifted icon is drawn by the drag window; its slot stays empty (the gap).
             let lifted = match (&self.drag, &self.drag_icon) {
                 (Some(drag), _) => Some(drag.app_id.as_str()),
@@ -140,6 +144,20 @@ impl Dock {
                         paint_widget(dc, &brush, fonts, w, hover, place, peak, &at);
                     }
                     continue;
+                }
+                // Its plate (6.8d): magnified and squashed with the icon. (Not a drop slot's: it
+                // has its own dashed box.)
+                if let Some(plate) = plate.as_ref().filter(|_| !group.drop_slot) {
+                    let (l, t, r, b) = place.squashed();
+                    let (px, py) = (PLATE_PAD * (r - l) / ICON, PLATE_PAD * (b - t) / ICON);
+                    dc.DrawBitmap(
+                        plate,
+                        Some(&at(l - px, t - py, r + px, b + py)),
+                        1.0,
+                        D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR,
+                        None,
+                        None,
+                    );
                 }
                 if hover > 0.0 && highlight {
                     brush.SetColor(&ink(HOVER.0, HOVER.1 * hover));
@@ -489,7 +507,13 @@ pub(super) fn paint_widget(
                     * scale_about(sx, sy, cx, floor)),
             );
         }
-        if hover > 0.0 {
+        // Without plates (6.8d) the hover highlight goes under the widget; with them, over
+        // the plate (a faint veil), since the plate is part of the cached picture below.
+        let plated = theme::surface().plate > 0.0;
+        let highlight = |dc: &ID2D1DeviceContext| {
+            if hover <= 0.0 {
+                return;
+            }
             brush.SetColor(&ink(HOVER.0, HOVER.1 * hover));
             let plate = D2D1_ROUNDED_RECT {
                 rect: D2D_RECT_F {
@@ -502,24 +526,51 @@ pub(super) fn paint_widget(
                 radiusY: theme::tile_radius(),
             };
             dc.FillRoundedRectangle(&plate, brush);
+        };
+        if !plated {
+            highlight(dc);
         }
         // The widget's own drawing comes from its cache (6.0a): redrawn only when the widget
         // was re-read, clicked, scrolled or re-configured, not on every animation frame. At
         // rest, the screen-sharp picture; magnified, the one drawn finer, for the peak size.
+        // Its plate (as high as an icon's: the widget's box plus a little) is in it too.
+        let (gx, gy) = if plated {
+            (PLATE_PAD - 1.0, 1.0)
+        } else {
+            (0.0, 0.0)
+        };
+        let outer = D2D_RECT_F {
+            left: rect.left - gx,
+            top: rect.top - gy,
+            right: rect.right + gx,
+            bottom: rect.bottom + gy,
+        };
         let live = &w.live;
-        let paint = |dc: &ID2D1DeviceContext, rect| {
+        let paint = |dc: &ID2D1DeviceContext, r: D2D_RECT_F| {
+            if plated {
+                paint_plate(dc, brush, r);
+            }
+            let inner = D2D_RECT_F {
+                left: r.left + gx,
+                top: r.top + gy,
+                right: r.right - gx,
+                bottom: r.bottom - gy,
+            };
             let canvas = widgets::Canvas { dc, brush, fonts };
-            live.widget.draw(&canvas, rect);
+            live.widget.draw(&canvas, inner);
             Ok(())
         };
         let drawn = if magnified {
             let key = (live.revision(), peak.to_bits());
-            w.big.draw_sharp_at(dc, rect, key, peak, paint)
+            w.big.draw_sharp_at(dc, outer, key, peak, paint)
         } else {
-            w.cache.draw(dc, rect, live.revision(), paint)
+            w.cache.draw(dc, outer, live.revision(), paint)
         };
         if let Err(e) = drawn {
             eprintln!("widget draw failed: {e}");
+        }
+        if plated {
+            highlight(dc);
         }
         if scaled {
             dc.SetTransform(&Matrix3x2::identity());
@@ -687,6 +738,76 @@ pub(super) fn draw_drop_slot(
 
 /// A collapsed section's folder (4.3) in `rect`: a frosted rounded square with its first four
 /// tiles in a 2×2 grid, like a phone's app folder.
+impl Dock {
+    /// The icons' plate picture (6.8d): a plate for an icon at the magnification's peak size,
+    /// drawn once (again on a theme / content-colour / DPI / magnification change) and pasted
+    /// smaller under every icon. `None` when the theme has no plates.
+    fn plate_picture(&mut self, dc: &ID2D1DeviceContext) -> Option<ID2D1Bitmap1> {
+        if theme::surface().plate <= 0.0 {
+            return None;
+        }
+        let (mut dpi, mut _y) = (96.0, 96.0);
+        unsafe { dc.GetDpi(&mut dpi, &mut _y) };
+        let peak = self.magnification.max(1.0);
+        let key = (theme::stamp(), dpi, peak.to_bits());
+        if let Some((k, bitmap)) = &self.plate
+            && *k == key
+        {
+            return Some(bitmap.clone());
+        }
+        let side = (ICON + 2.0 * PLATE_PAD) * peak; // logical px
+        let px = (side * dpi / 96.0).ceil() as u32;
+        let bitmap = crate::render::cache::target_bitmap(dc, (px, px), dpi).ok()?;
+        let drawn = crate::render::cache::paint_into(dc, &bitmap, |dc| unsafe {
+            let brush = dc.CreateSolidColorBrush(&ink(Role::Ink, 1.0), None)?;
+            let rect = D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: side,
+                bottom: side,
+            };
+            // Corners and edge scaled with it: pasted at 1/peak the size (at rest) they're
+            // the same as a plate drawn at that size.
+            draw_plate(dc, &brush, rect, peak);
+            Ok(())
+        });
+        drawn.inspect_err(|e| eprintln!("plate: {e}")).ok()?;
+        self.plate = Some((key, bitmap.clone()));
+        Some(bitmap)
+    }
+}
+
+/// A tile's plate (6.8d, theme `[surface] plate`): a rounded square a shade darker than the
+/// bar with a faint light edge. Nothing when the theme has none.
+fn paint_plate(dc: &ID2D1DeviceContext, brush: &ID2D1SolidColorBrush, rect: D2D_RECT_F) {
+    draw_plate(dc, brush, rect, 1.0);
+}
+
+/// `paint_plate` with its corners and edge `scale` times as big.
+fn draw_plate(dc: &ID2D1DeviceContext, brush: &ID2D1SolidColorBrush, rect: D2D_RECT_F, scale: f32) {
+    let strength = theme::surface().plate;
+    if strength <= 0.0 {
+        return;
+    }
+    let radius = ((theme::tile_radius() + 2.0) * scale).min((rect.bottom - rect.top) / 2.0);
+    let plate = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: rect.left + 0.5,
+            top: rect.top + 0.5,
+            right: rect.right - 0.5,
+            bottom: rect.bottom - 0.5,
+        },
+        radiusX: radius,
+        radiusY: radius,
+    };
+    unsafe {
+        brush.SetColor(&crate::render::rgba(0x000000, strength));
+        dc.FillRoundedRectangle(&plate, brush);
+        brush.SetColor(&ink(Role::Ink, 0.35 * strength));
+        dc.DrawRoundedRectangle(&plate, brush, scale, None);
+    }
+}
+
 pub(super) fn draw_folder(
     dc: &ID2D1DeviceContext,
     brush: &ID2D1SolidColorBrush,

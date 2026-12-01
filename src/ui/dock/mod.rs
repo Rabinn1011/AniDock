@@ -114,6 +114,9 @@ const PILL_RUNNING_WIDTH: f32 = 6.0;
 const PILL_FOCUSED_WIDTH: f32 = 16.0;
 /// Hover highlight extends this far around the icon.
 pub(crate) const HOVER_PAD: f32 = 6.0;
+/// A tile's plate (6.8d) extends this far around an icon (at its unmagnified size; it grows
+/// with it): 34 px plates in 38 px slots.
+const PLATE_PAD: f32 = 5.0;
 /// Between sections (4.1): this much extra room, with a thin line in the middle of the gap
 /// (so the line has a full icon spacing on each side), `DIVIDER_HEIGHT` tall.
 const DIVIDER: f32 = SPACING;
@@ -463,6 +466,10 @@ pub struct Dock {
     search_rev: u32,
     /// The Search pill's magnifier and label / typed text, drawn once per change (6.0a).
     search_cache: Cached<u32>,
+    /// The icons' plate (6.8d), drawn once at the magnification's peak size and pasted under
+    /// every icon (drawing ~30 rounded rectangles a frame cost ~0.5% CPU while animating), and
+    /// what it was drawn for: (theme stamp, DPI, peak magnification).
+    plate: Option<((u32, f32, u32), ID2D1Bitmap1)>,
     /// The widgets' shared fonts (made on first paint, like `search_font`).
     widget_fonts: Option<widgets::Fonts>,
     /// Bar width at rest (logical px): follows the icons' presence, so it animates with them.
@@ -557,6 +564,7 @@ impl Default for Dock {
             search_text: String::new(),
             search_rev: 0,
             search_cache: Cached::default(),
+            plate: None,
             widget_fonts: None,
             rest_width: SIDE_PAD * 2.0 + ICON,
             started: false,

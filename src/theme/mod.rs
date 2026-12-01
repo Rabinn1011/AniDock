@@ -85,6 +85,7 @@ pub struct Surface {
     pub tone_spacing: f32,
     pub shade: f32,
     pub icon_edge_width: f32,
+    pub plate: f32,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -229,6 +230,8 @@ pub struct SurfaceStyle {
     pub shade: f32,
     /// Outline around app icons (6.8b), in the ink colour: thickness (logical px; 0 = none).
     pub icon_edge_width: f32,
+    /// Plates behind icons and widgets (6.8d): how dark, 0..1 (0 = none).
+    pub plate: f32,
 }
 
 impl Palette {
@@ -267,6 +270,7 @@ impl Palette {
                     tone_spacing: within(s.tone_spacing, MIN_TONE_SPACING, MAX_TONE_SPACING),
                     shade: within(s.shade, 0.0, 1.0),
                     icon_edge_width: within(s.icon_edge_width, 0.0, MAX_ICON_EDGE),
+                    plate: within(s.plate, 0.0, 1.0),
                 }
             },
         }

@@ -333,10 +333,14 @@ impl Dock {
         let stretch = if squashing { Squash::MAX_STRETCH } else { 1.0 };
         // Tallest icon top above the bar's top edge (icons grow up from their bottom). A
         // widget stands 4 px taller than an icon above the floor, and magnifies too (6.7c).
-        // An icon's ink outline (6.8b) sticks out above it too.
-        let icon = ICON + theme::surface().icon_edge_width;
+        // An icon's ink outline (6.8b) or its plate (6.8d) sticks out above it too; a widget's
+        // plate 1 px above its box.
+        let s = theme::surface();
+        let plate = if s.plate > 0.0 { PLATE_PAD } else { 0.0 };
+        let icon = ICON + s.icon_edge_width.max(plate);
+        let widget = ICON + 4.0 + plate.min(1.0);
         let tall = if self.tiles.iter().any(|g| g.widget.is_some() && !g.hidden()) {
-            icon.max(ICON + 4.0)
+            icon.max(widget)
         } else {
             icon
         };

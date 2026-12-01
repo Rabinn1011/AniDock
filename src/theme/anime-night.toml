@@ -36,3 +36,5 @@ tone_spacing = 7
 shade = 0.20
 # A light sticker-style outline (a dark one vanishes on the dark bar).
 icon_edge_width = 1.2
+# Plates behind icons and widgets.
+plate = 0.25
