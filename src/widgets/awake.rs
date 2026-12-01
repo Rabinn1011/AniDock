@@ -50,6 +50,9 @@ fn set_awake(on: bool) {
 pub struct Awake {
     /// What's drawn.
     shown: bool,
+    /// This cup is in the dock: the dock has updated it at least once. Throwaway copies made
+    /// only to measure the width (the "Add widget" menu, `widgets::new_width`) never are.
+    in_dock: bool,
 }
 
 impl Widget for Awake {
@@ -59,6 +62,7 @@ impl Widget for Awake {
     }
 
     fn update(&mut self) -> bool {
+        self.in_dock = true;
         let now = AWAKE.load(Ordering::SeqCst);
         std::mem::replace(&mut self.shown, now) != now
     }
@@ -88,9 +92,11 @@ impl Widget for Awake {
 
 impl Drop for Awake {
     /// Removing the cup from the dock turns keep-awake off — otherwise it would stay on with
-    /// nothing showing it.
+    /// nothing showing it. Only a cup that was in the dock: every right-click menu measures a
+    /// throwaway cup for "Add widget", and dropping that one switched keep-awake off (user,
+    /// 2026-12-01: "right-click on the dock and it's disabled").
     fn drop(&mut self) {
-        if AWAKE.load(Ordering::SeqCst) {
+        if self.in_dock && AWAKE.load(Ordering::SeqCst) {
             set_awake(false);
         }
     }
@@ -107,6 +113,14 @@ fn label(on: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_throwaway_cup_leaves_keep_awake_alone() {
+        AWAKE.store(true, Ordering::SeqCst); // (no Windows call: just the flag)
+        drop(Awake::default()); // as `new_width` does when a menu opens
+        assert!(AWAKE.load(Ordering::SeqCst));
+        AWAKE.store(false, Ordering::SeqCst);
+    }
 
     #[test]
     fn hover_says_whether_it_is_on() {

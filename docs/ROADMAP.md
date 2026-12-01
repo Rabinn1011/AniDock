@@ -1092,3 +1092,6 @@ Repo stays **private** until this milestone is done.
   the screen's bottom, the dock/island get a surface that much shorter. Settings: Dock mode + Dock size slider. Budget
   (release, same exe, 20 s idle): Reserve 0.052% CPU / 17.4 MB, Dodge away 0.026% / 18.1 MB, Auto-hide away 0.030% /
   18.4 MB (widgets pause while away); 6 reveal/hide cycles in 18 s 0.116%, peak 19.0 MB. Exe 1.76 MB. 219 tests.
+- 2026-12-01 — Fix (user): right-clicking the dock turned Keep awake off. Every right-click menu measures a throwaway widget of
+  each kind for "Add widget" (`widgets::new_width`), and dropping the throwaway cup ran its "removed from the dock → off"
+  code. Now only a cup the dock has updated (`in_dock`) does that. Found with a temporary backtrace in `set_awake`.
