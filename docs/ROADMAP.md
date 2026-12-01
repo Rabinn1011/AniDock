@@ -197,9 +197,10 @@ Repo stays **private** until this milestone is done.
 - ✅ 7.1c Hidden-dock extras (user, 2026-12-01): an app's attention flash peeks the hidden dock; a hotkey shows it
 - ✅ 7.2 General: position, size, auto-hide, taskbar hide mode, start with Windows (position = top edge, stays 8.3)
 - ☐ 7.3 Sections & widgets editor (drag & drop) (user, 4.2): create / rename / delete / reorder your own
-  sections; put widgets anywhere — any section, any position, including the very left of the dock
-  (before Start + Search, which today are fixed first: make them movable tiles too, or allow a section
-  in front of them)
+  sections; put widgets anywhere — any section, any position. Decided 2026-12-01: deleting a section moves its items
+  to the neighbouring section; Start + Search stay fixed (user: not needed, the left island covers "before Start").
+  OPEN: page layout — "section cards" (one card per section, item chips, drag between cards) vs "mini dock +
+  details" (a scaled dock to drag on, options below). User wants to SEE both as visual mockups before choosing.
 - ☐ 7.3b "Pin apps" page (user, 4.1): installed apps (Start menu) with a pin toggle + section picker —
   pin apps without opening them first
 - ☐ 7.4 Theme picker + live preview; effect intensity slider; Appearance (look + looks per state, now only in the menu)
