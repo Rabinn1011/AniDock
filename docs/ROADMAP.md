@@ -185,7 +185,12 @@ Repo stays **private** until this milestone is done.
   reservation follows. Left over: the driver's ~0.5 s (the WARP-first option, declined for now)
 
 ## Phase 7 — Settings window
-- ☐ 7.1 Decide: WebView2 (`wry`) vs native for the on-demand settings process
+- ✅ 7.1 Decide: WebView2 (`wry`) vs native for the on-demand settings process → **WebView2** (user, 2026-12-01),
+  in its own `kiradock-settings.exe` that exits when closed; RAM as low as WebView2 allows (plain HTML, no framework)
+- ☐ 7.1b Dock modes (user, 2026-12-01): **Reserve space** (today) / **Dodge windows** (no reserved strip: maximized
+  windows fill the screen, the dock slides away while a window covers it and comes back as an overlay when the
+  mouse rests on the bottom edge ~250 ms) / **Auto-hide** (always hidden until hovered). Attention flashes peek
+  it; a hotkey shows it; fullscreen apps still hide it with no reveal. Hidden = nothing drawn.
 - ☐ 7.2 General: position, size, auto-hide, taskbar hide mode, start with Windows
 - ☐ 7.3 Sections & widgets editor (drag & drop) (user, 4.2): create / rename / delete / reorder your own
   sections; put widgets anywhere — any section, any position, including the very left of the dock
@@ -1062,3 +1067,11 @@ Repo stays **private** until this milestone is done.
   over, edge guard in auto-hide mode, relayout = reserve the same strip). Window rect logged every 3 ms through a
   start: never moves; Explorer flips its taskbar on/off a few times for ~0.4 s while switching (under the dock), ends
   hidden; taskbar back on exit. 215 tests.
+- 2026-12-01 — 7.1 done (`settings/`, a second crate in a Cargo workspace → `kiradock-settings.exe`, 0.72 MB): WebView2 via
+  wry in a plain Win32 window, page = one HTML file built into the exe; Kiradock menu → Settings… (a second start
+  brings the open window forward). General page: magnification slider (live, ≤ every 100 ms) + hover trail switch.
+  Edits only the changed `[dock]` key via `toml_edit` (comments, sections kept), re-reads before each change, writes
+  temp-then-rename so the dock never reads half a file; the dock's live reload applies it. RAM of all its processes:
+  wry defaults 67 MB → 44.8 MB (no background networking/sync, `--disable-gpu`, `--in-process-gpu`,
+  NetworkServiceInProcess2). Software drawing can't do a transparent page, so no Mica (+15 MB) — solid Win11 colours
+  (user OK'd). Everything exits < 1 s after closing. Dock exe unchanged (1.73 MB, no wry). 217 tests.

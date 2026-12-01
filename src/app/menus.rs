@@ -17,6 +17,8 @@ pub(super) const CMD_EXIT: u32 = 100;
 pub(super) const CMD_BOOT: u32 = 101;
 /// Theme → Open themes folder (6.1).
 pub(super) const CMD_THEMES_FOLDER: u32 = 102;
+/// Settings… → the settings window (7.1).
+pub(super) const CMD_SETTINGS: u32 = 103;
 /// Theme → theme number i of `theme::names()` (6.1).
 pub(super) const CMD_THEME: u32 = 600;
 /// At most this many themes in the menu.
@@ -36,6 +38,8 @@ pub(super) const CMD_STATE_LOOK: u32 = 300;
 /// icon, the bar's empty ends, and as a submenu of every icon's menu.
 pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
     let mut m = menu::Menu::new()?;
+    m.item(CMD_SETTINGS, "Settings…");
+    m.separator();
     // Appearance: the desktop's look is the base; every state can have its own (3.7b).
     let mut appearance = menu::Menu::new()?;
     let desktop = menu::Menu::new()?;
@@ -105,6 +109,7 @@ fn theme_label(name: &str) -> String {
 /// callers (they must stop touching the dock afterwards).
 pub(super) fn kiradock_command(picked: Option<u32>) {
     match picked {
+        Some(CMD_SETTINGS) => open_settings(),
         Some(CMD_BOOT) => autostart::set(!autostart::enabled()),
         Some(CMD_THEMES_FOLDER) => {
             crate::theme::write_example(); // (back, if it was deleted)
@@ -149,6 +154,22 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
             request_frame();
         }
         _ => {}
+    }
+}
+
+/// The settings window (7.1): its own program next to ours, which runs only while it's open (the
+/// browser engine it uses never loads into the dock). If it's already open it comes to the front.
+fn open_settings() {
+    let Some(exe) = std::env::current_exe()
+        .ok()
+        .map(|me| me.with_file_name("kiradock-settings.exe"))
+    else {
+        return;
+    };
+    if exe.exists() {
+        winops::launch(&exe.to_string_lossy(), "");
+    } else {
+        eprintln!("settings: {} is missing", exe.display());
     }
 }
 

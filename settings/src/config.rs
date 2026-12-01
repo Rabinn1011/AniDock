@@ -1,0 +1,122 @@
+//! Reading and changing `%APPDATA%\Kiradock\config.toml` from the settings window.
+//!
+//! The dock owns the file's format (see the dock's `src/config`). This side only touches the
+//! keys a page lets you change, through `toml_edit`, which keeps everything else exactly as
+//! written: the sections and pins, the header comments, keys from a newer version. Every change
+//! reads the file fresh first, so whatever the dock saved meanwhile (a drag, a menu pick) stays.
+//!
+//! The dock notices the save on its own (it watches the folder, 4.5) and applies it live.
+
+use std::path::PathBuf;
+
+use toml_edit::{DocumentMut, value};
+
+/// `%APPDATA%\Kiradock\config.toml` (the same place the dock reads).
+fn path() -> Option<PathBuf> {
+    Some(
+        PathBuf::from(std::env::var_os("APPDATA")?)
+            .join("Kiradock")
+            .join("config.toml"),
+    )
+}
+
+/// The file as an editable document. A missing file is an empty one (the dock fills in
+/// defaults); a file with an error is refused, so we never overwrite a half-edited file.
+fn read() -> Result<DocumentMut, String> {
+    let path = path().ok_or("APPDATA isn't set")?;
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("Couldn't read config.toml: {e}")),
+    };
+    text.parse::<DocumentMut>()
+        .map_err(|e| format!("config.toml has an error, so nothing was saved: {}", e.message()))
+}
+
+/// Write the document back. To a temporary file first, then renamed over the real one: the
+/// dock may read the file the instant it changes, and must never see it half-written.
+fn write(doc: &DocumentMut) -> Result<(), String> {
+    let path = path().ok_or("APPDATA isn't set")?;
+    let temp = path.with_extension("toml.saving");
+    let save = || -> std::io::Result<()> {
+        std::fs::create_dir_all(path.parent().unwrap_or(&path))?;
+        std::fs::write(&temp, doc.to_string())?;
+        // On Windows `rename` replaces an existing file in one step (MoveFileEx).
+        std::fs::rename(&temp, &path)
+    };
+    save().map_err(|e| format!("Couldn't save config.toml: {e}"))
+}
+
+/// The `[dock]` values the page shows, read once when the window opens.
+pub struct Dock {
+    pub magnification: f64,
+    pub hover_trail: bool,
+}
+
+impl Dock {
+    /// Current values; the dock's defaults for anything left out (or unreadable).
+    pub fn load() -> Self {
+        let doc = read().unwrap_or_default();
+        let dock = doc.get("dock");
+        let get = |key: &str| dock.and_then(|d| d.get(key));
+        Self {
+            magnification: get("magnification")
+                // `1` and `1.5` are both fine in the file: an integer or a float.
+                .and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64)))
+                .unwrap_or(1.75),
+            hover_trail: get("hover_trail").and_then(|v| v.as_bool()).unwrap_or(true),
+        }
+    }
+}
+
+/// Change one `[dock]` setting, by the name the page uses. Only known keys with sensible values
+/// get through: the page is ours, but the file is the user's.
+pub fn set(key: &str, text: &str) -> Result<(), String> {
+    let new = match key {
+        "magnification" => {
+            let x: f64 = text.parse().map_err(|_| format!("Not a number: {text}"))?;
+            // Two decimals, within the range the dock accepts (it clamps to 1.0–2.5 too).
+            value((x.clamp(1.0, 2.5) * 100.0).round() / 100.0)
+        }
+        "hover_trail" => value(text == "true"),
+        _ => return Err(format!("Unknown setting: {key}")),
+    };
+    let mut doc = read()?;
+    set_in(&mut doc, key, new);
+    write(&doc)
+}
+
+/// `[dock] key = new`, making a `[dock]` table if the file has none yet (left to itself,
+/// toml_edit would write an inline `dock = { ... }`, which reads fine but looks odd).
+fn set_in(doc: &mut DocumentMut, key: &str, new: toml_edit::Item) {
+    if !doc.contains_table("dock") {
+        doc["dock"] = toml_edit::table();
+    }
+    doc["dock"][key] = new;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editing_one_key_keeps_the_rest() {
+        let text = "# my comment\n[dock]\nmagnification = 1.75\ntheme = \"default\"\n\n\
+                    [[section]]\nname = \"Apps\"\n";
+        let mut doc: DocumentMut = text.parse().unwrap();
+        set_in(&mut doc, "magnification", value(2.0));
+        let out = doc.to_string();
+        assert!(out.contains("# my comment"));
+        assert!(out.contains("magnification = 2.0"));
+        assert!(out.contains("theme = \"default\""));
+        assert!(out.contains("[[section]]\nname = \"Apps\""));
+    }
+
+    #[test]
+    fn a_missing_dock_table_is_created() {
+        let mut doc = DocumentMut::new();
+        set_in(&mut doc, "hover_trail", value(false));
+        let out = doc.to_string();
+        assert!(out.contains("[dock]\nhover_trail = false"), "{out:?}");
+    }
+}

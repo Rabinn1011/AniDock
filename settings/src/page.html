@@ -1,0 +1,170 @@
+<!doctype html>
+<!-- Kiradock settings page. Plain HTML/CSS/JS on purpose: no framework = less for the engine to
+     load and keep in memory. Solid Windows 11 colours: see main.rs for why there's no Mica.
+     Starting values arrive in `window.kd` (set by the exe before this runs); changes go back with
+     window.ipc.postMessage("set <key> <value>") and the exe answers by calling kdSaved(error). -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --bg: #f3f3f3;
+    --text: #1b1b1b;
+    --dim: #5c5c5c;
+    --card: #fbfbfb;
+    --card-line: #e5e5e5;
+    --nav-on: rgba(0, 0, 0, 0.05);
+    --accent: #7a4fd6;
+    --track: rgba(0, 0, 0, 0.45);
+    --error: #c42b1c;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #202020;
+      --text: #ffffff;
+      --dim: #c5c5c5;
+      --card: #2b2b2b;
+      --card-line: #1d1d1d;
+      --nav-on: rgba(255, 255, 255, 0.06);
+      --accent: #b593ff;
+      --track: rgba(255, 255, 255, 0.55);
+      --error: #ff99a4;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/20px "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    user-select: none;
+    cursor: default;
+  }
+  body { display: flex; }
+  nav { width: 220px; padding: 12px 8px; flex: none; }
+  nav .app { font-size: 12px; color: var(--dim); padding: 4px 12px 14px; }
+  nav a {
+    display: block;
+    padding: 8px 12px;
+    border-radius: 4px;
+    color: var(--text);
+    text-decoration: none;
+    position: relative;
+  }
+  nav a.on { background: var(--nav-on); }
+  nav a.on::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 10px; bottom: 10px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+  }
+  main { flex: 1; padding: 8px 28px 24px 12px; overflow-y: auto; }
+  h1 {
+    font: 600 28px/36px "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    margin: 4px 0 20px;
+  }
+  .card {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 68px;
+    padding: 12px 16px;
+    margin-bottom: 4px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+  }
+  .card .what { flex: 1; }
+  .card .hint { font-size: 12px; line-height: 16px; color: var(--dim); }
+  .value { min-width: 44px; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 200px; accent-color: var(--accent); }
+
+  /* A Windows-style on/off switch made from a checkbox. */
+  .switch { position: relative; width: 40px; height: 20px; flex: none; }
+  .switch input { position: absolute; inset: 0; margin: 0; opacity: 0; }
+  .switch span {
+    position: absolute; inset: 0;
+    border-radius: 10px;
+    border: 1px solid var(--track);
+    transition: background 0.15s;
+  }
+  .switch span::after {
+    content: "";
+    position: absolute;
+    left: 4px; top: 4px;
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: var(--track);
+    transition: left 0.15s, background 0.15s;
+  }
+  .switch input:checked + span { background: var(--accent); border-color: var(--accent); }
+  .switch input:checked + span::after { left: 23px; background: #fff; }
+  .switch input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
+
+  #status { font-size: 12px; color: var(--dim); margin-top: 14px; min-height: 16px; }
+  #status.bad { color: var(--error); }
+</style>
+</head>
+<body>
+<nav>
+  <div class="app">Kiradock</div>
+  <a href="#" class="on">General</a>
+</nav>
+<main>
+  <h1>General</h1>
+
+  <div class="card">
+    <div class="what">
+      <div>Magnification</div>
+      <div class="hint">How much the icon under the mouse grows. 1.00× turns it off.</div>
+    </div>
+    <span class="value" id="mag-value"></span>
+    <input type="range" id="mag" min="1" max="2.5" step="0.05" aria-label="Magnification">
+  </div>
+
+  <div class="card">
+    <div class="what">
+      <div>Hover trail</div>
+      <div class="hint">Little dust clouds behind the mouse when you sweep across the dock.</div>
+    </div>
+    <label class="switch"><input type="checkbox" id="trail" aria-label="Hover trail"><span></span></label>
+  </div>
+
+  <div id="status">Changes apply to the dock right away.</div>
+</main>
+<script>
+  const kd = window.kd || { magnification: 1.75, hover_trail: true };
+  const send = (key, value) => window.ipc.postMessage(`set ${key} ${value}`);
+
+  const status = document.getElementById("status");
+  // The exe's answer to every change: null = saved, otherwise what went wrong.
+  window.kdSaved = (error) => {
+    status.textContent = error || "Saved — the dock follows right away.";
+    status.classList.toggle("bad", !!error);
+  };
+
+  // Magnification: the dock follows while you drag, but at most every 100 ms (each step is a
+  // file save the dock then reloads), plus once more where you let go.
+  const mag = document.getElementById("mag");
+  const magValue = document.getElementById("mag-value");
+  const showMag = () => magValue.textContent = Number(mag.value).toFixed(2) + "×";
+  mag.value = kd.magnification;
+  showMag();
+  let timer = null;
+  mag.addEventListener("input", () => {
+    showMag();
+    if (!timer) timer = setTimeout(() => { timer = null; send("magnification", mag.value); }, 100);
+  });
+  mag.addEventListener("change", () => send("magnification", mag.value));
+
+  const trail = document.getElementById("trail");
+  trail.checked = kd.hover_trail;
+  trail.addEventListener("change", () => send("hover_trail", trail.checked));
+</script>
+</body>
+</html>
