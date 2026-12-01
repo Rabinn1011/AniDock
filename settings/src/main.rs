@@ -11,6 +11,8 @@
 
 mod autostart;
 mod config;
+mod icons;
+mod sections;
 
 use std::cell::RefCell;
 use std::num::NonZeroIsize;
@@ -25,6 +27,7 @@ use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowA
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
 };
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::Threading::CreateMutexW;
@@ -39,10 +42,27 @@ use wry::{WebViewBuilderExtWindows, WebViewExtWindows};
 
 const CLASS: PCWSTR = w!("KiradockSettings");
 /// Window size in logical pixels (× the monitor's scale).
-const WIDTH: i32 = 760;
+const WIDTH: i32 = 860; // room for the little dock on the Sections page (7.3)
 const HEIGHT: i32 = 640;
 const MIN_WIDTH: i32 = 520;
 const MIN_HEIGHT: i32 = 380;
+
+/// Load the next app icon for the Sections page (one per message, see icons.rs).
+const ICON_MSG: u32 = WM_APP + 1;
+/// How often we look whether the dock changed config.toml's sections (ms). Only the file's
+/// time is read unless it changed.
+const WATCH_TIMER: usize = 1;
+const WATCH_MS: u32 = 800;
+/// From a second start with `--page sections` (the dock's "Edit sections…"): show that page.
+const PAGE_MSG: u32 = WM_APP + 2;
+
+/// `--page <name>` on the command line, if any.
+fn page_arg() -> String {
+    std::env::args()
+        .skip_while(|a| a != "--page")
+        .nth(1)
+        .unwrap_or_default()
+}
 
 /// The page: plain HTML/CSS/JS in one file, built into the exe (no files to ship, no network).
 const PAGE: &str = include_str!("page.html");
@@ -61,16 +81,34 @@ const BROWSER_ARGS: &str = concat!(
     " --in-process-gpu --enable-features=NetworkServiceInProcess2",
 );
 
+/// `BROWSER_ARGS`, plus in debug builds the DevTools port named by `KIRADOCK_DEBUG_PORT`, so
+/// tests can drive the page from outside (clicks, drags) without the real mouse.
+fn browser_args() -> String {
+    match std::env::var("KIRADOCK_DEBUG_PORT") {
+        Ok(port) if cfg!(debug_assertions) => {
+            format!("{BROWSER_ARGS} --remote-debugging-port={port}")
+        }
+        _ => BROWSER_ARGS.to_owned(),
+    }
+}
+
 thread_local! {
     // The page, once built. A thread-local because window messages and the page's messages both
     // arrive on this (the only UI) thread and need to reach it. `RefCell` = borrow-checked at
     // run time instead of compile time.
     static WEBVIEW: RefCell<Option<WebView>> = const { RefCell::new(None) };
+    /// Our window (for messages to ourselves from the page's handlers).
+    static WINDOW: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    /// The Sections page has been opened: it wants app icons (none are loaded before that).
+    static ICONS_WANTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn main() -> Result<()> {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
+        // The shell's icons (icons.rs) are COM objects: this thread must say how it uses COM.
+        // (WebView2 wants the same "apartment" kind, so whoever asks first, it works.)
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         // Single instance: if the window is already open, bring it forward instead.
         // (The mutex is released by Windows when this process exits.)
         let _mutex = CreateMutexW(None, false, w!("Local\\KiradockSettings"))?;
@@ -78,11 +116,15 @@ fn main() -> Result<()> {
             if let Ok(hwnd) = FindWindowW(CLASS, None) {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
                 let _ = SetForegroundWindow(hwnd);
+                if page_arg() == "sections" {
+                    let _ = PostMessageW(Some(hwnd), PAGE_MSG, WPARAM(0), LPARAM(0));
+                }
             }
             return Ok(());
         }
 
         let hwnd = create_window()?;
+        WINDOW.set(hwnd.0 as isize);
         let webview = build_page(hwnd).map_err(|e| {
             show_error(&format!(
                 "The settings window needs Microsoft Edge WebView2, which comes with Windows 11.\n\n{e}"
@@ -216,10 +258,16 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
     });
     let mut context = WebContext::new(data);
     let dock = config::Dock::load();
+    // The Sections page's model (7.3), or why there's none.
+    let (sections, problem) = match sections::model() {
+        Ok(model) => (model, "null".to_owned()),
+        Err(e) => ("null".to_owned(), js_string(&e)),
+    };
     // The page reads its starting values from `window.kd` (set before any of its own script runs).
     let init = format!(
         "window.kd = {{ magnification: {}, hover_trail: {}, mode: \"{}\", overlay_size: {}, \
-         reserve_size: {}, taskbar: \"{}\", start_with_windows: {} }};",
+         reserve_size: {}, taskbar: \"{}\", start_with_windows: {}, sections: {sections}, \
+         sections_problem: {problem}, drives: {}, system_drive: {}, page: {} }};",
         dock.magnification,
         dock.hover_trail,
         dock.mode,
@@ -227,6 +275,10 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
         dock.reserve_size,
         dock.taskbar,
         autostart::enabled(),
+        sections::drives(),
+        js_string(&std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())),
+        // `--page sections` opens that page first.
+        js_string(&page_arg()),
     );
     let hwnd_value = hwnd.0 as isize; // closures below must be 'static: copy the handle as a number
     WebViewBuilder::new_with_web_context(&mut context)
@@ -243,7 +295,7 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
         .with_default_context_menus(cfg!(debug_assertions))
         .with_browser_accelerator_keys(false)
         .with_general_autofill_enabled(false)
-        .with_additional_browser_args(BROWSER_ARGS)
+        .with_additional_browser_args(browser_args())
         .with_ipc_handler(|request| on_message(request.body()))
         .with_on_page_load_handler(move |event, _url| {
             if let PageLoadEvent::Finished = event {
@@ -252,14 +304,28 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
                 unsafe {
                     let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
                     let _ = SetForegroundWindow(hwnd);
+                    // From now on, follow the dock's edits.
+                    SetTimer(Some(hwnd), WATCH_TIMER, WATCH_MS, None);
                 }
             }
         })
         .build(&Parent(hwnd))
 }
 
-/// A message from the page (`window.ipc.postMessage(...)`). Format: `set <key> <value>`.
+/// A message from the page (`window.ipc.postMessage(...)`): `set <key> <value>`, or from the
+/// Sections page `layout` + a new line + the layout (sections.rs), or `undo`.
 fn on_message(text: &str) {
+    if let Some(layout) = text.strip_prefix("layout\n") {
+        return send_sections(sections::apply(layout));
+    }
+    if text == "undo" {
+        return send_sections(sections::undo());
+    }
+    if text == "icons" {
+        // The Sections page was opened for the first time.
+        ICONS_WANTED.set(true);
+        return load_icons();
+    }
     let mut parts = text.splitn(3, ' ');
     let reply = match (parts.next(), parts.next(), parts.next()) {
         // Start with Windows lives in the registry, not config.toml (see autostart.rs).
@@ -271,22 +337,57 @@ fn on_message(text: &str) {
         eprintln!("settings: {e}");
     }
     // Tell the page how it went (it shows a short "Saved" or the problem).
-    let js = match reply {
+    run_script(&match reply {
         Ok(()) => "kdSaved(null)".to_owned(),
         Err(e) => format!("kdSaved({})", js_string(&e)),
+    });
+}
+
+/// Hand the Sections page its model after a save: the new one, or on a problem the file's
+/// current one (so the page always ends up showing what's really saved) and what went wrong.
+fn send_sections(result: std::result::Result<String, String>) {
+    let js = match result {
+        Ok(model) => format!("kdSections({model}, null)"),
+        Err(e) => {
+            eprintln!("settings: {e}");
+            let model = sections::model().unwrap_or_else(|_| "null".into());
+            format!("kdSections({model}, {})", js_string(&e))
+        }
     };
+    run_script(&js);
+    // New apps in it: their icons follow.
+    load_icons();
+}
+
+/// Start loading the icons the page doesn't have yet (one per `ICON_MSG`) — once the
+/// Sections page has been opened.
+fn load_icons() {
+    if ICONS_WANTED.get() {
+        unsafe {
+            let _ = PostMessageW(
+                Some(HWND(WINDOW.get() as _)),
+                ICON_MSG,
+                WPARAM(0),
+                LPARAM(0),
+            );
+        }
+    }
+}
+
+/// Run some JavaScript in the page.
+fn run_script(js: &str) {
     WEBVIEW.with(|w| {
         // `try_borrow`: never panic if the page somehow messages us mid-borrow.
         if let Ok(guard) = w.try_borrow()
             && let Some(webview) = guard.as_ref()
         {
-            let _ = webview.evaluate_script(&js);
+            let _ = webview.evaluate_script(js);
         }
     });
 }
 
-/// `text` as a JavaScript string literal.
-fn js_string(text: &str) -> String {
+/// `text` as a JavaScript string literal (also valid JSON).
+pub fn js_string(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {
@@ -294,6 +395,8 @@ fn js_string(text: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             c if (c as u32) < 0x20 => out.push(' '),
+            // Fine in JSON, but older JavaScript ends a line there.
+            '\u{2028}' | '\u{2029}' => out.push(' '),
             c => out.push(c),
         }
     }
@@ -355,6 +458,27 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     }
                 });
                 DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            ICON_MSG => {
+                // ~24 px at 100% scale; the page draws them at 22.
+                let size = (24 * GetDpiForWindow(hwnd).max(96) / 96) as i32;
+                if let Some(js) = icons::next(size) {
+                    if !js.is_empty() {
+                        run_script(&js);
+                    }
+                    let _ = PostMessageW(Some(hwnd), ICON_MSG, WPARAM(0), LPARAM(0));
+                }
+                LRESULT(0)
+            }
+            PAGE_MSG => {
+                run_script("document.querySelector('nav a[data-page=\"sections\"]')?.click()");
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == WATCH_TIMER => {
+                if let Some(model) = sections::changed_outside() {
+                    send_sections(Ok(model));
+                }
+                LRESULT(0)
             }
             WM_DESTROY => {
                 PostQuitMessage(0);

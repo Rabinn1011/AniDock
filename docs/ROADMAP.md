@@ -196,11 +196,11 @@ Repo stays **private** until this milestone is done.
   and lifted 10 px off the edge (user).
 - ✅ 7.1c Hidden-dock extras (user, 2026-12-01): an app's attention flash peeks the hidden dock; a hotkey shows it
 - ✅ 7.2 General: position, size, auto-hide, taskbar hide mode, start with Windows (position = top edge, stays 8.3)
-- ☐ 7.3 Sections & widgets editor (drag & drop) (user, 4.2): create / rename / delete / reorder your own
+- ✅ 7.3 Sections & widgets editor (drag & drop) (user, 4.2): create / rename / delete / reorder your own
   sections; put widgets anywhere — any section, any position. Decided 2026-12-01: deleting a section moves its items
   to the neighbouring section; Start + Search stay fixed (user: not needed, the left island covers "before Start").
-  OPEN: page layout — "section cards" (one card per section, item chips, drag between cards) vs "mini dock +
-  details" (a scaled dock to drag on, options below). User wants to SEE both as visual mockups before choosing.
+  Layout (user, 2026-12-02, after clickable mockups of both): **the mix** — a little copy of the dock on top (sticky)
+  and a card per section below; drag on either
 - ☐ 7.3b "Pin apps" page (user, 4.1): installed apps (Start menu) with a pin toggle + section picker —
   pin apps without opening them first
 - ☐ 7.4 Theme picker + live preview; effect intensity slider; Appearance (look + looks per state, now only in the menu)
@@ -1111,3 +1111,22 @@ Repo stays **private** until this milestone is done.
   config: work area bottom 1018 → 1001 at 125% and back; hide ↔ auto-hide live (taskbar + guard shown / hidden); after exit
   the user's own setting is back (auto-hide off, work area 1020). Right-click menu ↔ Settings map (user asked): settings move
   into Settings over 7.2–7.4 (Appearance looks → 7.4), per-app actions stay right-click only. 220 tests.
+
+- 2026-12-02 — 7.3 done (`settings/src/sections.rs`, `icons.rs`; page.html). The user saw both layouts as clickable mockups
+  (an HTML page filled with their real sections) and picked a mix: the little dock (left island, dock, status island; shrinks
+  to fit, ≥ 60%) stays on top, a card per section scrolls below; drag icons / widgets / whole sections on either (cards
+  auto-scroll while dragging near an edge); click a section on the little dock → its card. Cards: rename, "Open apps here",
+  Fold, delete (items to the neighbour, toast with Undo), + Widget, a picked item's options (CPU/RAM mini graph, disk drive
+  from the PC's fixed drives), Unpin / Remove (Undo). **How saving works:** the exe sends a model of the `[[section]]`
+  tables + a `rev` fingerprint; the page sends the whole layout back naming each section / item by its place in that model
+  (TOML text, so no JSON parser in Rust); the file is rebuilt from its own tables with toml_edit (every key kept — exe,
+  args, newer keys; positions reset so the new order is the written order), refused if the `rev` changed meanwhile (the
+  page then shows the file as it is). One step of undo kept on the Rust side. While the window is open it looks at the
+  file's time every 800 ms and hands the page any change the dock made. App icons: the dock's sources (shortcut → Apps
+  folder → exe), sent as RGBA base64 one per window message, only once the page is first opened. Dock: right-click →
+  Section ▸ "Edit sections…" opens Settings on this page (`--page sections`; an open window switches to it). Settings
+  window 760 → 860 px wide so the little dock fits. Tested by driving the page over DevTools (debug builds only:
+  `KIRADOCK_DEBUG_PORT`) on a scratch config: 17 checks (drags on both, fold, rename, open apps, add widget + graph +
+  drive, move sections both ways, delete + undo, new section, unpin + undo, outside change followed, pin keys kept).
+  RAM (release, all 5 processes, A/B vs 694beae): General 51 vs 48 MB (wider window, bigger page); Sections ~57 MB while
+  open (icons ~2 MB of it); nothing left running after close; dock unchanged. 225 tests.

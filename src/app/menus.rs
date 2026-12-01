@@ -117,7 +117,7 @@ fn theme_label(name: &str) -> String {
 /// callers (they must stop touching the dock afterwards).
 pub(super) fn kiradock_command(picked: Option<u32>) {
     match picked {
-        Some(CMD_SETTINGS) => open_settings(),
+        Some(CMD_SETTINGS) => open_settings(""),
         Some(cmd) if (CMD_MODE..CMD_MODE + config::DockMode::ALL.len() as u32).contains(&cmd) => {
             let picked = config::DockMode::ALL[(cmd - CMD_MODE) as usize];
             want_mode(picked);
@@ -172,7 +172,8 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
 
 /// The settings window (7.1): its own program next to ours, which runs only while it's open (the
 /// browser engine it uses never loads into the dock). If it's already open it comes to the front.
-fn open_settings() {
+/// `args`: e.g. `--page sections` to open that page first.
+pub(super) fn open_settings(args: &str) {
     let Some(exe) = std::env::current_exe()
         .ok()
         .map(|me| me.with_file_name("kiradock-settings.exe"))
@@ -180,7 +181,7 @@ fn open_settings() {
         return;
     };
     if exe.exists() {
-        winops::launch(&exe.to_string_lossy(), "");
+        winops::launch(&exe.to_string_lossy(), args);
     } else {
         eprintln!("settings: {} is missing", exe.display());
     }

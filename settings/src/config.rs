@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use toml_edit::{DocumentMut, value};
 
 /// `%APPDATA%\Kiradock\config.toml` (the same place the dock reads).
-fn path() -> Option<PathBuf> {
+pub fn path() -> Option<PathBuf> {
     Some(
         PathBuf::from(std::env::var_os("APPDATA")?)
             .join("Kiradock")
@@ -22,7 +22,7 @@ fn path() -> Option<PathBuf> {
 
 /// The file as an editable document. A missing file is an empty one (the dock fills in
 /// defaults); a file with an error is refused, so we never overwrite a half-edited file.
-fn read() -> Result<DocumentMut, String> {
+pub fn read() -> Result<DocumentMut, String> {
     let path = path().ok_or("APPDATA isn't set")?;
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -39,7 +39,7 @@ fn read() -> Result<DocumentMut, String> {
 
 /// Write the document back. To a temporary file first, then renamed over the real one: the
 /// dock may read the file the instant it changes, and must never see it half-written.
-fn write(doc: &DocumentMut) -> Result<(), String> {
+pub fn write(doc: &DocumentMut) -> Result<(), String> {
     let path = path().ok_or("APPDATA isn't set")?;
     let temp = path.with_extension("toml.saving");
     let save = || -> std::io::Result<()> {

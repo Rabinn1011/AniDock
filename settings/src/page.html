@@ -8,6 +8,7 @@
 <meta charset="utf-8">
 <style>
   :root {
+    --font: "Segoe UI Variable Text", "Segoe UI", sans-serif;
     --bg: #f3f3f3;
     --text: #1b1b1b;
     --dim: #5c5c5c;
@@ -17,6 +18,14 @@
     --accent: #7a4fd6;
     --track: rgba(0, 0, 0, 0.45);
     --error: #c42b1c;
+    --chip: #ffffff;
+    --chip-line: #dcdcdc;
+    --accent-soft: rgba(122, 79, 214, 0.12);
+    --accent-on-text: #c9b2ff;
+    --screen: #9a91b8;
+    --screen-2: #6d5a9e;
+    --bar: rgba(28, 26, 36, 0.88);
+    --bar-line: rgba(255, 255, 255, 0.18);
     color-scheme: light;
   }
   @media (prefers-color-scheme: dark) {
@@ -30,6 +39,14 @@
       --accent: #b593ff;
       --track: rgba(255, 255, 255, 0.55);
       --error: #ff99a4;
+      --chip: #323232;
+      --chip-line: #3c3c3c;
+      --accent-soft: rgba(181, 147, 255, 0.16);
+      --accent-on-text: #6b3fd0;
+      --screen: #3a3550;
+      --screen-2: #4a3a78;
+      --bar: rgba(16, 14, 22, 0.88);
+      --bar-line: rgba(255, 255, 255, 0.16);
       color-scheme: dark;
     }
   }
@@ -120,14 +137,151 @@
 
   #status { font-size: 12px; color: var(--dim); margin-top: 14px; min-height: 16px; }
   #status.bad { color: var(--error); }
+
+  /* ===== Sections & widgets (7.3): the little dock on top (sticky), a card per section below ===== */
+  .sticky { position: sticky; top: -8px; z-index: 5; background: var(--bg); padding: 8px 0 12px; margin-top: -8px; }
+  .lead { color: var(--dim); font-size: 12px; line-height: 16px; margin: -12px 0 12px; }
+  .screen {
+    position: relative; border-radius: 6px; padding: 30px 10px 8px; overflow-x: auto;
+    background: linear-gradient(160deg, var(--screen), var(--screen-2));
+  }
+  .screen .cap { position: absolute; left: 12px; top: 8px; font-size: 11px; line-height: 15px; color: #f4f1fa; opacity: .85; }
+  .strip { display: flex; align-items: flex-end; gap: 10px; min-width: max-content; }
+  .strip .grow { flex: 1; min-width: 6px; }
+  .island {
+    display: flex; align-items: center; height: 44px; padding: 0 6px; border-radius: 10px;
+    background: var(--bar); color: #f4f1fa; border: 1px solid var(--bar-line);
+  }
+  .msec {
+    position: relative; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 5px;
+    border-radius: 7px; cursor: pointer; min-width: 30px;
+  }
+  .msec + .msec::before, .fixed-start + .msec::before {
+    content: ""; position: absolute; left: -1px; top: 9px; bottom: 9px; width: 1px; background: var(--bar-line);
+  }
+  .msec:hover { background: rgba(255, 255, 255, 0.07); }
+  .msec.sel { box-shadow: 0 0 0 2px var(--accent); background: rgba(255, 255, 255, 0.06); }
+  .msec .label {
+    position: absolute; top: 42px; left: 50%; transform: translateX(-50%); font-size: 11px;
+    line-height: 14px; white-space: nowrap; color: #f4f1fa; pointer-events: none; opacity: .9;
+  }
+  .msec.sel .label { font-weight: 600; opacity: 1; }
+  .mitem {
+    display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 3px;
+    border-radius: 6px; cursor: grab; font-size: 11px; white-space: nowrap;
+  }
+  .mitem:hover { background: rgba(255, 255, 255, 0.12); }
+  .mitem.sel { box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .mfold { width: 28px; height: 28px; padding: 3px; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+  .mfold > * { width: 10px; height: 10px; border-radius: 2px; background: rgba(255, 255, 255, .45); }
+  .mempty { width: 28px; height: 24px; border: 1px dashed var(--bar-line); border-radius: 6px; }
+  .fixed-start { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 4px; opacity: .7; position: relative; }
+  .pill { height: 24px; border-radius: 12px; background: rgba(255, 255, 255, .1); padding: 0 10px 0 7px;
+    display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
+  .status-island { gap: 10px; padding: 0 12px; font-size: 11px; opacity: .75; }
+  .add-sec {
+    width: 22px; height: 22px; border-radius: 50%; border: 1px dashed var(--bar-line); background: none;
+    color: #f4f1fa; cursor: pointer; margin: 0 2px; display: grid; place-items: center; font: 14px/1 var(--font); padding: 0;
+  }
+  .add-sec:hover { border-color: var(--accent); color: var(--accent); }
+  .screen-gap { height: 18px; }
+
+  svg.g { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4;
+    stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .appicon { width: 22px; height: 22px; border-radius: 5px; flex: none; display: grid; place-items: center;
+    font: 600 11px/1 "Segoe UI", sans-serif; color: #fff; object-fit: contain; }
+  img.appicon { border-radius: 0; }
+  .fixed-row {
+    display: flex; align-items: center; gap: 8px; padding: 7px 12px; margin-bottom: 6px;
+    border-radius: 6px; border: 1px dashed var(--chip-line); color: var(--dim); font-size: 12px;
+  }
+  .scard {
+    border-radius: 6px; background: var(--card); border: 1px solid var(--card-line);
+    margin-bottom: 6px; padding: 8px 10px 10px; scroll-margin-top: 150px;
+  }
+  .scard.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .scard-head { display: flex; align-items: center; gap: 6px; min-height: 30px; }
+  .handle { cursor: grab; color: var(--dim); display: grid; place-items: center; }
+  .handle.none { visibility: hidden; }
+  .name {
+    flex: 1; min-width: 0; font: 600 14px/20px var(--font); color: var(--text);
+    border: 1px solid transparent; background: transparent; border-radius: 4px; padding: 2px 6px;
+  }
+  .name:not([readonly]):hover { border-color: var(--chip-line); }
+  .name:focus { border-color: var(--accent); background: var(--bg); outline: none; }
+  .tag { font-size: 11px; line-height: 16px; padding: 1px 7px; border-radius: 10px;
+    background: var(--nav-on); color: var(--dim); white-space: nowrap; }
+  .toggle-chip {
+    font: 11px/16px var(--font); padding: 2px 8px; border-radius: 10px; cursor: pointer;
+    border: 1px solid var(--chip-line); background: transparent; color: var(--dim); white-space: nowrap;
+  }
+  .toggle-chip[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+  .icon-btn {
+    border: 0; background: none; width: 28px; height: 28px; border-radius: 4px; cursor: pointer;
+    color: var(--dim); display: inline-grid; place-items: center; padding: 0;
+  }
+  .icon-btn:hover { background: var(--nav-on); color: var(--text); }
+  .icon-btn:disabled { opacity: .3; cursor: default; background: none; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 4px 2px; min-height: 44px; border-radius: 6px; }
+  .drop-on { background: var(--accent-soft) !important; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px 0 5px;
+    border-radius: 6px; background: var(--chip); border: 1px solid var(--chip-line);
+    cursor: grab; font: 13px/1 var(--font); color: var(--text);
+  }
+  .chip.widget { padding-left: 9px; }
+  .chip.sel { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .chip.add { border-style: dashed; color: var(--dim); cursor: pointer; background: transparent; padding: 0 10px; }
+  .chip.add:hover { border-color: var(--accent); color: var(--text); }
+  .empty { color: var(--dim); font-size: 12px; align-self: center; padding: 0 6px; }
+  .chip-opts {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 8px 4px 0;
+    padding: 8px 10px; border-radius: 6px; background: var(--bg); font-size: 13px;
+  }
+  .chip-opts b { font-weight: 600; }
+  .chip-opts .dim { color: var(--dim); font-size: 12px; }
+  .chip-opts select { min-width: 0; }
+  .opt { display: flex; align-items: center; gap: 10px; }
+  .btn {
+    border: 1px solid var(--chip-line); background: var(--chip); color: var(--text); border-radius: 4px;
+    padding: 4px 10px; cursor: pointer; font: 13px/18px var(--font);
+  }
+  .btn:hover { border-color: var(--accent); }
+  .newsec { width: 100%; padding: 10px; border: 1px dashed var(--chip-line); background: transparent;
+    border-radius: 6px; color: var(--dim); cursor: pointer; font: var(--font); }
+  .newsec:hover { border-color: var(--accent); color: var(--text); }
+  .ghost { position: fixed; pointer-events: none; z-index: 50; opacity: .92; transform: rotate(-2deg);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .3); }
+  .ghost.dark { background: var(--bar); color: #f4f1fa; border-radius: 8px; }
+  .dragging { opacity: .25; }
+  .marker { flex: none; width: 3px; align-self: stretch; border-radius: 2px; background: var(--accent); }
+  .cards .marker { width: 100%; height: 3px; margin: 2px 0 6px; }
+  .island .marker { height: 26px; align-self: center; margin: 0 1px; }
+  .menu {
+    position: fixed; z-index: 60; min-width: 200px; padding: 4px; border-radius: 8px;
+    background: var(--card); border: 1px solid var(--chip-line); box-shadow: 0 8px 24px rgba(0, 0, 0, .25);
+  }
+  .menu button { display: flex; width: 100%; gap: 8px; align-items: center; padding: 7px 10px; color: var(--text);
+    border: 0; background: none; border-radius: 4px; cursor: pointer; text-align: left; font: 13px/18px var(--font); }
+  .menu button:hover { background: var(--nav-on); }
+  .toast {
+    position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 70;
+    display: flex; gap: 12px; align-items: center; background: var(--text); color: var(--bg);
+    padding: 8px 10px 8px 14px; border-radius: 8px; font-size: 13px; max-width: calc(100vw - 32px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
+  }
+  .toast button { background: none; border: 0; color: var(--accent-on-text); font: 600 13px var(--font); cursor: pointer; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>
 </head>
 <body>
 <nav>
   <div class="app">Kiradock</div>
-  <a href="#" class="on">General</a>
+  <a href="#" class="on" data-page="general">General</a>
+  <a href="#" data-page="sections">Sections &amp; widgets</a>
 </nav>
 <main>
+<section id="general">
   <h1>General</h1>
 
   <h2>Dock</h2>
@@ -199,6 +353,8 @@
   </div>
 
   <div id="status">Changes apply to the dock right away.</div>
+</section>
+<section id="sections" hidden></section>
 </main>
 <script>
   const kd = window.kd || {
@@ -279,6 +435,546 @@
     taskbarHint.textContent = taskbarHints[taskbar.value];
     send("taskbar", taskbar.value);
   });
+
+  // The pages (left list).
+  for (const link of document.querySelectorAll("nav a")) {
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      for (const other of document.querySelectorAll("nav a")) other.classList.toggle("on", other === link);
+      for (const page of document.querySelectorAll("main > section")) page.hidden = page.id !== link.dataset.page;
+      document.querySelector("main").scrollTop = 0;
+      if (link.dataset.page === "sections") window.kdShowSections?.();
+    });
+  }
+  // Started as `kiradock-settings --page sections`: that page first.
+  document.querySelector(`nav a[data-page="${kd.page}"]`)?.click();
+</script>
+<script>
+  // ===== Sections & widgets (7.3) =====
+  // The exe sends a *model* of the [[section]] tables (window.kd.sections, then kdSections(...)
+  // after every save or when the dock changes them). We edit a copy (`state`), draw it twice
+  // (the little dock on top, a card per section below), and send the whole layout back after
+  // each change; every existing section and item names where it was in the model (`from`).
+  // See settings/src/sections.rs.
+  (() => {
+    const root = document.getElementById("sections");
+    const main = document.querySelector("main");
+    const G = {
+      cpu: "M4 4h8v8H4z M6 1.5V4 M10 1.5V4 M6 12v2.5 M10 12v2.5 M1.5 6H4 M1.5 10H4 M12 6h2.5 M12 10h2.5",
+      ram: "M1.5 5h13v6h-13z M4 11v2.5 M7 11v2.5 M10 11v2.5 M13 11v2.5 M4 7.5h2 M8 7.5h2",
+      net: "M5 13V3 M2.5 5.5L5 3l2.5 2.5 M11 3v10 M8.5 10.5L11 13l2.5-2.5",
+      disk: "M2 4h12v8H2z M2 9h12 M10.5 10.5h1.5",
+      bluetooth: "M5 5l6 6-3 3V2l3 3-6 6",
+      media: "M6 12V3.5l7-1.5v8.5 M6 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0 M13 10.5a2 2 0 1 1-4 0a2 2 0 1 1 4 0",
+      volume: "M2 6h3l4-3v10l-4-3H2z M11.5 5.5a3.5 3.5 0 0 1 0 5",
+      mic: "M6 2h4v7H6z M3.5 8a4.5 4.5 0 0 0 9 0 M8 12.5V14.5",
+      awake: "M3 6h8v4a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z M11 7h1.5a1.5 1.5 0 0 1 0 3H11 M6 1.5v2.5 M8.5 1.5v2.5",
+      brightness: "M8 5a3 3 0 1 1 0 6a3 3 0 1 1 0-6 M8 1v2 M8 13v2 M1 8h2 M13 8h2 M3 3l1.4 1.4 M11.6 11.6L13 13 M3 13l1.4-1.4 M11.6 4.4L13 3",
+      other: "M5.5 6a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V11 M8 13.5h.01",
+      start: "M2 2h5v5H2z M9 2h5v5H9z M2 9h5v5H2z M9 9h5v5H9z",
+      search: "M7 2.5a4.5 4.5 0 1 1 0 9a4.5 4.5 0 1 1 0-9 M10.3 10.3L14 14",
+      grip: "M6 3h.01 M10 3h.01 M6 8h.01 M10 8h.01 M6 13h.01 M10 13h.01",
+      trash: "M3 4.5h10 M6.5 4.5V3h3v1.5 M4.5 4.5l.6 9h5.8l.6-9",
+      lock: "M4 7h8v6.5H4z M5.5 7V5a2.5 2.5 0 0 1 5 0v2",
+      wifi: "M2 6.5a9 9 0 0 1 12 0 M4.2 9a5.5 5.5 0 0 1 7.6 0 M8 12h.01",
+      battery: "M1.5 5h11v6h-11z M14.5 7v2 M3 6.5h5v3H3z",
+    };
+    const svg = (k) => `<svg class="g" viewBox="0 0 16 16" aria-hidden="true"><path d="${G[k] || G.other}"/></svg>`;
+    // The dock's widgets (its widgets::KNOWN), with their menu names.
+    const WIDGETS = [["cpu", "CPU"], ["ram", "RAM"], ["net", "Network speed"], ["disk", "Disk space"],
+      ["bluetooth", "Bluetooth battery"], ["media", "Now playing"], ["volume", "Volume"],
+      ["mic", "Microphone mute"], ["awake", "Keep awake"], ["brightness", "Screen brightness"]];
+    const LABEL = Object.fromEntries(WIDGETS);
+    const drives = kd.drives || [];
+    const systemDrive = (kd.system_drive || "C:").replace(":", "");
+
+    let model = null;      // as the exe sent it
+    let state = null;      // our copy: { sections: [left island, ...dock sections] }
+    let selSec = null, selItem = null;
+    let waiting = false;   // a save is on its way: no new edits until its answer
+    let keepSel = null;    // the selection, by position, across that answer
+    let toastAfter = null; // what to say (with Undo) once the save is through
+    let held = null;       // a model that arrived mid-drag
+    let drag = null, justDragged = false, uid = 0;
+    const icons = {};      // app icon key → image (data: URL)
+
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const dockSecs = () => state.sections.filter((s) => !s.left);
+    const sec = (id) => state.sections.find((s) => s.id === id);
+    const runningSec = () => dockSecs().find((s) => s.running) || dockSecs()[0];
+    const findItem = (id) => {
+      for (const s of state.sections) {
+        const i = s.items.findIndex((x) => x.id === id);
+        if (i >= 0) return { s, i, it: s.items[i] };
+      }
+      return null;
+    };
+    const itemName = (it) => it.kind === "app" ? it.name
+      : it.kind === "widget" ? (LABEL[it.widget] || it.widget) + (it.widget === "disk" ? ` (${it.drive || systemDrive}:)` : "")
+      : "Unknown item";
+    // Until an app's icon arrives: its first letter on a colour made from its name.
+    const hue = (t) => [...t].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+    const appIcon = (it) => icons[it.icon]
+      ? `<img class="appicon" alt="" src="${icons[it.icon]}" data-icon="${esc(it.icon)}">`
+      : `<span class="appicon" data-icon="${esc(it.icon)}" style="background:hsl(${hue(it.name)} 45% 45%)">${esc((it.name || "?")[0])}</span>`;
+
+    // ---- the model in, the layout out ----
+    function load(m) {
+      model = m;
+      const all = m.sections.map((s, si) => ({
+        from: si, name: s.name, left: s.left, running: s.running, collapsed: s.collapsed,
+        items: s.items.map((it, ii) => ({ ...it, from: [si, ii] })),
+      }));
+      const lefts = all.filter((s) => s.left);
+      // No left island in the file: the dock makes up an empty one, and so do we.
+      const left = lefts[0] || { from: null, name: "Left", left: true, items: [] };
+      for (const extra of lefts.slice(1)) left.items.push(...extra.items); // (the dock merges them too)
+      state = { sections: [left, ...all.filter((s) => !s.left)] };
+      if (!dockSecs().length) state.sections.push({ from: null, name: "Apps", running: true, items: [] });
+      state.sections.forEach((s, i) => {
+        s.id = s.left ? "L" : "d" + i;
+        s.items.forEach((it, n) => { it.id = s.id + "." + n; });
+      });
+    }
+    // The selection by position (ids are made fresh from each model).
+    function positions() {
+      const f = selItem && findItem(selItem);
+      return {
+        s: state.sections.findIndex((s) => s.id === selSec),
+        item: f ? [state.sections.indexOf(f.s), f.i] : null,
+      };
+    }
+    function restore(p) {
+      selSec = state.sections[p.s]?.id ?? null;
+      selItem = p.item ? state.sections[p.item[0]]?.items[p.item[1]]?.id ?? null : null;
+    }
+    // TOML for sections.rs. JSON's string quoting is valid TOML too.
+    function layout() {
+      const q = JSON.stringify;
+      let out = `rev = ${q(model.rev)}\n`;
+      for (const s of state.sections) {
+        out += "\n[[s]]\n";
+        if (s.from !== null) out += `from = ${s.from}\n`;
+        out += `name = ${q(s.name)}\nleft = ${!!s.left}\nrunning = ${!!s.running}\ncollapsed = ${!!s.collapsed}\n`;
+        out += "items = [" + s.items.map((it) => {
+          const parts = it.from ? [`from = [${it.from[0]}, ${it.from[1]}]`] : [`widget = ${q(it.widget)}`];
+          if (it.kind === "widget") parts.push(`graph = ${!!it.graph}`, `drive = ${q(it.drive || "")}`);
+          return `{ ${parts.join(", ")} }`;
+        }).join(", ") + "]\n";
+      }
+      return out;
+    }
+    // Every change goes through here: change our copy, show it, save it.
+    function edit(change, said) {
+      if (waiting || !state) return;
+      change();
+      render();
+      keepSel = positions();
+      toastAfter = said || null;
+      waiting = true;
+      window.ipc.postMessage("layout\n" + layout());
+    }
+    function undo() {
+      if (waiting) return;
+      keepSel = positions();
+      waiting = true;
+      window.ipc.postMessage("undo");
+    }
+    // The exe's answer to a save, or the dock changed the sections: the truth to show.
+    window.kdSections = (m, problem) => {
+      if (drag) { held = [m, problem]; return; }
+      const mine = waiting;
+      waiting = false;
+      // Typing a section's name (a new one, say): keep the box focused, with what's typed.
+      const box = document.activeElement?.dataset?.name ? document.activeElement : null;
+      const typing = box && state && {
+        at: state.sections.findIndex((s) => s.id === box.dataset.name),
+        value: box.value, from: box.selectionStart, to: box.selectionEnd,
+      };
+      if (m) {
+        const keep = mine ? keepSel : (state ? positions() : { s: -1, item: null });
+        load(m);
+        restore(keep);
+      }
+      render();
+      const again = typing && state.sections[typing.at] && root.querySelector(`[data-name="${state.sections[typing.at].id}"]`);
+      if (again) {
+        again.value = typing.value;
+        again.focus();
+        again.setSelectionRange(typing.from, typing.to);
+      }
+      if (problem) toast(problem, false);
+      else if (mine && toastAfter) toast(toastAfter, true);
+      toastAfter = null;
+    };
+    // An app's icon (icons.rs): straight RGBA pixels, painted into a picture once. One canvas
+    // for all of them, emptied afterwards (each canvas keeps its own pixel buffer).
+    const canvas = document.createElement("canvas");
+    window.kdIcon = (key, w, h, b64) => {
+      const bytes = Uint8ClampedArray.from(atob(b64), (c) => c.charCodeAt(0));
+      canvas.width = w; canvas.height = h;
+      canvas.getContext("2d").putImageData(new ImageData(bytes, w, h), 0, 0);
+      icons[key] = canvas.toDataURL();
+      canvas.width = canvas.height = 0;
+      for (const el of root.querySelectorAll("[data-icon]")) {
+        if (el.dataset.icon !== key) continue;
+        const img = document.createElement("img");
+        img.className = "appicon"; img.alt = ""; img.src = icons[key]; img.dataset.icon = key;
+        el.replaceWith(img);
+      }
+    };
+
+    // ---- what you can do ----
+    function deleteSection(id) {
+      const s = sec(id);
+      const dock = dockSecs();
+      if (!s || s.left || dock.length < 2) return;
+      const di = dock.indexOf(s);
+      // Its items go to the neighbour: the section on its left, or on its right if it's first.
+      const to = di > 0 ? dock[di - 1] : dock[1];
+      const n = s.items.length;
+      edit(() => {
+        if (di > 0) to.items.push(...s.items); else to.items.unshift(...s.items);
+        if (s.running) to.running = true;
+        state.sections.splice(state.sections.indexOf(s), 1);
+        selSec = to.id;
+      }, `Deleted “${s.name}”` + (n ? ` · ${n} item${n > 1 ? "s" : ""} moved to “${to.name}”` : ""));
+    }
+    function newSection(afterId) {
+      const names = new Set(state.sections.map((s) => s.name));
+      let name = "New section";
+      for (let n = 2; names.has(name); n++) name = `New section ${n}`;
+      const s = { id: "n" + uid++, from: null, name, items: [] };
+      edit(() => {
+        const list = state.sections;
+        list.splice(afterId ? list.indexOf(sec(afterId)) + 1 : list.length, 0, s);
+        selSec = s.id; selItem = null;
+      });
+      const input = root.querySelector(`[data-name="${s.id}"]`) || root.querySelector(".scard.sel .name");
+      input?.scrollIntoView({ block: "nearest" });
+      input?.focus(); input?.select();
+    }
+    function removeItem(id) {
+      const f = findItem(id);
+      if (!f) return;
+      edit(() => {
+        f.s.items.splice(f.i, 1);
+        selItem = null;
+      }, f.it.kind === "app" ? `Unpinned ${f.it.name}` : `Removed ${itemName(f.it)}`);
+    }
+    function addWidget(secId, x, y) {
+      closeMenu();
+      const m = document.createElement("div");
+      m.className = "menu";
+      m.innerHTML = WIDGETS.map(([k, l]) => `<button data-w="${k}">${svg(k)}${l}</button>`).join("");
+      document.body.append(m);
+      const r = m.getBoundingClientRect();
+      m.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + "px";
+      m.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + "px";
+      m.addEventListener("click", (e) => {
+        const b = e.target.closest("[data-w]");
+        if (!b) return;
+        const it = { id: "n" + uid++, kind: "widget", widget: b.dataset.w, graph: false, drive: "", from: null };
+        closeMenu();
+        edit(() => { sec(secId).items.push(it); selItem = it.id; selSec = secId; });
+      });
+    }
+    function closeMenu() { document.querySelector(".menu")?.remove(); }
+    addEventListener("pointerdown", (e) => { if (!e.target.closest(".menu")) closeMenu(); }, true);
+    addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
+
+    let toastTimer;
+    function toast(text, canUndo) {
+      document.querySelector(".toast")?.remove();
+      const t = document.createElement("div");
+      t.className = "toast";
+      t.setAttribute("role", "status");
+      t.innerHTML = `<span>${esc(text)}</span>` + (canUndo ? `<button>Undo</button>` : "");
+      document.body.append(t);
+      t.querySelector("button")?.addEventListener("click", () => { t.remove(); undo(); });
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.remove(), canUndo ? 6000 : 8000);
+    }
+
+    // A picked item's own options.
+    function options(it) {
+      if (it.kind === "app")
+        return `<span class="dim">Opening it, its jump list and closing it stay on the dock's right-click menu.</span>`;
+      if (it.kind === "other")
+        return `<span class="dim">Something this Kiradock can't show (from a newer version, or a typo). It's kept as it is.</span>`;
+      if (it.widget === "cpu" || it.widget === "ram")
+        return `<label class="opt"><span class="switch"><input type="checkbox" data-opt="graph" data-id="${it.id}" ${it.graph ? "checked" : ""}><span></span></span>Mini graph</label>`;
+      if (it.widget === "disk") {
+        const list = drives.includes(it.drive) || !it.drive ? drives : [...drives, it.drive];
+        return `<label class="opt">Drive <select data-opt="drive" data-id="${it.id}">
+          <option value="" ${it.drive ? "" : "selected"}>Windows drive (${systemDrive}:)</option>
+          ${list.map((d) => `<option value="${d}" ${it.drive === d ? "selected" : ""}>${d}:</option>`).join("")}</select></label>`;
+      }
+      return `<span class="dim">No options.</span>`;
+    }
+
+    // ---- drawing ----
+    function mitem(it) {
+      const face = it.kind === "app" ? appIcon(it)
+        : it.kind === "widget" ? svg(it.widget) + ({ cpu: "<span>CPU</span>", ram: "<span>RAM</span>",
+            disk: `<span>${it.drive || systemDrive}:</span>` }[it.widget] || "")
+        : svg("other");
+      return `<div class="mitem ${selItem === it.id ? "sel" : ""}" data-drag="item" data-id="${it.id}" title="${esc(itemName(it))}">${face}</div>`;
+    }
+    function msec(s) {
+      const inner = s.collapsed && s.items.length
+        ? `<div class="mfold" title="${esc(s.name)} (folded)">${s.items.slice(0, 4).map((it) =>
+            it.kind === "app" && icons[it.icon] ? `<img alt="" src="${icons[it.icon]}">` : "<span></span>").join("")}</div>`
+        : s.items.map(mitem).join("") || `<span class="mempty"></span>`;
+      return `<div class="msec ${selSec === s.id ? "sel" : ""}" data-zone="items" data-sec="${s.id}" data-pick="${s.id}">${inner}<span class="label">${esc(s.left ? "Left island" : s.name)}</span></div>`;
+    }
+    function card(s) {
+      const dock = dockSecs();
+      const sel = s.items.find((x) => x.id === selItem);
+      const chips = s.items.map((it) => `<div class="chip ${it.kind !== "app" ? "widget" : ""} ${selItem === it.id ? "sel" : ""}" data-drag="item" data-id="${it.id}">${
+        it.kind === "app" ? appIcon(it) : svg(it.kind === "widget" ? it.widget : "other")}<span>${esc(itemName(it))}</span></div>`).join("");
+      return `<section class="scard ${selSec === s.id ? "sel" : ""}" data-sec="${s.id}" data-pick="${s.id}" ${s.left ? "" : `data-drag="sec" data-id="${s.id}"`}>
+        <div class="scard-head">
+          <span class="handle ${s.left ? "none" : ""}" data-handle title="Drag to move this section">${svg("grip")}</span>
+          <input class="name" data-name="${s.id}" value="${esc(s.left ? "Left island" : s.name)}" aria-label="Section name" ${s.left ? "readonly" : ""} spellcheck="false">
+          ${s.left ? `<span class="tag">At the screen's left edge · hidden while empty</span>` : `
+            <button class="toggle-chip" data-run="${s.id}" aria-pressed="${runningSec() === s}" title="Open apps that aren't pinned show up at the end of this section">Open apps here</button>
+            <button class="toggle-chip" data-fold="${s.id}" aria-pressed="${!!s.collapsed}" title="Fold the section into one tile; click it in the dock to open it">Fold</button>
+            <button class="icon-btn" data-del="${s.id}" title="Delete this section (what's in it moves to the section next to it)" ${dock.length < 2 ? "disabled" : ""}>${svg("trash")}</button>`}
+        </div>
+        <div class="chips" data-zone="items" data-sec="${s.id}">
+          ${chips}${s.items.length ? "" : `<span class="empty">Empty: drag icons or widgets here</span>`}
+          <button class="chip add" data-add="${s.id}">+ Widget</button>
+        </div>
+        ${sel ? `<div class="chip-opts"><b>${esc(itemName(sel))}</b>${options(sel)}
+          <button class="btn" data-remove="${sel.id}" style="margin-left:auto">${sel.kind === "app" ? "Unpin" : "Remove"}</button></div>` : ""}
+      </section>`;
+    }
+    // Nothing of this page is built (and no icon loaded) until it's first opened: the General
+    // page alone costs the engine less memory.
+    let opened = false;
+    window.kdShowSections = () => {
+      if (!opened) { opened = true; window.ipc.postMessage("icons"); }
+      render();
+    };
+    function render() {
+      if (root.hidden) return; // drawn when the page is shown
+      if (!state) {
+        root.innerHTML = `<h1>Sections &amp; widgets</h1><div class="card"><div class="what">${esc(kd.sections_problem || "config.toml couldn't be read.")}</div></div>`;
+        return;
+      }
+      const left = state.sections[0];
+      const dock = dockSecs();
+      const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const scroll = main.scrollTop;
+      root.innerHTML = `
+        <div class="sticky">
+          <h1>Sections &amp; widgets</h1>
+          <p class="lead">Drag things around on the little dock or on the cards. Click a section to jump to its card.</p>
+          <div class="screen">
+            <div class="cap">Bottom of your screen</div>
+            <div class="strip">
+              <div class="island">${msec(left)}</div>
+              <div class="grow"></div>
+              <div class="island" data-zone="secs">
+                <div class="fixed-start" title="Start and Search always come first">${svg("start")}<span class="pill">${svg("search")}Search</span></div>
+                ${dock.map(msec).join("")}
+                <button class="add-sec" data-new-after="${dock[dock.length - 1].id}" title="New section at the end">+</button>
+              </div>
+              <div class="grow"></div>
+              <div class="island status-island" title="The status island (not editable here)">${time}</div>
+            </div>
+            <div class="screen-gap"></div>
+          </div>
+        </div>
+        ${card(left)}
+        <div class="fixed-row">${svg("lock")} Start and Search always come first in the dock.</div>
+        <div class="cards" data-zone="secs">${dock.map(card).join("")}</div>
+        <button class="newsec" data-new>+ New section</button>`;
+      main.scrollTop = scroll;
+      fit();
+    }
+    // The little dock shrinks to fit the window (a long dock would otherwise scroll sideways);
+    // below 60% it scrolls after all, so it stays big enough to aim at.
+    function fit() {
+      const screen = root.querySelector(".screen"), strip = root.querySelector(".strip");
+      if (!screen || !strip) return;
+      strip.style.zoom = 1;
+      const room = screen.clientWidth - 20;
+      const zoom = Math.max(0.6, Math.min(1, room / strip.scrollWidth));
+      strip.style.zoom = zoom;
+      screen.style.overflowX = zoom > 0.6 ? "hidden" : "auto";
+    }
+    addEventListener("resize", fit);
+    const showCard = (id) => root.querySelector(`.scard[data-sec="${id}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+
+    // ---- clicks and edits ----
+    root.addEventListener("click", (e) => {
+      if (justDragged || e.target.closest("input, select, label")) return;
+      const t = e.target.closest("button, .chip, .mitem, [data-pick]");
+      if (!t) return;
+      const d = t.dataset;
+      const fromDock = !!t.closest(".screen");
+      if (d.del) deleteSection(d.del);
+      else if (d.run) { if (runningSec() !== sec(d.run)) edit(() => state.sections.forEach((s) => { s.running = s.id === d.run; })); }
+      else if (d.fold) edit(() => { sec(d.fold).collapsed = !sec(d.fold).collapsed; });
+      else if (d.new !== undefined) newSection(null);
+      else if (d.newAfter) newSection(d.newAfter);
+      else if (d.add) { const r = t.getBoundingClientRect(); addWidget(d.add, r.left, r.bottom + 4); }
+      else if (d.remove) removeItem(d.remove);
+      else if (d.id && (t.classList.contains("chip") || t.classList.contains("mitem"))) {
+        const f = findItem(d.id);
+        selItem = selItem === d.id && !fromDock ? null : d.id;
+        selSec = f.s.id;
+        render();
+        if (fromDock) showCard(selSec);
+      } else if (d.pick) {
+        selSec = d.pick;
+        render();
+        if (fromDock) showCard(d.pick);
+      }
+    });
+    root.addEventListener("change", (e) => {
+      const d = e.target.dataset;
+      if (d.name) {
+        const s = sec(d.name), name = e.target.value.trim();
+        if (s && !s.left && name && name !== s.name) edit(() => { s.name = name; });
+        else if (s) e.target.value = s.left ? "Left island" : s.name;
+      } else if (d.opt) {
+        const f = findItem(d.id);
+        if (f) edit(() => { f.it[d.opt] = d.opt === "graph" ? e.target.checked : e.target.value; });
+      }
+    });
+    root.addEventListener("keydown", (e) => {
+      if (e.target.dataset.name && e.key === "Enter") e.target.blur();
+      if (e.target.dataset.name && e.key === "Escape") { e.target.value = sec(e.target.dataset.name)?.name ?? ""; e.target.blur(); }
+    });
+
+    // ---- dragging: items between sections, sections in order ----
+    root.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || waiting || e.target.closest("input, select, button")) return;
+      let el = e.target.closest('[data-drag="item"]');
+      let kind = "item";
+      if (!el) {
+        // A section moves by its card's grip, or by dragging it on the little dock.
+        const grip = e.target.closest("[data-handle]");
+        const onDock = e.target.closest('[data-zone="secs"] > .msec');
+        el = grip ? grip.closest('[data-drag="sec"]') : onDock;
+        kind = "sec";
+      }
+      if (!el) return;
+      const id = kind === "sec" ? el.dataset.sec : el.dataset.id;
+      if (kind === "sec" && (!sec(id) || sec(id).left)) return;
+      drag = { el, kind, id, x0: e.clientX, y0: e.clientY, started: false };
+    });
+    addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      if (!drag.started) {
+        if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 5) return;
+        drag.started = true;
+        closeMenu();
+        const r = drag.el.getBoundingClientRect();
+        drag.dx = drag.x0 - r.left; drag.dy = drag.y0 - r.top;
+        drag.ghost = drag.el.cloneNode(true);
+        drag.ghost.classList.add("ghost");
+        if (drag.el.closest(".screen")) drag.ghost.classList.add("dark");
+        drag.ghost.style.width = r.width + "px";
+        document.body.append(drag.ghost);
+        drag.el.classList.add("dragging");
+        drag.marker = document.createElement("div");
+        drag.marker.className = "marker";
+        document.body.style.cursor = "grabbing";
+        drag.raf = requestAnimationFrame(autoScroll);
+      }
+      drag.x = e.clientX; drag.y = e.clientY;
+      drag.ghost.style.left = e.clientX - drag.dx + "px";
+      drag.ghost.style.top = e.clientY - drag.dy + "px";
+      aim(e.clientX, e.clientY);
+    });
+    addEventListener("pointerup", () => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      if (!d.started) return;
+      cancelAnimationFrame(d.raf);
+      d.ghost.remove();
+      d.marker.remove();
+      d.el.classList.remove("dragging");
+      document.body.style.cursor = "";
+      root.querySelectorAll(".drop-on").forEach((z) => z.classList.remove("drop-on"));
+      justDragged = true;
+      setTimeout(() => { justDragged = false; });
+      if (d.target) drop(d); else render();
+      if (held) { const [m, p] = held; held = null; window.kdSections(m, p); }
+    });
+    // Held just under the little dock or at the window's bottom edge: the cards scroll along.
+    // (Over the little dock itself nothing scrolls: that's where you aim at it.)
+    function autoScroll() {
+      if (!drag) return;
+      const top = root.querySelector(".sticky").getBoundingClientRect().bottom;
+      const bottom = main.getBoundingClientRect().bottom;
+      const y = drag.y;
+      const v = y >= top && y < top + 40 ? -(top + 40 - y) / 3
+        : y > bottom - 40 ? (y - bottom + 40) / 3 : 0;
+      if (v) {
+        main.scrollTop += Math.max(-14, Math.min(14, v));
+        aim(drag.x, drag.y);
+      }
+      drag.raf = requestAnimationFrame(autoScroll);
+    }
+    // Where would it land? Shows the marker there and remembers it.
+    function aim(x, y) {
+      const d = drag;
+      root.querySelectorAll(".drop-on").forEach((z) => z.classList.remove("drop-on"));
+      d.target = null;
+      const under = document.elementFromPoint(x, y);
+      const zone = under?.closest(d.kind === "item" ? '[data-zone="items"]' : '[data-zone="secs"]');
+      if (!zone) { d.marker.remove(); return; }
+      if (d.kind === "item") zone.classList.add("drop-on");
+      const cards = zone.classList.contains("cards");
+      const match = d.kind === "item" ? '[data-drag="item"]' : cards ? '[data-drag="sec"]' : ".msec";
+      const kids = [...zone.children].filter((c) => c.matches(match) && c !== d.el && (d.kind === "item" || c.dataset.sec !== d.id));
+      let before = null, index = kids.length;
+      for (let i = 0; i < kids.length; i++) {
+        const r = kids[i].getBoundingClientRect();
+        const first = cards && d.kind === "sec" ? y < r.top + r.height / 2
+          : (y < r.top || (y <= r.bottom && x < r.left + r.width / 2));
+        if (first) { before = kids[i]; index = i; break; }
+      }
+      const tail = d.kind === "item" ? zone.querySelector(":scope > .chip.add, :scope > .label, :scope > .empty, :scope > .mempty")
+        : zone.querySelector(":scope > .add-sec");
+      zone.insertBefore(d.marker, before || tail || null);
+      d.target = { zone, index };
+    }
+    function drop(d) {
+      if (d.kind === "item") {
+        const f = findItem(d.id);
+        const to = sec(d.target.zone.dataset.sec);
+        if (!f || !to) return render();
+        const same = f.s === to && (d.target.index === f.i);
+        if (same) return render();
+        edit(() => {
+          f.s.items.splice(f.i, 1);
+          // Onto a folded section: at its end (its items aren't shown to aim between).
+          const at = to.collapsed ? to.items.length : Math.min(d.target.index, to.items.length);
+          to.items.splice(at, 0, f.it);
+          selSec = to.id;
+        });
+      } else {
+        const s = sec(d.id);
+        const others = dockSecs().filter((x) => x !== s);
+        if (dockSecs().indexOf(s) === d.target.index) return render();
+        edit(() => {
+          others.splice(d.target.index, 0, s);
+          state.sections = [state.sections[0], ...others];
+          selSec = s.id;
+        });
+      }
+    }
+
+    if (kd.sections) load(kd.sections);
+    if (!root.hidden) window.kdShowSections(); // started with --page sections
+  })();
 </script>
 </body>
 </html>
