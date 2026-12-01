@@ -1010,4 +1010,5 @@ Repo stays **private** until this milestone is done.
   sum); with widgets it sums the bell over every tile centre (+10%) — a test sweeps the mouse over three wide widgets
   and fails with the old bound (bar 1.5 px outside the region). Region height: widgets stand 4 px taller. Hover
   plate on widgets only with magnification off now. Live: brightness widget magnified, crisp, label above it. No
-  idle work added (paste only while hovering). 211 tests.
+  idle work added (paste only while hovering). 211 tests. Hover cost, A/B vs 6.7b (same config, 8 s scripted sweeps
+  over the dock, 4 alternating rounds): old 1.89–2.00%, new 1.94–2.18% of all cores — about +0.1%.
