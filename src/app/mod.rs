@@ -422,6 +422,7 @@ pub fn run(args: &[String]) -> Result<()> {
         render_frame();
         let _ = PostMessageW(Some(hwnd), TAKE_OVER_MSG, WPARAM(0), LPARAM(0));
         trayicon::add(hwnd);
+        register_hotkey(hwnd); // Win+Shift+D shows the slid-away dock (7.1c)
         // Don't let a config problem pass silently (it once looked like "all my pins are gone").
         if let Some(problem) = config_problem {
             trayicon::notify(hwnd, &problem.title, &problem.text);

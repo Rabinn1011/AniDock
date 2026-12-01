@@ -194,7 +194,7 @@ Repo stays **private** until this milestone is done.
   it with no reveal. Hidden = nothing drawn. Default stays Reserve space; dock + status island + left island hide
   together (user). In the floating modes the dock is bigger (`overlay_size`, default 125%, 100–150% in Settings)
   and lifted 10 px off the edge (user).
-- ☐ 7.1c Hidden-dock extras (user, 2026-12-01): an app's attention flash peeks the hidden dock; a hotkey shows it
+- ✅ 7.1c Hidden-dock extras (user, 2026-12-01): an app's attention flash peeks the hidden dock; a hotkey shows it
 - ☐ 7.2 General: position, size, auto-hide, taskbar hide mode, start with Windows
 - ☐ 7.3 Sections & widgets editor (drag & drop) (user, 4.2): create / rename / delete / reorder your own
   sections; put widgets anywhere — any section, any position, including the very left of the dock
@@ -1095,3 +1095,9 @@ Repo stays **private** until this milestone is done.
 - 2026-12-01 — Fix (user): right-clicking the dock turned Keep awake off. Every right-click menu measures a throwaway widget of
   each kind for "Add widget" (`widgets::new_width`), and dropping the throwaway cup ran its "removed from the dock → off"
   code. Now only a cup the dock has updated (`in_dock`) does that. Found with a temporary backtrace in `set_awake`.
+- 2026-12-01 — 7.1c done (`app/hiding.rs`): an app starting to flash peeks the away dock ≈ 3 s (1.5 s hold + the usual 1.5 s
+  countdown; moving onto it keeps it up), once per window until you bring that window to the front — the 3.10 flash
+  detection reads a long-flashing window as stopped/started again, which re-peeked every few seconds in the first test.
+  Win+Shift+D (user's pick; Win+J / Win+Y / Win+` were also free on this PC) shows / hides the away dock. Neither over a
+  fullscreen app. No idle cost (no timers; RegisterHotKey + the existing flash events). Tested with a non-activating
+  flashing WinForms window (one peek, up 2.8 s) and by the user (hotkey). 220 tests.

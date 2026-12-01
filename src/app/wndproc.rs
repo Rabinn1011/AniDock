@@ -205,6 +205,10 @@ pub(super) extern "system" fn wndproc(
                 mode_changed(hwnd);
                 LRESULT(0)
             }
+            WM_HOTKEY if wparam.0 as i32 == HOTKEY_ID => {
+                hotkey(hwnd);
+                LRESULT(0)
+            }
             crate::shell::edge_reveal::MOUSE_MSG => {
                 mouse_at_edge(hwnd);
                 LRESULT(0)

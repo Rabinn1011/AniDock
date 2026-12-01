@@ -56,6 +56,7 @@ pub(super) unsafe extern "system" fn on_window_event(
 ) {
     // Focus changes are rare (one per user action) and always worth a look.
     if event == EVENT_SYSTEM_FOREGROUND {
+        seen(hwnd); // its next alert may peek the dock again (7.1c)
         request_rescan();
         recheck_fullscreen_soon();
         if is_taskbar(hwnd) {
@@ -329,6 +330,8 @@ pub(super) fn note_flash(window: HWND) {
             eprintln!("{} attention: flash from {window:?}", log_time());
         }
         request_frame();
+        // Slid away (7.1b): come up for a moment to show which app it is (7.1c).
+        alert_peek(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _), window);
     }
 }
 

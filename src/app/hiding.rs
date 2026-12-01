@@ -14,7 +14,9 @@
 //!   changed). Dodge: covered → away, uncovered → back. Auto-hide: away unless the mouse is on it.
 //! - the edge strip: the mouse reached the bottom edge → after `REVEAL_MS`, still there → back.
 //! - `AWAY_TIMER`, while it's up over windows: the mouse has left it for `AWAY_ROUNDS` checks
-//!   (≈ 1.5 s) → away. (Polling a few times a second only while the mouse is somewhere near the dock in these
+//!   (≈ 1.5 s) → away.
+//! - 7.1c: an app starting to flash for attention peeks the away dock for ≈ 3 s (`peek`), and
+//!   Win+Shift+D shows / hides it (`hotkey`). (Polling a few times a second only while the mouse is somewhere near the dock in these
 //!   modes, instead of chasing WM_MOUSELEAVE across the dock, its previews and its menus.)
 
 use super::*;
@@ -22,6 +24,9 @@ use crate::config::DockMode;
 use crate::shell::edge_reveal;
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromWindow};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, VK_D,
+};
 
 thread_local! {
     static MODE: Cell<DockMode> = const { Cell::new(DockMode::Reserve) };
@@ -40,6 +45,12 @@ thread_local! {
     static OUTSIDE: Cell<u8> = const { Cell::new(0) };
     /// `AWAY_TIMER` is running: the countdown, not `reconsider`, decides when it goes.
     static WATCHING: Cell<bool> = const { Cell::new(false) };
+    /// A peek (alert or hotkey) holds it up until then, mouse or not.
+    static HOLD_UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Windows whose alert already peeked: not again until you've been to them (`seen`). A
+    /// window flashing on and on (Discord, Teams) would otherwise pop the dock up every few
+    /// seconds — the flash detection sees each long pause as "stopped" (measured in 7.1c).
+    static PEEKED: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Posted to ourselves: the mode changed (picked in a menu, or config.toml was edited).
@@ -57,6 +68,11 @@ const REVEAL_MS: u32 = 250;
 /// this many checks in a row found it elsewhere: ≈ 1.5 s (user: ½ s was too quick, "1 more second").
 const AWAY_CHECK_MS: u32 = 250;
 const AWAY_ROUNDS: u8 = 6;
+/// A peek holds the dock up this long (ms); then the usual countdown: ≈ 3 s up in all (user).
+const PEEK_HOLD_MS: u64 = 1500;
+/// The show-the-dock shortcut (user picked Win+Shift+D: "D for dock"). Its id for WM_HOTKEY.
+pub(super) const HOTKEY_ID: i32 = 1;
+
 /// Slide durations (ms) and curves (CSS cubic-bezier): speeding up on the way out, slowing
 /// down on the way in, like Windows' own taskbar.
 const OUT_MS: u32 = 170;
@@ -304,6 +320,70 @@ fn come_back(hwnd: HWND) {
     watch_mouse(hwnd);
 }
 
+/// `window` started flashing for attention (7.1c): an away dock slides up for a few seconds so
+/// you see which app. Once per alert, and not over a fullscreen app (a game or a film stays
+/// undisturbed).
+pub(super) fn alert_peek(hwnd: HWND, window: HWND) {
+    let first = PEEKED.with(|p| {
+        let mut p = p.borrow_mut();
+        p.retain(|&w| tracker::exists(w)); // forget closed windows
+        let first = !p.contains(&window);
+        if first {
+            p.push(window);
+        }
+        first
+    });
+    if first {
+        peek(hwnd);
+    }
+}
+
+/// You went to `window` (it came to the front): its next alert may peek again.
+pub(super) fn seen(window: HWND) {
+    PEEKED.with(|p| p.borrow_mut().retain(|&w| w != window));
+}
+
+/// Bring an away dock up for a few seconds (an alert, or the hotkey).
+fn peek(hwnd: HWND) {
+    if reserving() || FULLSCREEN.get() {
+        return;
+    }
+    if cfg!(debug_assertions) {
+        eprintln!("{} dock: peek", log_time());
+    }
+    HOLD_UNTIL.set(Some(Instant::now() + Duration::from_millis(PEEK_HOLD_MS)));
+    if AWAY.get() {
+        come_back(hwnd);
+    } else {
+        watch_mouse(hwnd); // up already: the hold restarts its countdown
+    }
+}
+
+/// Register Win+Shift+D (7.1c). Fails if another program took it first — then only the edge
+/// brings the dock back.
+pub(super) fn register_hotkey(hwnd: HWND) {
+    let mods = MOD_WIN | MOD_SHIFT | MOD_NOREPEAT;
+    if let Err(e) = unsafe { RegisterHotKey(Some(hwnd), HOTKEY_ID, mods, VK_D.0 as u32) } {
+        eprintln!(
+            "Win+Shift+D is taken by another program ({e}); the dock shows from the edge only"
+        );
+    }
+}
+
+/// Win+Shift+D: an away dock comes up (like an alert peek); an up one goes away — unless
+/// nothing covers it in Dodge windows (it would only come straight back).
+pub(super) fn hotkey(hwnd: HWND) {
+    if reserving() || FULLSCREEN.get() {
+        return;
+    }
+    if AWAY.get() {
+        peek(hwnd);
+    } else if mode() == DockMode::AutoHide || covered(hwnd) == Some(true) {
+        HOLD_UNTIL.set(None);
+        go_away(hwnd);
+    }
+}
+
 /// Start the `AWAY_TIMER` checks (they stop themselves when not needed).
 fn watch_mouse(hwnd: HWND) {
     OUTSIDE.set(0);
@@ -340,7 +420,8 @@ fn slide(hwnd: HWND, away: bool, ms: u32) {
 /// Should the dock stay up? The mouse is on it (or one of its previews / menus), on the
 /// bottom edge, or busy with it (a press, a drag, an open menu).
 fn keep_up(hwnd: HWND) -> bool {
-    MENU_OPEN.get() || DRAGGING.get() || PRESSED.get().is_some() || mouse_near(hwnd)
+    let held = HOLD_UNTIL.get().is_some_and(|until| Instant::now() < until);
+    held || MENU_OPEN.get() || DRAGGING.get() || PRESSED.get().is_some() || mouse_near(hwnd)
 }
 
 fn mouse_near(hwnd: HWND) -> bool {

@@ -347,7 +347,7 @@ const HEADER: &str = "\
 #        mode = 'reserve' (maximized windows stop above the dock), 'dodge' (windows fill the
 #        screen; the dock slides away while a maximized or snapped window is over it — rest the
 #        mouse on the bottom edge to bring it back) or 'auto-hide' (hidden until the mouse rests
-#        on the bottom edge). overlay_size = how big the dock is in those two modes (1.0 = as in
+#        on the bottom edge; Win+Shift+D shows / hides it too). overlay_size = how big the dock is in those two modes (1.0 = as in
 #        'reserve', up to 1.5).
 # [dock.look_when] a different look while: window_open, maximized, start_search, task_view,
 #        energy_saver (e.g. maximized = 'opaque'). Left out = same as `look`.
