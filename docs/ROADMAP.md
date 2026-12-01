@@ -158,6 +158,10 @@ Repo stays **private** until this milestone is done.
   ゴゴゴ (CPU spike) and キラッ (Pomodoro done) come with their triggers (6.7 / later)
 - ✅ 6.7 Emote marks (!, sweat drop, anger vein) for attention/error/CPU spike (anime level; user picks: sweat =
   launch problems, vein = CPU ≥ 90% for 5 s, once until it drops below 70%)
+- ✅ 6.7b Left island (user, 2026-12-01): a third island at the screen's left edge for anything — apps, widgets;
+  invisible while empty, shows an empty slot while you drag ("there's a place here too"). Widgets / pins dropped
+  there are saved there; running apps sit there unpinned while open (pin via right-click, as in the dock). Room
+  (my pick, user OK'd "the dock comes first"): the dock never moves for it; it folds into its folder first.
 - ☐ 6.8 Anime theme: ink outlines, screentone dock surface, wire up effect map (Scope §8)
 - ☐ 6.9 Optional SFX sounds (off by default)
 - Budget check: —
@@ -986,3 +990,14 @@ Repo stays **private** until this milestone is done.
   nothing until a mark plays (same paste path as the words). A capture once showed the CPU widget at 54–73%
   while Windows' counter read 96–100%: checked — the widget's formula matches the counter window for window
   (86/86, 97/97, 98/98, 91/91 %); the gap was the test (8 load jobs starting and stopping seconds apart). 200 tests.
+- 2026-12-01 — 6.7b done (`ui/dock/left.rs`): the left island is a section flagged `left = true`, always the last one
+  in the dock's list (adding it renumbers nothing), so tiles, drag & drop, drop slots, folders and widgets work
+  there unchanged; only the layout differs — its tiles start at the screen's left edge (bar coordinates, negative),
+  no divider, magnify rightwards only. Own bar, blur layer (3rd backdrop) and window-region rect, all absent while
+  empty. Empty island isn't saved (made up again on load). Can be collapsed / renamed, not moved / deleted / split.
+  Room: the dock keeps its place; the island folds when it doesn't fit left of it; the dock only gives way for the
+  folder. Fixed on the way: the magnification peak was clamped to the dock's own span (island icons never grew);
+  sections folded / opened for room by themselves never re-armed the widget timer (a widget stayed "–" until some
+  other event) — now any self-fold re-runs the scheduler. Live: CPU widget + Discord + a running Character Map
+  dragged in and out, slot while dragging, magnification, config round trip. Idle unchanged: 0.046% CPU, 17.2 MB
+  private WS + 1.4 MB watchdog (release). 210 tests.

@@ -18,6 +18,9 @@
 //! **The dock is full** (user, 6.0): "Add widget ▸" greys out each widget that wouldn't fit
 //! even with every other section folded — so the dock never runs into the island by adding.
 //! Open apps can't be refused; if they overflow it, folding is all there is.
+//!
+//! **The left island (6.7b)** gives way first: it folds into its folder when it doesn't fit
+//! left of the dock; the dock's sections only fold for the room that folder needs.
 
 use super::*;
 
@@ -34,7 +37,7 @@ impl Dock {
             }
             self.opened = Some(s);
             self.rebuild();
-            return Some(self.sections.clone());
+            return Some(self.to_save());
         }
         if self.opened == Some(s) {
             self.opened = None; // collapsed by hand now: no longer held open
@@ -42,7 +45,7 @@ impl Dock {
         let section = self.sections.get_mut(s)?;
         section.collapsed = !section.collapsed;
         self.rebuild();
-        Some(self.sections.clone())
+        Some(self.to_save())
     }
 
     /// A click on the tile at `index`: if it's a folder, open its section and return the
@@ -141,18 +144,32 @@ impl Dock {
             self.opened = None;
             wanted = self.sections_to_fold();
         }
+        // The left island folds when it doesn't fit open left of the dock as it'll be.
+        let left = self.left_section();
+        let dock_width = self.width_folding(&wanted).unwrap_or(self.rest_width);
+        if !self.sections[left].collapsed && !self.left_fits(dock_width, 0.0) {
+            wanted.push(left);
+        }
         if wanted == self.auto_folded {
             return false;
         }
         self.auto_folded = wanted;
+        self.refolded = true;
         true
+    }
+
+    /// Did sections fold or open by themselves since the last call? Then widgets may have
+    /// come into view: the app re-runs the widget scheduler (it only arms a timer for widgets
+    /// that can be seen).
+    pub fn take_refolded(&mut self) -> bool {
+        std::mem::take(&mut self.refolded)
     }
 
     /// The width the dock may take: from the screen's left edge margin to the island's gap
     /// (unlimited without an island).
     fn room(&self) -> f32 {
         self.right_limit
-            .map_or(f32::INFINITY, |limit| limit - EDGE_MARGIN)
+            .map_or(f32::INFINITY, |limit| limit - self.dock_min_left())
     }
 
     /// The fewest sections, from the last one backwards, to fold so the dock fits. Only ones
@@ -161,7 +178,7 @@ impl Dock {
     fn sections_to_fold(&self) -> Vec<usize> {
         let mut fold = Vec::new();
         let room = self.room();
-        for s in (0..self.sections.len()).rev() {
+        for s in self.dock_sections().rev() {
             if self.width_folding(&fold).is_none_or(|w| w <= room) {
                 break;
             }
@@ -196,7 +213,7 @@ impl Dock {
     fn width_with(&self, folded: impl Fn(usize) -> bool, extra: (usize, f32)) -> Option<f32> {
         let mut width = SIDE_PAD * 2.0 + SLOT + SEARCH_W;
         let mut runs = 0; // sections that take room: one divider between each two
-        for s in 0..self.sections.len() {
+        for s in self.dock_sections() {
             let open = self.section_width(s) + if extra.0 == s { extra.1 } else { 0.0 };
             if folded(s) {
                 width += ICON + SPACING;
@@ -222,6 +239,13 @@ impl Dock {
     }
 
     fn fits_with_open(&self, s: usize, extra: f32) -> bool {
+        if self.is_left(s) {
+            // Next to the dock as it is now (the dock comes first, 6.7b).
+            let dock_width = self
+                .width_folding(&self.auto_folded)
+                .unwrap_or(self.rest_width);
+            return self.left_fits(dock_width, extra);
+        }
         let foldable =
             |t: usize| self.sections[t].collapsed || self.section_width(t) > ICON + SPACING;
         let folded = |t: usize| t != s && foldable(t);

@@ -66,8 +66,9 @@ pub struct Renderer {
     slot: Cell<bool>,
     /// The visual tree's root, sized to the window.
     root: ContainerVisual,
-    /// Blur layers under the bar and the island, each clipped to a rounded rectangle.
-    backdrops: [Backdrop; 2],
+    /// Blur layers under the bar, the status island and the left island (6.7b), each clipped
+    /// to a rounded rectangle.
+    backdrops: [Backdrop; 3],
     /// The blur brushes: what's behind the window, and the wallpaper (`None` before Windows
     /// 11). Which one the layers show is `blur`.
     behind: CompositionBackdropBrush,
@@ -193,7 +194,7 @@ impl Renderer {
                     last: None,
                 })
             };
-            let backdrops = [make_backdrop()?, make_backdrop()?];
+            let backdrops = [make_backdrop()?, make_backdrop()?, make_backdrop()?];
             // Our drawing on top: the swap chain as a brush, pinned to the top-left and never
             // stretched (mid-resize the image and the visual can briefly differ in size).
             let surface = compositor
@@ -326,7 +327,7 @@ impl Renderer {
         &mut self,
         blur: Option<Blur>,
         opacity: f32,
-        shapes: [Option<D2D_RECT_F>; 2],
+        shapes: [Option<D2D_RECT_F>; 3],
         radius: f32,
     ) -> Result<()> {
         let blur = blur.filter(|_| opacity > 0.0);
@@ -340,7 +341,7 @@ impl Renderer {
         let shapes = if brush.is_some() {
             shapes
         } else {
-            [None, None]
+            [None, None, None]
         };
         if blur != self.blur {
             self.blur = blur;
@@ -356,8 +357,11 @@ impl Renderer {
         }
         let k = self.dpi / 96.0; // composition works in physical pixels
         for (backdrop, shape) in self.backdrops.iter_mut().zip(shapes) {
-            let place =
-                shape.map(|r| [r.left * k, r.top * k, r.right * k, r.bottom * k, radius * k]);
+            // A bar narrower than its corners (the left island growing in): rounder corners.
+            let place = shape.map(|r| {
+                let radius = radius.min((r.right - r.left) / 2.0).max(0.0);
+                [r.left * k, r.top * k, r.right * k, r.bottom * k, radius * k]
+            });
             if place == backdrop.last {
                 continue;
             }

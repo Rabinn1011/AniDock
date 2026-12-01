@@ -55,15 +55,17 @@ pub(super) fn section_entries(m: &mut menu::Menu, facts: &dock::MenuFacts) -> Re
         section.item_if(CMD_SECTION, &format!("{verb} {what} (no room)"), false);
     }
     section.item(CMD_RENAME, "Rename…");
-    section.item_if(CMD_MOVE_LEFT, "Move left", facts.section_at > 0);
+    // The left island (6.7b) stays where it is, and stays.
+    let dock = !facts.left;
+    section.item_if(CMD_MOVE_LEFT, "Move left", dock && facts.section_at > 0);
     section.item_if(
         CMD_MOVE_RIGHT,
         "Move right",
-        facts.section_at + 1 < facts.sections,
+        dock && facts.section_at + 1 < facts.sections,
     );
     section.separator();
     // The last section can't go: the dock always has one.
-    section.item_if(CMD_DELETE, "Delete section", facts.sections > 1);
+    section.item_if(CMD_DELETE, "Delete section", dock && facts.sections > 1);
     let title = if name.is_empty() {
         "Section".to_owned()
     } else {

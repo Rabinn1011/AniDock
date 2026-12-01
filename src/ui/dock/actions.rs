@@ -166,7 +166,8 @@ impl Dock {
                 .map(|(name, _)| self.fits_widget(g.section, widgets::new_width(name)))
                 .collect(),
             section_at: g.section,
-            sections: self.sections.len(),
+            sections: self.dock_sections().len(),
+            left: self.is_left(g.section),
             can_split: self.can_split(index),
             graph: g.widget.as_ref().and_then(|w| w.live.widget.graph()),
             drive: g.widget.as_ref().and_then(|w| w.live.widget.drive()),
@@ -256,7 +257,7 @@ impl Dock {
         let section = self.tiles[index].section.min(self.sections.len() - 1);
         self.sections[section].items.push(Item::App(pin));
         self.rebuild();
-        Some(self.sections.clone())
+        Some(self.to_save())
     }
 
     /// Unpin the app at `index` (menu "Unpin from dock"): if it's running it slides over to
@@ -270,7 +271,7 @@ impl Dock {
             .clone();
         self.remove_pin(&id);
         self.rebuild();
-        Some(self.sections.clone())
+        Some(self.to_save())
     }
 
     /// Take `app_id`'s pin out of whichever section has it.

@@ -85,6 +85,10 @@ const GAP: i32 = 1;
 // The window procedure is a plain function Windows calls, so it can't receive our state as an
 // argument. Thread-locals are the simple way to share it: only the UI thread touches them.
 // `RefCell`/`Cell` allow changing them at runtime (borrowing is checked by Rust).
+/// The window region's parts (physical px): the dock, the status island, an effect's box (6.3)
+/// and the left island (6.7b).
+type RegionRects = (RECT, RECT, Option<RECT>, Option<RECT>);
+
 thread_local! {
     static RENDERER: RefCell<Option<Renderer>> = const { RefCell::new(None) };
     static TRACKER: RefCell<Option<Tracker>> = const { RefCell::new(None) };
@@ -132,7 +136,7 @@ thread_local! {
     /// The drag window (ghost.rs), while a drag or its landing / poof plays.
     static GHOST: RefCell<Option<ghost::Ghost>> = const { RefCell::new(None) };
     /// The window region last set (physical px), to skip setting an identical one.
-    static LAST_REGION: Cell<Option<(RECT, RECT, Option<RECT>)>> = const { Cell::new(None) };
+    static LAST_REGION: Cell<Option<RegionRects>> = const { Cell::new(None) };
     /// Something changed: draw a frame at the next opportunity.
     static NEEDS_FRAME: Cell<bool> = const { Cell::new(false) };
     /// An animation is running: keep drawing a frame per screen refresh until it settles.

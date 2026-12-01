@@ -5,12 +5,11 @@
 use super::*;
 
 impl Dock {
-    /// The sections and their pins (from the config). There's always at least one.
-    pub fn set_sections(&mut self, sections: Vec<Section>) {
+    /// The sections and their pins (from the config). There's always at least one, plus the
+    /// left island last (6.7b, see `order_sections`).
+    pub fn set_sections(&mut self, mut sections: Vec<Section>) {
+        Self::order_sections(&mut sections);
         self.sections = sections;
-        if self.sections.is_empty() {
-            self.sections.push(Section::apps(Vec::new()));
-        }
     }
 
     /// New sections from an edited config (4.5): everything slides / grows / shrinks to the
@@ -175,11 +174,14 @@ impl Dock {
         // Which windows each icon had, to see which opened and closed (6.5). Not on the first
         // update: the windows already open then aren't opening.
         let had = self.started.then(|| self.window_snapshot());
-        // Where each icon sat, to slide the ones that change places (below).
-        let rest_before: Vec<(String, f32)> = self
+        // Where each icon sat, to slide the ones that change places (below): in bar
+        // coordinates, and whether it was on the left island (6.7b).
+        let left_before = self.left_section();
+        let ox_before = self.bar_origin().0;
+        let rest_before: Vec<(String, f32, bool)> = self
             .tiles
             .iter()
-            .map(|g| (g.app_id.clone(), g.rest_left))
+            .map(|g| (g.app_id.clone(), g.rest_left, g.section == left_before))
             .collect();
         // `mem::take` moves the tiles out (leaving an empty Vec) so we can rebuild the list
         // while still reusing the old entries (and their loaded icons). Each keeps its old
@@ -203,8 +205,12 @@ impl Dock {
             .map(|s| self.is_folded(s))
             .collect();
         for (s, section) in self.sections.iter().enumerate() {
-            // A folded section starts with its folder tile (its items follow, folded).
-            if folded[s] {
+            // A folded section starts with its folder tile (its items follow, folded). Not an
+            // empty left island (6.7b): nothing to fold (a running app dragged there counts).
+            let empty_left = s + 1 == self.sections.len()
+                && section.items.is_empty()
+                && !self.arranged.iter().any(|&(_, at)| at == s);
+            if folded[s] && !empty_left {
                 let id = format!("folder:{s}");
                 let mut folder = reuse(&id).unwrap_or_else(|| Tile::folder(id));
                 folder.section = s;
@@ -280,7 +286,19 @@ impl Dock {
             // stale handles would keep its "running" pill showing after the icon is gone.
             g.windows.clear();
             g.last_active = None;
-            let at = at.min(self.tiles.len());
+            // The left island's tiles come last (6.7b): a dock tile stays before them, one of
+            // the island's among them.
+            let left = self.left_section();
+            let first_left = self
+                .tiles
+                .iter()
+                .position(|t| t.section == left)
+                .unwrap_or(self.tiles.len());
+            let at = if g.section == left {
+                at.clamp(first_left, self.tiles.len())
+            } else {
+                at.min(first_left)
+            };
             // Keep the sections in order: one that ends up among another section's icons
             // (its neighbours moved) joins them, so no stray divider appears around it.
             let before = at.checked_sub(1).map(|i| self.tiles[i].section);
@@ -343,10 +361,22 @@ impl Dock {
         // them over. (Animators call this trick "FLIP".) Opening/closing apps doesn't move
         // anyone's rest spot at this instant — new icons start at zero width and closing
         // ones stay in place — so only real reorders slide.
+        //
+        // The dock's tiles compare in bar coordinates: when the dock re-centres, they move
+        // with it, they don't slide along it. The left island's stay put on screen while the
+        // dock moves (6.7b), and a tile changing islands really travels: those compare on
+        // screen.
         let mut slid = false;
+        let (left, ox) = (self.left_section(), self.bar_origin().0);
         for g in &mut self.tiles {
-            if let Some((_, was)) = rest_before.iter().find(|(id, _)| *id == g.app_id) {
-                let jump = was - g.rest_left;
+            let found = rest_before.iter().find(|(id, _, _)| *id == g.app_id);
+            if let Some(&(_, was, was_left)) = found {
+                let on_left = g.section == left;
+                let jump = if on_left || was_left {
+                    (was + ox_before) - (g.rest_left + ox)
+                } else {
+                    was - g.rest_left
+                };
                 if jump.abs() > 0.01 {
                     g.shift.nudge(jump);
                     slid = true;

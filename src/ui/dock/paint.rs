@@ -44,6 +44,25 @@ impl Dock {
             dc.FillRoundedRectangle(&bar, &brush);
             brush.SetColor(&look.outline);
             dc.DrawRoundedRectangle(&bar, &brush, 1.0, None);
+            // The left island's bar (6.7b), same look; nothing while it's empty.
+            if let Some(r) = self.left_bar_rect() {
+                // Rounder than wide while it grows in from nothing: keep the corners in.
+                let radius = theme::bar_radius().min((r.right - r.left) / 2.0);
+                let island = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: r.left + inset,
+                        top: r.top + inset,
+                        right: r.right - inset,
+                        bottom: r.bottom - inset,
+                    },
+                    radiusX: radius,
+                    radiusY: radius,
+                };
+                brush.SetColor(&look.fill);
+                dc.FillRoundedRectangle(&island, &brush);
+                brush.SetColor(&look.outline);
+                dc.DrawRoundedRectangle(&island, &brush, 1.0, None);
+            }
 
             let (mut dpi, mut _dpi_y) = (96.0, 96.0);
             dc.GetDpi(&mut dpi, &mut _dpi_y);

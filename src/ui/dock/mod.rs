@@ -40,6 +40,7 @@
 //!   arrange.rs   where dragged running apps sit (in memory, while they're open)
 //!   attention.rs flashing windows (3.10)
 //!   folders.rs   collapsed sections (4.3): folder tiles, collapse / expand, names on hover
+//!   left.rs      the left island (6.7b): a section of its own at the screen's left edge
 //!   sections.rs  menu edits (4.4c): add widget, new / rename / move / delete section
 //!   tile.rs      one tile's state, launch bounce, matching pins to programs
 //!   paint.rs     drawing
@@ -52,6 +53,7 @@ mod drag;
 mod effects;
 mod folders;
 mod layout;
+mod left;
 mod model;
 mod paint;
 mod sections;
@@ -318,10 +320,12 @@ pub struct MenuFacts {
     pub can_expand: bool,
     /// Per `widgets::KNOWN` entry: it would fit in this section ("Add widget ▸", 6.0).
     pub widget_fits: Vec<bool>,
-    /// Which section it is (0 = first) and how many there are: "Move left / right",
-    /// "Delete section" (4.4c).
+    /// Which section it is (0 = first) and how many the dock has (not counting the left
+    /// island): "Move left / right", "Delete section" (4.4c).
     pub section_at: usize,
     pub sections: usize,
+    /// It's on the left island (6.7b): its section can't be moved or deleted.
+    pub left: bool,
     /// "Move to new section" makes sense (see `Dock::can_split`).
     pub can_split: bool,
     /// A widget with a mini graph: whether it's shown ("Show graph" ✓, 5.3).
@@ -481,6 +485,8 @@ pub struct Dock {
     spread: f32,
     /// ...this much of it to the left (half while centred; all of it against the island, 6.0).
     spread_left: f32,
+    /// The left island's magnified icons' extra width (6.7b): it grows rightwards only.
+    left_spread: f32,
     /// The bar's right edge must stay left of this (surface x): the status island minus a gap
     /// (6.0). `None` = no limit (tests, or no island).
     right_limit: Option<f32>,
@@ -488,6 +494,9 @@ pub struct Dock {
     auto_folded: Vec<usize>,
     /// A folded-for-room section the user opened with a click: kept open (folders.rs).
     opened: Option<usize>,
+    /// Sections folded or opened by themselves since the app last asked (`take_refolded`):
+    /// widgets that came into view need their timer (they aren't updated while folded).
+    refolded: bool,
     /// `rebuild` is re-running itself after a re-fit (stops it recursing further).
     refitting: bool,
     /// The mouse is over the dock right now.
@@ -508,7 +517,7 @@ pub struct Dock {
 impl Default for Dock {
     fn default() -> Self {
         Self {
-            sections: vec![Section::apps(Vec::new())],
+            sections: vec![Section::apps(Vec::new()), Section::left_island()],
             dividers: Vec::new(),
             windows: Vec::new(),
             foreground: None,
@@ -552,9 +561,11 @@ impl Default for Dock {
             shown: Vec::new(),
             spread: 0.0,
             spread_left: 0.0,
+            left_spread: 0.0,
             right_limit: None,
             auto_folded: Vec::new(),
             opened: None,
+            refolded: false,
             refitting: false,
             inside: false,
             trail: false,

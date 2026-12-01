@@ -44,6 +44,11 @@ pub struct Section {
     /// Folded into one tile (4.3): a mini grid of its icons; click it to open the section.
     #[serde(default, skip_serializing_if = "is_false")]
     pub collapsed: bool,
+    /// The left island (6.7b): this section sits on its own at the screen's left edge, apart
+    /// from the dock. There's at most one; the dock keeps it last in its list. Saved only
+    /// while something is in it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub left: bool,
     /// What it holds, in order: `[[section.item]]` tables. (An empty section writes nothing,
     /// not an `item = []` line.)
     #[serde(default, rename = "item", skip_serializing_if = "Vec::is_empty")]
@@ -56,8 +61,17 @@ impl Section {
         Self {
             name: "Apps".into(),
             running: true,
-            collapsed: false,
             items: pins.into_iter().map(Item::App).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// The left island's section, empty (6.7b).
+    pub fn left_island() -> Self {
+        Self {
+            name: "Left".into(),
+            left: true,
+            ..Default::default()
         }
     }
 
@@ -418,7 +432,9 @@ fn with_sections(mut config: Config) -> Config {
 /// be halfway through fixing. (Comments the user added are lost: the file is rewritten from
 /// the parsed values.)
 pub fn save_sections(sections: &[Section]) {
-    modify(|config| config.sections = sections.to_vec());
+    // An empty left island (6.7b) isn't written: the dock makes one up when it needs it.
+    let keep = |s: &&Section| !(s.left && s.items.is_empty());
+    modify(|config| config.sections = sections.iter().filter(keep).cloned().collect());
 }
 
 /// Save the dock's look (picked in the Kiradock menu).

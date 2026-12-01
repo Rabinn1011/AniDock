@@ -148,7 +148,11 @@ pub(super) fn render_frame() {
                 // otherwise a growing icon would be cut off for one frame.
                 profile::timed("region", || update_region(&dock, &status));
                 // The blur under the bar and the island (Acrylic / Mica), in step with them.
-                let shapes = [Some(dock.bar_rect()), Some(status.rect())];
+                let shapes = [
+                    Some(dock.bar_rect()),
+                    Some(status.rect()),
+                    dock.left_bar_rect(),
+                ];
                 let style = look::style();
                 let (blur, opacity) = (style.blur, style.blur_opacity);
                 let placed = profile::timed("backdrops", || {
@@ -178,6 +182,11 @@ pub(super) fn render_frame() {
     // destroying a window sends messages).
     if let Some((_, _, false)) = drawn {
         GHOST.with(|g| g.try_borrow_mut().map(|mut g| g.take()).ok());
+    }
+    // Sections folded / opened for room this frame: widgets that came into view get their
+    // timer (a folded widget isn't updated, so none may be set).
+    if DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.take_refolded())) {
+        tick_widgets(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _));
     }
     let drawn = drawn.map(|(result, moving, _)| (result, moving));
     match drawn {
@@ -233,21 +242,22 @@ pub(super) fn update_region(dock: &Dock, status: &status::Status) {
         physical(dock.hot_rect()),
         physical(status.rect()),
         fx_rect().map(physical),
+        dock.left_hot_rect().map(physical), // the left island (6.7b)
     );
     if LAST_REGION.replace(Some(rects)) == Some(rects) {
         return;
     }
     let started = Instant::now();
     unsafe {
-        let (a, b, fx) = rects;
+        let (a, b, fx, left) = rects;
         let region = CreateRectRgn(a.left, a.top, a.right, a.bottom);
         let island = CreateRectRgn(b.left, b.top, b.right, b.bottom);
         CombineRgn(Some(region), Some(region), Some(island), RGN_OR);
         let _ = DeleteObject(island.into()); // copied into `region`; ours to free
-        if let Some(f) = fx {
-            let effects = CreateRectRgn(f.left, f.top, f.right, f.bottom);
-            CombineRgn(Some(region), Some(region), Some(effects), RGN_OR);
-            let _ = DeleteObject(effects.into());
+        for r in [fx, left].into_iter().flatten() {
+            let extra = CreateRectRgn(r.left, r.top, r.right, r.bottom);
+            CombineRgn(Some(region), Some(region), Some(extra), RGN_OR);
+            let _ = DeleteObject(extra.into());
         }
         // `false` = don't repaint: DirectComposition draws us, not WM_PAINT.
         SetWindowRgn(hwnd, Some(region), false);

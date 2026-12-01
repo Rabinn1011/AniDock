@@ -156,8 +156,16 @@ impl Dock {
 
     /// Which section `x` (bar coordinates) is over, in the rest layout: sections meet at the
     /// middle of the divider between them; before the first / after the last = those.
+    /// Left of the dock, past the middle of the gap: the left island (6.7b).
     pub(super) fn section_at(&self, x: f32) -> usize {
-        let mut shown = self.tiles.iter().filter(|g| !g.hidden());
+        let left = self.left_section();
+        if self.over_left(x) {
+            return left;
+        }
+        let mut shown = self
+            .tiles
+            .iter()
+            .filter(|g| !g.hidden() && g.section != left);
         let Some(first) = shown.next() else {
             return self.running_section();
         };
@@ -229,7 +237,7 @@ impl Dock {
             }
         }
         self.rebuild();
-        (self.sections != before).then(|| self.sections.clone())
+        (self.sections != before).then(|| self.to_save())
     }
 
     /// The drag was interrupted (the mouse capture was taken away): put the icon back where
@@ -271,6 +279,10 @@ impl Dock {
                 .iter()
                 .any(|t| t.section == s && t.app_id != dragged);
             if !empty || dragged_in == Some(s) {
+                continue;
+            }
+            // The left island's slot (6.7b): only where it fits left of the dock.
+            if self.is_left(s) && !self.left_slot_fits() {
                 continue;
             }
             let id = format!("slot:{s}");

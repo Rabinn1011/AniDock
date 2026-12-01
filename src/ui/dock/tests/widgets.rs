@@ -18,6 +18,7 @@ fn dock_with_system(system: Vec<Item>, running: &[&str]) -> Dock {
             running: false,
             collapsed: false,
             items: system,
+            ..Default::default()
         },
     ]);
     dock.update(&tracker(running));

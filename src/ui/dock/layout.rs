@@ -27,9 +27,12 @@ impl Dock {
         // Rest layout: each tile takes `presence` of a full slot (its width + spacing), so the
         // bar width follows tiles growing in and shrinking out. Plus one slot for the Start
         // button (an empty dock is just that), and the dividers' extra room.
+        // (The left island's tiles have a bar of their own, 6.7b.)
+        let left = self.left_section();
         let tiles: f32 = self
             .tiles
             .iter()
+            .filter(|t| t.section != left)
             .map(|t| t.presence() * (t.width() + SPACING))
             .sum();
         let dividers: f32 = self.dividers.iter().map(|&(_, w)| w).sum::<f32>() * DIVIDER;
@@ -55,7 +58,9 @@ impl Dock {
                     _ => error,
                 };
                 last = Some((at, error));
-                at = (at + step).clamp(-MAGNIFY_REACH, self.rest_width + MAGNIFY_REACH);
+                // (The left island, 6.7b, lies left of the dock: negative bar coordinates.)
+                let lowest = self.left_origin().min(0.0) - MAGNIFY_REACH;
+                at = (at + step).clamp(lowest, self.rest_width + MAGNIFY_REACH);
                 self.lay_out(growth, at, room);
             }
         }
@@ -64,8 +69,21 @@ impl Dock {
     /// The magnified layout with the peak at `at` (bar coordinates, rest layout). The bar grows
     /// by the icons' extra width: half on each side while there's room on the right, all of it
     /// on the left once it would reach the status island (6.0, user's pick).
+    ///
+    /// The left island's tiles (6.7b) are laid out from its own left edge, and its icons push
+    /// only each other, to the right (the screen edge is on its left).
     fn lay_out(&mut self, growth: f32, at: f32, room: f32) {
         self.shown.clear(); // keeps the Vec's memory
+        let left_s = self.left_section();
+        // Its side padding comes in with its first tile, like its width (`left_rest_width`).
+        let most = self
+            .tiles
+            .iter()
+            .filter(|t| t.section == left_s)
+            .map(Tile::presence)
+            .fold(0.0, f32::max);
+        let mut left_rest = self.left_origin() + SIDE_PAD * most;
+        let mut left_extra = 0.0;
         let mut extra = 0.0; // how much the icons so far have grown in total
         // The Start button: first slot, magnifies like any icon.
         let size = ICON * (1.0 + growth * falloff(SIDE_PAD + ICON / 2.0 - at));
@@ -78,12 +96,31 @@ impl Dock {
         let mut rest_left = FIRST_APP_LEFT; // where this icon sits unmagnified
         let mut dividers = self.dividers.iter().peekable();
         for (i, g) in self.tiles.iter_mut().enumerate() {
+            let base = g.width() * g.presence();
+            if g.section == left_s {
+                g.rest_left = left_rest;
+                let center = left_rest + g.shift.value() + base / 2.0;
+                let size = if g.widget.is_some() {
+                    base
+                } else {
+                    base * (1.0 + growth * falloff(center - at))
+                };
+                self.shown.push(Place {
+                    left: left_rest + g.shift.value() + left_extra,
+                    size,
+                    lift: g.lift(),
+                    pop: g.pop.value().max(0.0),
+                    squash: g.squash.scale(),
+                });
+                left_extra += size - base;
+                left_rest += g.presence() * (g.width() + SPACING);
+                continue;
+            }
             // A divider before this icon: its room comes first.
             if let Some(&(_, weight)) = dividers.next_if(|&&(at, _)| at == i) {
                 rest_left += weight * DIVIDER;
             }
             g.rest_left = rest_left;
-            let base = g.width() * g.presence();
             // An icon sliding to a new place (`shift`) magnifies by where it's drawn. Widgets
             // keep their size (user, 4.2) and just move over as icons before them grow.
             let center = rest_left + g.shift.value() + base / 2.0;
@@ -108,11 +145,14 @@ impl Dock {
         let left = (extra / 2.0).max(extra - room).min(extra);
         self.start.left -= left;
         self.search_left -= left;
-        for p in &mut self.shown {
-            p.left -= left;
+        for (p, g) in self.shown.iter_mut().zip(&self.tiles) {
+            if g.section != left_s {
+                p.left -= left;
+            }
         }
         self.spread = extra;
         self.spread_left = left;
+        self.left_spread = left_extra;
     }
 
     /// Where the rest layout's point `x` (bar coordinates) is drawn in the current shown
@@ -126,10 +166,19 @@ impl Dock {
                 0.0
             }
         };
-        let mut shown = x - self.spread_left + part(SIDE_PAD, ICON, self.start.size);
+        // On the left island (6.7b): only its own icons move it, and it doesn't shift left.
+        let left_s = self.left_section();
+        let on_left = self.over_left(x);
+        let mut shown = if on_left {
+            x
+        } else {
+            x - self.spread_left + part(SIDE_PAD, ICON, self.start.size)
+        };
         for (g, p) in self.tiles.iter().zip(&self.shown) {
-            let base = g.width() * g.presence();
-            shown += part(g.rest_left + g.shift.value(), base, p.size);
+            if (g.section == left_s) == on_left {
+                let base = g.width() * g.presence();
+                shown += part(g.rest_left + g.shift.value(), base, p.size);
+            }
         }
         shown
     }
@@ -164,6 +213,7 @@ impl Dock {
     pub(super) fn place_dividers(&mut self) {
         self.dividers.clear();
         let mut before = 0.0f32; // most present icon so far, in earlier sections
+        let left = self.left_section();
         let mut i = 0;
         while i < self.tiles.len() {
             // One run: this icon and the ones after it in the same section.
@@ -173,6 +223,10 @@ impl Dock {
             while end < self.tiles.len() && self.tiles[end].section == section {
                 most = most.max(self.tiles[end].presence());
                 end += 1;
+            }
+            if section == left {
+                i = end; // the left island is apart from the dock: no divider (6.7b)
+                continue;
             }
             let weight = most.min(before);
             if weight > 0.0 {
@@ -185,17 +239,10 @@ impl Dock {
 
     /// Top-left corner of the bar inside the surface (logical px): bottom-centre — or, when
     /// centred would come closer than `ISLAND_GAP` to the status island, slid left just enough
-    /// (6.0), but not past `EDGE_MARGIN` from the screen's left edge.
+    /// (6.0), but not past `EDGE_MARGIN` from the screen's left edge (or the left island's
+    /// folder, 6.7b; see `dock_left`).
     pub(super) fn bar_origin(&self) -> (f32, f32) {
-        let (w, h) = self.surface;
-        let centred = ((w - self.rest_width) / 2.0).round();
-        let left = match self.right_limit {
-            Some(limit) => centred
-                .min((limit - self.rest_width).floor())
-                .max(EDGE_MARGIN.min(centred)),
-            None => centred,
-        };
-        (left, h - BAR_HEIGHT)
+        (self.dock_left(self.rest_width), self.surface.1 - BAR_HEIGHT)
     }
 
     /// Which icon is at `x` (logical pixels from the window's left edge), as currently shown
