@@ -71,6 +71,19 @@ pub struct Theme {
     pub shape: Shape,
     pub text: Text,
     pub effects: Effects,
+    pub surface: Surface,
+}
+
+/// The manga look of the bar and the islands (6.8): see default.toml for what each does.
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Surface {
+    pub fill: f32,
+    pub edge_width: f32,
+    pub edge: Hex,
+    pub tone: f32,
+    pub tone_spacing: f32,
+    pub shade: f32,
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -171,6 +184,11 @@ const ON_LIGHT_DARKEN: f32 = 0.72;
 const MAX_BAR_RADIUS: f32 = 24.0;
 /// Icons are 36 px.
 const MAX_TILE_RADIUS: f32 = 12.0;
+/// The ink edge: thicker would eat into the icons' room (6.8).
+const MAX_EDGE: f32 = 6.0;
+/// Screentone dot spacing: finer is mush on screen, coarser isn't a tone any more.
+const MIN_TONE_SPACING: f32 = 3.0;
+const MAX_TONE_SPACING: f32 = 12.0;
 
 /// What painters need per draw call, copied out of the theme once when it's set.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -190,6 +208,22 @@ struct Palette {
     embers: u32,
     /// The closing aura: violet rim / glow, black core.
     close_aura: [u32; 2],
+    surface: SurfaceStyle,
+}
+
+/// The bar's and islands' manga look (6.8), checked into drawable ranges.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct SurfaceStyle {
+    /// Least fill opacity, 0..1.
+    pub fill: f32,
+    /// Ink edge thickness (logical px; 0 = the look's thin edge) and colour.
+    pub edge_width: f32,
+    pub edge: u32,
+    /// Screentone strength 0..1, dot spacing (logical px).
+    pub tone: f32,
+    pub tone_spacing: f32,
+    /// Cel shade band strength 0..1.
+    pub shade: f32,
 }
 
 impl Palette {
@@ -218,8 +252,24 @@ impl Palette {
             open_aura: [theme.effects.open_aura.0, theme.effects.open_aura_core.0],
             embers: theme.effects.embers.0,
             close_aura: [theme.effects.close_aura.0, theme.effects.close_aura_core.0],
+            surface: {
+                let s = &theme.surface;
+                SurfaceStyle {
+                    fill: within(s.fill, 0.0, 1.0),
+                    edge_width: within(s.edge_width, 0.0, MAX_EDGE),
+                    edge: s.edge.0,
+                    tone: within(s.tone, 0.0, 1.0),
+                    tone_spacing: within(s.tone_spacing, MIN_TONE_SPACING, MAX_TONE_SPACING),
+                    shade: within(s.shade, 0.0, 1.0),
+                }
+            },
         }
     }
+}
+
+/// `v` kept between `lo` and `hi`; a `nan` written in a theme file counts as `lo`.
+fn within(v: f32, lo: f32, hi: f32) -> f32 {
+    if v.is_nan() { lo } else { v.clamp(lo, hi) }
 }
 
 fn darken(hex: u32) -> u32 {
@@ -307,6 +357,11 @@ pub fn embers() -> u32 {
 /// The closing rings' colours: violet (rim, glow), black (core).
 pub fn close_aura() -> [u32; 2] {
     palette().close_aura
+}
+
+/// The bar's and islands' manga look (6.8).
+pub fn surface() -> SurfaceStyle {
+    palette().surface
 }
 
 /// The dust clouds' colours, in drawing order: outline, shade, light.

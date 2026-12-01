@@ -164,7 +164,12 @@ Repo stays **private** until this milestone is done.
   (my pick, user OK'd "the dock comes first"): the dock never moves for it; it folds into its folder first.
 - ✅ 6.7c Widgets magnify on hover like icons (user, 2026-12-01; they kept their size since 4.2): grow from the floor,
   stay sharp (a second picture drawn at the peak size, shrunk smoothly), menu and label just above them.
-- ☐ 6.8 Anime theme: ink outlines, screentone dock surface, wire up effect map (Scope §8)
+- ◐ 6.8 Anime theme: ink outlines, screentone dock surface, wire up effect map (Scope §8). User picks (2026-12-01):
+  two switchable built-in themes (Anime Night, Anime Paper), ink outlines on app icons, hover glint.
+  - ✅ 6.8a Both themes + the manga surface on the bar and both islands: ink edge, screentone, cel shade, least fill
+    (theme `[surface]`, tunable live)
+  - ☐ 6.8b Ink outlines around app icons (drawn once per icon)
+  - ☐ 6.8c Hover glint (anime level)
 - ☐ 6.9 Optional SFX sounds (off by default)
 - Budget check: —
 
@@ -1012,3 +1017,14 @@ Repo stays **private** until this milestone is done.
   plate on widgets only with magnification off now. Live: brightness widget magnified, crisp, label above it. No
   idle work added (paste only while hovering). 211 tests. Hover cost, A/B vs 6.7b (same config, 8 s scripted sweeps
   over the dock, 4 alternating rounds): old 1.89–2.00%, new 1.94–2.18% of all cores — about +0.1%.
+- 2026-12-01 — 6.8a done (`render/surface.rs`): one painter for the bar, the left island and the status island.
+  Theme `[surface]`: `fill` (least fill opacity, so Paper stays paper over Acrylic/Mica's blur), `edge_width` /
+  `edge` (thick ink edge inside the rect, with the look's thin light line just inside it — the ink alone vanished on
+  the user's dark wallpaper), `tone` / `tone_spacing` (screentone: one dot column the bar's height drawn once into a
+  bitmap, dots growing towards the bottom, repeated sideways by a wrap bitmap brush; re-made on theme / ink flip /
+  DPI change), `shade` (hard cel band over the lower 38%, a clipped fill). Default theme: all off (unchanged look).
+  Built-ins are theme files now, `based_on = "default"`: anime-night (ink-blue, violet accent, panel corners,
+  Segoe UI Semibold, preset anime; flips to paper over light windows — checked live over a white window),
+  anime-paper (cream fill 0.96, black ink, grey dots). Cost, KIRADOCK_PROFILE=spin (frames non-stop, same exe,
+  4 alternating rounds): default 1.94–2.06%, anime-night 1.90–2.24% of all cores (~+0.07%); idle unchanged.
+  213 tests.

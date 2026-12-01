@@ -1,0 +1,36 @@
+# Anime Night (6.8): a night-time manga panel — deep ink-blue bar with a thick black ink edge,
+# light screentone dots fading in towards the bottom, a hard cel-shaded lower band, violet
+# accents. Over light windows it turns into a paper panel with dark ink.
+based_on = "default"
+
+[colours]
+ink = "#F4F1FF"
+bar = "#14121F"
+accent = "#B48CFF"
+good = "#5BE38A"
+warn = "#FFC53D"
+bad = "#FF4D6A"
+ink_on_light = "#120F1C"
+bar_on_light = "#F2EEE4"
+accent_on_light = "#6B3FD6"
+good_on_light = "#1E9E55"
+warn_on_light = "#B86E00"
+bad_on_light = "#D2283C"
+
+[shape]
+# Squarer than the default: panel corners.
+bar_radius = 10
+tile_radius = 6
+
+[text]
+font = "Segoe UI Semibold"
+
+[effects]
+preset = "anime"
+
+[surface]
+edge_width = 2.5
+edge = "#05040A"
+tone = 0.20
+tone_spacing = 5
+shade = 0.20

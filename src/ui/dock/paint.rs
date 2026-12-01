@@ -26,42 +26,13 @@ impl Dock {
             // One brush, recoloured as we go (cheap).
             let brush = dc.CreateSolidColorBrush(&ink(Role::Ink, 1.0), None)?;
 
-            let inset = 0.5; // keeps the 1px outline inside the bar, crisp
-            let bar = D2D1_ROUNDED_RECT {
-                rect: at(
-                    inset - grow_left,
-                    inset,
-                    bar_width + grow_right - inset,
-                    BAR_HEIGHT - inset,
-                ),
-                radiusX: theme::bar_radius(),
-                radiusY: theme::bar_radius(),
-            };
-            // Fill and edge from the dock's look (3.7; Acrylic/Mica: the blur is underneath,
-            // put there by the renderer at `bar_rect`).
-            let look = crate::render::look::style();
-            brush.SetColor(&look.fill);
-            dc.FillRoundedRectangle(&bar, &brush);
-            brush.SetColor(&look.outline);
-            dc.DrawRoundedRectangle(&bar, &brush, 1.0, None);
-            // The left island's bar (6.7b), same look; nothing while it's empty.
+            // The bar, then the left island's (6.7b; nothing while it's empty): fill, edge and
+            // the theme's manga surface (render/surface.rs, 6.8). (Acrylic/Mica: the blur is
+            // underneath, put there by the renderer at `bar_rect`.)
+            let bar = at(-grow_left, 0.0, bar_width + grow_right, BAR_HEIGHT);
+            crate::render::surface::paint(dc, &brush, bar);
             if let Some(r) = self.left_bar_rect() {
-                // Rounder than wide while it grows in from nothing: keep the corners in.
-                let radius = theme::bar_radius().min((r.right - r.left) / 2.0);
-                let island = D2D1_ROUNDED_RECT {
-                    rect: D2D_RECT_F {
-                        left: r.left + inset,
-                        top: r.top + inset,
-                        right: r.right - inset,
-                        bottom: r.bottom - inset,
-                    },
-                    radiusX: radius,
-                    radiusY: radius,
-                };
-                brush.SetColor(&look.fill);
-                dc.FillRoundedRectangle(&island, &brush);
-                brush.SetColor(&look.outline);
-                dc.DrawRoundedRectangle(&island, &brush, 1.0, None);
+                crate::render::surface::paint(dc, &brush, r);
             }
 
             let (mut dpi, mut _dpi_y) = (96.0, 96.0);

@@ -8,11 +8,16 @@ use crate::config::{Problem, config_dir};
 /// The built-in default theme, as written in a theme file.
 pub(super) const DEFAULT: &str = include_str!("default.toml");
 
+/// Built-in themes, by name, as written in theme files (6.8: the anime ones, `based_on` the
+/// default like a user's file).
+const BUILT_IN: [(&str, &str); 3] = [
+    ("default", DEFAULT),
+    ("anime-night", include_str!("anime-night.toml")),
+    ("anime-paper", include_str!("anime-paper.toml")),
+];
+
 /// The example file written into the themes folder (never listed as a theme itself).
 const EXAMPLE: &str = "example";
-
-/// Built-in themes, by name.
-const BUILT_IN: [&str; 1] = ["default"];
 
 /// How deep `based_on` may chain (a → b → c ...): guards against a file based on itself.
 const MAX_CHAIN: usize = 8;
@@ -35,15 +40,23 @@ pub fn names() -> Vec<String> {
                 return None;
             }
             let name = path.file_stem()?.to_str()?.to_owned();
-            (name != EXAMPLE && !BUILT_IN.contains(&name.as_str())).then_some(name)
+            (name != EXAMPLE && built_in(&name).is_none()).then_some(name)
         })
         .collect();
     files.sort_by_key(|n| n.to_lowercase());
     BUILT_IN
         .iter()
-        .map(|s| s.to_string())
+        .map(|(name, _)| name.to_string())
         .chain(files)
         .collect()
+}
+
+/// The text of the built-in theme `name`, if there's one.
+fn built_in(name: &str) -> Option<&'static str> {
+    BUILT_IN
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, text)| *text)
 }
 
 /// The theme called `name`: built in, or read from its file (plus what it's based on).
@@ -65,8 +78,7 @@ fn resolve(name: &str, chain: &mut Vec<String>) -> Result<toml::Value, Problem> 
         title: format!("Kiradock couldn't use the theme \"{name}\""),
         text: format!("{text} Using the default theme meanwhile."),
     };
-    if BUILT_IN.contains(&name) {
-        // (Only one built-in so far; the anime theme joins in 6.8.)
+    if name == "default" {
         return toml::from_str(DEFAULT).map_err(|e| problem(e.to_string()));
     }
     if chain.len() >= MAX_CHAIN || chain.iter().any(|n| n == name) {
@@ -76,11 +88,16 @@ fn resolve(name: &str, chain: &mut Vec<String>) -> Result<toml::Value, Problem> 
         )));
     }
     chain.push(name.to_owned());
-    let path = themes_dir()
-        .map(|d| d.join(format!("{name}.toml")))
-        .ok_or_else(|| problem("There's no themes folder.".into()))?;
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| problem(format!("Can't read {}: {e}.", path.display())))?;
+    let text = match built_in(name) {
+        Some(text) => text.to_owned(),
+        None => {
+            let path = themes_dir()
+                .map(|d| d.join(format!("{name}.toml")))
+                .ok_or_else(|| problem("There's no themes folder.".into()))?;
+            std::fs::read_to_string(&path)
+                .map_err(|e| problem(format!("Can't read {}: {e}.", path.display())))?
+        }
+    };
     let mut table: toml::Table = toml::from_str(&text).map_err(|e| {
         let line = e.span().map(|s| text[..s.start].matches('\n').count() + 1);
         let at = line.map(|n| format!(" (line {n})")).unwrap_or_default();

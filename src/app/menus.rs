@@ -95,6 +95,8 @@ pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
 fn theme_label(name: &str) -> String {
     match name {
         "default" => "Default".into(),
+        "anime-night" => "Anime Night".into(),
+        "anime-paper" => "Anime Paper".into(),
         _ => name.to_owned(),
     }
 }

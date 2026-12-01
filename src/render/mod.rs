@@ -22,6 +22,7 @@
 pub mod cache;
 pub mod ink;
 pub mod look;
+pub mod surface;
 
 use std::cell::Cell;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;

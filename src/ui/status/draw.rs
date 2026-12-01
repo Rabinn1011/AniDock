@@ -10,23 +10,8 @@ impl Status {
         let r = self.rect();
         unsafe {
             let brush = dc.CreateSolidColorBrush(&ink(Role::Ink, 1.0), None)?;
-            // Same look as the dock's bar (theme engine comes in 6.1).
-            let inset = 0.5;
-            let island = D2D1_ROUNDED_RECT {
-                rect: D2D_RECT_F {
-                    left: r.left + inset,
-                    top: r.top + inset,
-                    right: r.right - inset,
-                    bottom: r.bottom - inset,
-                },
-                radiusX: theme::bar_radius(),
-                radiusY: theme::bar_radius(),
-            };
-            let look = crate::render::look::style();
-            brush.SetColor(&look.fill);
-            dc.FillRoundedRectangle(&island, &brush);
-            brush.SetColor(&look.outline);
-            dc.DrawRoundedRectangle(&island, &brush, 1.0, None);
+            // Same surface as the dock's bar (render/surface.rs).
+            crate::render::surface::paint(dc, &brush, r);
 
             // Hover-trail dust: on the island, behind the highlights and icons (as on the dock).
             self.puffs.paint_gpu(dc, &brush);

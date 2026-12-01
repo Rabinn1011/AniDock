@@ -65,3 +65,28 @@ fn setting_a_theme_moves_the_stamp_once() {
     assert!(!set(t)); // the same theme again: nothing to redraw
     assert_eq!(stamp(), after);
 }
+
+#[test]
+fn the_built_in_anime_themes_load() {
+    for name in ["anime-night", "anime-paper"] {
+        let t = file::load(name).unwrap_or_else(|p| panic!("{name}: {}", p.text));
+        assert_eq!(t.effects.preset, Preset::Anime, "{name}");
+        assert!(
+            t.surface.edge_width > 0.0 && t.surface.tone > 0.0,
+            "{name}: manga surface"
+        );
+        // What they don't set is the default's.
+        assert_eq!(t.effects.aura, default_theme().effects.aura, "{name}");
+    }
+    let names = file::names();
+    assert_eq!(&names[..3], ["default", "anime-night", "anime-paper"]);
+}
+
+#[test]
+fn the_default_surface_is_plain() {
+    let s = Palette::of(&default_theme()).surface;
+    assert_eq!(
+        (s.fill, s.edge_width, s.tone, s.shade),
+        (0.0, 0.0, 0.0, 0.0)
+    );
+}
