@@ -14,8 +14,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindowRect, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible,
+    GWL_STYLE, GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindowLongW, GetWindowRect,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, WS_CAPTION,
 };
 
 /// Is a fullscreen window in front on the dock's monitor?
@@ -26,6 +26,13 @@ pub fn in_front(dock: HWND) -> bool {
             return false;
         }
         if crate::apps::tracker::is_cloaked(fg) || !counts(fg) {
+            return false;
+        }
+        // A maximized window with a title bar isn't fullscreen. With nothing reserved (7.1b:
+        // Dodge windows / Auto-hide) it covers the whole monitor too, but it's a normal app
+        // window; games and F11 / video fullscreen have no title bar.
+        let style = GetWindowLongW(fg, GWL_STYLE) as u32;
+        if IsZoomed(fg).as_bool() && style & WS_CAPTION.0 == WS_CAPTION.0 {
             return false;
         }
         // Only the dock's monitor matters (one dock, on the main screen, until 8.1).

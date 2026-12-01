@@ -29,8 +29,12 @@ fn read() -> Result<DocumentMut, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("Couldn't read config.toml: {e}")),
     };
-    text.parse::<DocumentMut>()
-        .map_err(|e| format!("config.toml has an error, so nothing was saved: {}", e.message()))
+    text.parse::<DocumentMut>().map_err(|e| {
+        format!(
+            "config.toml has an error, so nothing was saved: {}",
+            e.message()
+        )
+    })
 }
 
 /// Write the document back. To a temporary file first, then renamed over the real one: the
@@ -51,7 +55,14 @@ fn write(doc: &DocumentMut) -> Result<(), String> {
 pub struct Dock {
     pub magnification: f64,
     pub hover_trail: bool,
+    /// "reserve", "dodge" or "auto-hide" (7.1b).
+    pub mode: String,
+    /// The dock's size in Dodge / Auto-hide, × the reserved size (7.1b).
+    pub overlay_size: f64,
 }
+
+/// The dock modes the page offers, as the file spells them (the dock's `DockMode`).
+const MODES: [&str; 3] = ["reserve", "dodge", "auto-hide"];
 
 impl Dock {
     /// Current values; the dock's defaults for anything left out (or unreadable).
@@ -65,6 +76,14 @@ impl Dock {
                 .and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64)))
                 .unwrap_or(1.75),
             hover_trail: get("hover_trail").and_then(|v| v.as_bool()).unwrap_or(true),
+            mode: get("mode")
+                .and_then(|v| v.as_str())
+                .filter(|m| MODES.contains(m))
+                .unwrap_or("reserve")
+                .to_owned(),
+            overlay_size: get("overlay_size")
+                .and_then(|v| v.as_float().or(v.as_integer().map(|i| i as f64)))
+                .unwrap_or(1.25),
         }
     }
 }
@@ -78,7 +97,12 @@ pub fn set(key: &str, text: &str) -> Result<(), String> {
             // Two decimals, within the range the dock accepts (it clamps to 1.0–2.5 too).
             value((x.clamp(1.0, 2.5) * 100.0).round() / 100.0)
         }
+        "overlay_size" => {
+            let x: f64 = text.parse().map_err(|_| format!("Not a number: {text}"))?;
+            value((x.clamp(1.0, 1.5) * 100.0).round() / 100.0)
+        }
         "hover_trail" => value(text == "true"),
+        "mode" if MODES.contains(&text) => value(text),
         _ => return Err(format!("Unknown setting: {key}")),
     };
     let mut doc = read()?;

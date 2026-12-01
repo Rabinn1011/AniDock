@@ -7,11 +7,13 @@
 //!   sections.rs the menus' section entries: add widget, new / rename / move / delete (4.4c)
 //!   reload.rs   live config reload (4.5)
 //!   events.rs   window events, flashing, desktop state, fullscreen, re-sync
+//!   hiding.rs   dock modes: reserve the edge, or slide away over windows (7.1b)
 
 mod behind;
 mod events;
 mod frame;
 mod fx;
+mod hiding;
 mod menus;
 mod mouse;
 pub(crate) mod profile;
@@ -25,6 +27,7 @@ use behind::*;
 use events::*;
 use frame::*;
 use fx::*;
+use hiding::*;
 use menus::*;
 use mouse::*;
 use reload::*;
@@ -402,7 +405,13 @@ pub fn run(args: &[String]) -> Result<()> {
         // then the renderer (its GPU device should be ready by now), and draw once.
         let dpi = GetDpiForWindow(hwnd);
         let (width, height, _) = place_bar(hwnd, dpi, false)?;
-        let renderer = Renderer::new(hwnd, width as u32, height as u32, dpi as f32, device)?;
+        let renderer = Renderer::new(
+            hwnd,
+            width as u32,
+            height as u32,
+            dock_dpi(dpi) as f32,
+            device,
+        )?;
         look::set_wallpaper_supported(renderer.supports(look::Blur::Wallpaper));
         RENDERER.with(|r| *r.borrow_mut() = Some(renderer));
         request_frame();

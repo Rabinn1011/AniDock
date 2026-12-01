@@ -187,10 +187,14 @@ Repo stays **private** until this milestone is done.
 ## Phase 7 — Settings window
 - ✅ 7.1 Decide: WebView2 (`wry`) vs native for the on-demand settings process → **WebView2** (user, 2026-12-01),
   in its own `kiradock-settings.exe` that exits when closed; RAM as low as WebView2 allows (plain HTML, no framework)
-- ☐ 7.1b Dock modes (user, 2026-12-01): **Reserve space** (today) / **Dodge windows** (no reserved strip: maximized
-  windows fill the screen, the dock slides away while a window covers it and comes back as an overlay when the
-  mouse rests on the bottom edge ~250 ms) / **Auto-hide** (always hidden until hovered). Attention flashes peek
-  it; a hotkey shows it; fullscreen apps still hide it with no reveal. Hidden = nothing drawn.
+- ✅ 7.1b Dock modes (user, 2026-12-01): **Reserve space** (today) / **Dodge windows** (no reserved strip: maximized
+  windows fill the screen, the dock slides away while a window over it reaches the screen's bottom (maximized,
+  snapped — user picked this over "any overlap") and comes back as an overlay when the
+  mouse rests on the bottom edge ~250 ms) / **Auto-hide** (always hidden until hovered). Fullscreen apps still hide
+  it with no reveal. Hidden = nothing drawn. Default stays Reserve space; dock + status island + left island hide
+  together (user). In the floating modes the dock is bigger (`overlay_size`, default 125%, 100–150% in Settings)
+  and lifted 10 px off the edge (user).
+- ☐ 7.1c Hidden-dock extras (user, 2026-12-01): an app's attention flash peeks the hidden dock; a hotkey shows it
 - ☐ 7.2 General: position, size, auto-hide, taskbar hide mode, start with Windows
 - ☐ 7.3 Sections & widgets editor (drag & drop) (user, 4.2): create / rename / delete / reorder your own
   sections; put widgets anywhere — any section, any position, including the very left of the dock
@@ -1075,3 +1079,16 @@ Repo stays **private** until this milestone is done.
   wry defaults 67 MB → 44.8 MB (no background networking/sync, `--disable-gpu`, `--in-process-gpu`,
   NetworkServiceInProcess2). Software drawing can't do a transparent page, so no Mica (+15 MB) — solid Win11 colours
   (user OK'd). Everything exits < 1 s after closing. Dock exe unchanged (1.73 MB, no wry). 217 tests.
+- 2026-12-01 — 7.1b done (`app/hiding.rs`, `shell/edge_reveal.rs`): `[dock] mode` = reserve / dodge / auto-hide (Kiradock
+  menu → Dock mode, and Settings). Floating modes stay an appbar but `reserve_nothing` (zero-height SETPOS), so maximized
+  windows fill the screen. Slide = a composition animation on the root visual's Offset.Y (drawing + blur move together,
+  no frames from us), then SW_HIDE; a 2 px topmost click-catching strip on the screen's bottom edge brings it back after
+  250 ms at the edge. Away again ≈ 1.5 s after the mouse leaves (user: ½ s was too quick) — 250 ms checks of "over any
+  window of ours / on the edge / menu / drag"; while counting, window events can't cut it short. Dodge rule (user picked
+  it after a restored VS Code 8 px into the bar hid the dock): a window over the dock *and* down to the screen's bottom
+  (maximized, snapped). Found: with nothing reserved a maximized window covers the monitor → fullscreen.rs now ignores
+  maximized windows with a title bar. Bigger dock = one effective DPI (screen DPI × `overlay_size`) for all drawing,
+  mouse and region maths — every part grows together; icons re-fetched when the DPI changes; the lift = window reaches
+  the screen's bottom, the dock/island get a surface that much shorter. Settings: Dock mode + Dock size slider. Budget
+  (release, same exe, 20 s idle): Reserve 0.052% CPU / 17.4 MB, Dodge away 0.026% / 18.1 MB, Auto-hide away 0.030% /
+  18.4 MB (widgets pause while away); 6 reveal/hide cycles in 18 s 0.116%, peak 19.0 MB. Exe 1.76 MB. 219 tests.

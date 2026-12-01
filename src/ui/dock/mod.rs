@@ -428,6 +428,9 @@ struct DragIcon {
 pub struct Dock {
     /// The sections (4.1) and the pins in them, as saved in the config.
     sections: Vec<Section>,
+    /// The pixel size the icons were fetched at: a new drawing DPI (display scaling, or the
+    /// floating modes' dock size, 7.1b) fetches them again so they stay sharp.
+    icons_px: i32,
     /// Dividers between sections, from `place`: (index of the first icon after it, how much
     /// of it is there 0..1). Kept between frames so its memory is reused.
     dividers: Vec<(usize, f32)>,
@@ -536,6 +539,7 @@ pub struct Dock {
 impl Default for Dock {
     fn default() -> Self {
         Self {
+            icons_px: 0,
             sections: vec![Section::apps(Vec::new()), Section::left_island()],
             dividers: Vec::new(),
             windows: Vec::new(),

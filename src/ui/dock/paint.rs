@@ -250,6 +250,10 @@ impl Dock {
         );
         let edge = if edge.0 > 0.0 { edge } else { (0.0, 0) };
         let has_icon = |g: &Tile| g.widget.is_none() && g.folder.is_none() && !g.drop_slot;
+        if self.icons_px != fetch_px {
+            self.icons_px = fetch_px;
+            self.tiles.iter_mut().for_each(|g| g.icon_tried = false);
+        }
         for group in self.tiles.iter_mut().filter(|g| has_icon(g)) {
             if group.icon_tried {
                 if group.icon_edge != edge

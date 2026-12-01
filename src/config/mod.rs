@@ -216,6 +216,45 @@ pub struct DockSettings {
     /// Looks per state (3.7b), `[dock.look_when]`: a state left out keeps `look`.
     #[serde(default)]
     pub look_when: crate::render::look::Overrides,
+    /// Reserve the bottom edge, or float over windows and slide away (7.1b).
+    #[serde(default)]
+    pub mode: DockMode,
+    /// How big the dock is in Dodge windows / Auto-hide, × the reserved size (user, 7.1b):
+    /// it floats over windows there, so it needn't stay as thin as Windows' taskbar.
+    /// 1.0 = the same; clamped to 1.0–1.5.
+    #[serde(default = "default_overlay_size")]
+    pub overlay_size: f32,
+}
+
+fn default_overlay_size() -> f32 {
+    1.25
+}
+
+/// How the dock shares the screen with windows (7.1b, user's idea).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockMode {
+    /// The bottom strip is the dock's: maximized windows stop above it (as before 7.1b).
+    #[default]
+    Reserve,
+    /// Nothing reserved: maximized windows fill the screen. The dock stays up until a window
+    /// over it reaches the bottom of the screen (maximized, snapped), slides away then, and
+    /// comes back over it when the mouse rests on the bottom edge.
+    Dodge,
+    /// Always hidden until the mouse rests on the bottom edge.
+    AutoHide,
+}
+
+impl DockMode {
+    pub const ALL: [DockMode; 3] = [DockMode::Reserve, DockMode::Dodge, DockMode::AutoHide];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DockMode::Reserve => "Reserve space",
+            DockMode::Dodge => "Dodge windows",
+            DockMode::AutoHide => "Auto-hide",
+        }
+    }
 }
 
 // serde's `default = "..."` needs a function name, not a value.
@@ -242,6 +281,8 @@ impl Default for DockSettings {
             theme: default_theme(),
             effects: None,
             look_when: Default::default(),
+            mode: DockMode::Reserve,
+            overlay_size: default_overlay_size(),
         }
     }
 }
@@ -303,6 +344,11 @@ const HEADER: &str = "\
 #        Kiradock menu → Theme.
 #        effects = 'none', 'subtle' (dust trail, poof), 'anime' (plus the anime effects) or
 #        'manga' (plus sound-effect lettering); left out = the theme's choice — also in the Kiradock menu → Effects.
+#        mode = 'reserve' (maximized windows stop above the dock), 'dodge' (windows fill the
+#        screen; the dock slides away while a maximized or snapped window is over it — rest the
+#        mouse on the bottom edge to bring it back) or 'auto-hide' (hidden until the mouse rests
+#        on the bottom edge). overlay_size = how big the dock is in those two modes (1.0 = as in
+#        'reserve', up to 1.5).
 # [dock.look_when] a different look while: window_open, maximized, start_search, task_view,
 #        energy_saver (e.g. maximized = 'opaque'). Left out = same as `look`.
 #
@@ -450,6 +496,11 @@ pub fn save_theme(name: &str) {
 /// Save the effect level (`None` = the theme's; picked in the Kiradock menu).
 pub fn save_effects(effects: Option<crate::theme::Preset>) {
     modify(|config| config.dock.effects = effects);
+}
+
+/// Save the dock mode (picked in the Kiradock menu, 7.1b).
+pub fn save_mode(mode: DockMode) {
+    modify(|config| config.dock.mode = mode);
 }
 
 /// Save the per-state looks.

@@ -28,8 +28,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI,
-    SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, GetDpiForWindow,
+    MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PCWSTR, Result, w};
@@ -208,14 +208,17 @@ impl HasWindowHandle for Parent {
 fn build_page(hwnd: HWND) -> wry::Result<WebView> {
     // WebView2 keeps a profile folder (cache, cookies). Default is next to the exe; keep it with
     // the dock's other local data instead.
-    let data = std::env::var_os("LOCALAPPDATA")
-        .map(|d| std::path::PathBuf::from(d).join("Kiradock").join("WebView2"));
+    let data = std::env::var_os("LOCALAPPDATA").map(|d| {
+        std::path::PathBuf::from(d)
+            .join("Kiradock")
+            .join("WebView2")
+    });
     let mut context = WebContext::new(data);
     let dock = config::Dock::load();
     // The page reads its starting values from `window.kd` (set before any of its own script runs).
     let init = format!(
-        "window.kd = {{ magnification: {}, hover_trail: {} }};",
-        dock.magnification, dock.hover_trail
+        "window.kd = {{ magnification: {}, hover_trail: {}, mode: \"{}\", overlay_size: {} }};",
+        dock.magnification, dock.hover_trail, dock.mode, dock.overlay_size
     );
     let hwnd_value = hwnd.0 as isize; // closures below must be 'static: copy the handle as a number
     WebViewBuilder::new_with_web_context(&mut context)

@@ -81,8 +81,18 @@
   }
   .card .what { flex: 1; }
   .card .hint { font-size: 12px; line-height: 16px; color: var(--dim); }
+  .card.off { opacity: 0.45; }
   .value { min-width: 44px; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
   input[type=range] { width: 200px; accent-color: var(--accent); }
+  select {
+    min-width: 200px;
+    padding: 5px 8px;
+    border-radius: 4px;
+    border: 1px solid var(--card-line);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+  }
 
   /* A Windows-style on/off switch made from a checkbox. */
   .switch { position: relative; width: 40px; height: 20px; flex: none; }
@@ -120,6 +130,28 @@
 
   <div class="card">
     <div class="what">
+      <div>Dock mode</div>
+      <div class="hint" id="mode-hint"></div>
+    </div>
+    <select id="mode" aria-label="Dock mode">
+      <option value="reserve">Reserve space</option>
+      <option value="dodge">Dodge windows</option>
+      <option value="auto-hide">Auto-hide</option>
+    </select>
+  </div>
+
+  <div class="card" id="size-card">
+    <div class="what">
+      <div>Dock size</div>
+      <div class="hint">In Dodge windows and Auto-hide the dock floats over your apps, so it can be
+        bigger. 100% = as thin as Windows' taskbar.</div>
+    </div>
+    <span class="value" id="size-value"></span>
+    <input type="range" id="size" min="1" max="1.5" step="0.05" aria-label="Dock size">
+  </div>
+
+  <div class="card">
+    <div class="what">
       <div>Magnification</div>
       <div class="hint">How much the icon under the mouse grows. 1.00× turns it off.</div>
     </div>
@@ -138,7 +170,7 @@
   <div id="status">Changes apply to the dock right away.</div>
 </main>
 <script>
-  const kd = window.kd || { magnification: 1.75, hover_trail: true };
+  const kd = window.kd || { magnification: 1.75, hover_trail: true, mode: "reserve", overlay_size: 1.25 };
   const send = (key, value) => window.ipc.postMessage(`set ${key} ${value}`);
 
   const status = document.getElementById("status");
@@ -148,19 +180,45 @@
     status.classList.toggle("bad", !!error);
   };
 
-  // Magnification: the dock follows while you drag, but at most every 100 ms (each step is a
-  // file save the dock then reloads), plus once more where you let go.
-  const mag = document.getElementById("mag");
-  const magValue = document.getElementById("mag-value");
-  const showMag = () => magValue.textContent = Number(mag.value).toFixed(2) + "×";
-  mag.value = kd.magnification;
-  showMag();
-  let timer = null;
-  mag.addEventListener("input", () => {
-    showMag();
-    if (!timer) timer = setTimeout(() => { timer = null; send("magnification", mag.value); }, 100);
+  // A slider the dock follows while you drag, but at most every `ms` (each step is a file save
+  // the dock then reloads), plus once more where you let go.
+  function slider(id, key, start, label, ms) {
+    const input = document.getElementById(id);
+    const shown = document.getElementById(id + "-value");
+    const show = () => shown.textContent = label(Number(input.value));
+    input.value = start;
+    show();
+    let timer = null;
+    input.addEventListener("input", () => {
+      show();
+      if (!timer) timer = setTimeout(() => { timer = null; send(key, input.value); }, ms);
+    });
+    input.addEventListener("change", () => send(key, input.value));
+  }
+  slider("mag", "magnification", kd.magnification, (v) => v.toFixed(2) + "×", 100);
+  // Resizing the dock is heavier (new surface, icons fetched again): fewer steps.
+  slider("size", "overlay_size", kd.overlay_size, (v) => Math.round(v * 100) + "%", 250);
+
+  // Dock mode (7.1b), with a line saying what the picked one does.
+  const mode = document.getElementById("mode");
+  const modeHint = document.getElementById("mode-hint");
+  const hints = {
+    "reserve": "Maximized windows stop above the dock.",
+    "dodge": "Windows use the whole screen. The dock slides away while a maximized or snapped window is over it; rest the mouse on the bottom edge to bring it back.",
+    "auto-hide": "The dock stays hidden until you rest the mouse on the bottom edge.",
+  };
+  const sizeCard = document.getElementById("size-card");
+  // The size only matters in the floating modes: dimmed (still usable) in Reserve space.
+  const showMode = () => {
+    modeHint.textContent = hints[mode.value];
+    sizeCard.classList.toggle("off", mode.value === "reserve");
+  };
+  mode.value = kd.mode;
+  showMode();
+  mode.addEventListener("change", () => {
+    showMode();
+    send("mode", mode.value);
   });
-  mag.addEventListener("change", () => send("magnification", mag.value));
 
   const trail = document.getElementById("trail");
   trail.checked = kd.hover_trail;

@@ -19,6 +19,8 @@ pub(super) const CMD_BOOT: u32 = 101;
 pub(super) const CMD_THEMES_FOLDER: u32 = 102;
 /// Settings… → the settings window (7.1).
 pub(super) const CMD_SETTINGS: u32 = 103;
+/// Dock mode → mode i of `DockMode::ALL` (7.1b).
+pub(super) const CMD_MODE: u32 = 800;
 /// Theme → theme number i of `theme::names()` (6.1).
 pub(super) const CMD_THEME: u32 = 600;
 /// At most this many themes in the menu.
@@ -89,6 +91,12 @@ pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
         );
     }
     m.submenu("Effects", effects);
+    // Dock mode (7.1b): keep the edge, or float over windows and slide away.
+    let modes = menu::Menu::new()?;
+    for (i, each) in config::DockMode::ALL.into_iter().enumerate() {
+        modes.check_item(CMD_MODE + i as u32, each.label(), each == mode());
+    }
+    m.submenu("Dock mode", modes);
     m.check_item(CMD_BOOT, "Open at boot", autostart::enabled());
     m.separator();
     m.item(CMD_EXIT, "Exit");
@@ -110,6 +118,11 @@ fn theme_label(name: &str) -> String {
 pub(super) fn kiradock_command(picked: Option<u32>) {
     match picked {
         Some(CMD_SETTINGS) => open_settings(),
+        Some(cmd) if (CMD_MODE..CMD_MODE + config::DockMode::ALL.len() as u32).contains(&cmd) => {
+            let picked = config::DockMode::ALL[(cmd - CMD_MODE) as usize];
+            want_mode(picked);
+            config::save_mode(picked);
+        }
         Some(CMD_BOOT) => autostart::set(!autostart::enabled()),
         Some(CMD_THEMES_FOLDER) => {
             crate::theme::write_example(); // (back, if it was deleted)
@@ -269,7 +282,7 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
     };
     // Above the icon, centred on it; on the empty ends, above the mouse.
     let (ox, oy, ..) = LAST_PLACEMENT.get();
-    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    let scale = dock_scale(hwnd);
     let at = match &facts {
         Some(f) => POINT {
             x: ox + (f.anchor.0 * scale).round() as i32,

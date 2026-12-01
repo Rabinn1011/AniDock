@@ -9,6 +9,7 @@ pub mod appbar;
 pub mod autostart;
 pub mod behind;
 pub mod edge_guard;
+pub mod edge_reveal;
 pub mod fullscreen;
 pub mod network;
 pub mod power;

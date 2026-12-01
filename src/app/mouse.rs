@@ -7,16 +7,14 @@ use super::*;
 /// the position in physical pixels relative to the window: x in the low 16 bits (signed).
 pub(super) fn mouse_x(hwnd: HWND, lparam: LPARAM) -> f32 {
     let x_physical = (lparam.0 & 0xFFFF) as i16 as f32;
-    let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
-    x_physical * 96.0 / dpi
+    x_physical / dock_scale(hwnd)
 }
 
 /// The mouse's y in logical px from our window's top edge (high 16 bits, signed: negative
 /// above the window, which happens while we hold the mouse capture during a drag).
 pub(super) fn mouse_y(hwnd: HWND, lparam: LPARAM) -> f32 {
     let y_physical = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
-    let dpi = unsafe { GetDpiForWindow(hwnd) } as f32;
-    y_physical * 96.0 / dpi
+    y_physical / dock_scale(hwnd)
 }
 
 /// The mouse position in physical px, as the message gave it.
@@ -34,8 +32,8 @@ pub(super) fn wheel_point(hwnd: HWND, lparam: LPARAM) -> (f32, f32) {
     unsafe {
         let _ = ScreenToClient(hwnd, &mut p);
     }
-    let scale = 96.0 / unsafe { GetDpiForWindow(hwnd) } as f32;
-    (p.x as f32 * scale, p.y as f32 * scale)
+    let scale = dock_scale(hwnd);
+    (p.x as f32 / scale, p.y as f32 / scale)
 }
 
 thread_local! {
@@ -80,7 +78,7 @@ pub(super) fn start_drag(hwnd: HWND, index: usize, lparam: LPARAM) {
         eprintln!("{} drag icon {index}", log_time());
     }
     // Made after the dock borrow ends: creating a window sends messages.
-    match ghost::Ghost::new(pixels.as_ref(), unsafe { GetDpiForWindow(hwnd) }) {
+    match ghost::Ghost::new(pixels.as_ref(), dock_dpi(unsafe { GetDpiForWindow(hwnd) })) {
         Ok(g) => GHOST.with(|cell| *cell.borrow_mut() = Some(g)),
         Err(e) => eprintln!("drag window failed: {e}"), // the drag still works, unseen
     }
@@ -270,7 +268,7 @@ pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
         DOCK.with(|d| Some(d.try_borrow().ok()?.preview_facts(app_id)))?
     };
     let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
-    let dpi = unsafe { GetDpiForWindow(main) };
+    let dpi = dock_dpi(unsafe { GetDpiForWindow(main) });
     let scale = dpi as f32 / 96.0;
     let mut r = RECT::default();
     unsafe { GetWindowRect(main, &mut r).ok()? };
