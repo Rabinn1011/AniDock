@@ -57,7 +57,10 @@ pub(super) unsafe extern "system" fn on_window_event(
     // Focus changes are rare (one per user action) and always worth a look.
     if event == EVENT_SYSTEM_FOREGROUND {
         request_rescan();
+        recheck_fullscreen_soon();
         if is_taskbar(hwnd) {
+            TASKBAR_FOCUS_WAITS.set(0);
+            TASKBAR_POPUP_SEEN.set(false);
             let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
             unsafe {
                 SetTimer(
@@ -69,6 +72,9 @@ pub(super) unsafe extern "system" fn on_window_event(
             }
         }
         return;
+    }
+    if event == EVENT_SYSTEM_MINIMIZESTART {
+        minimized_fx(hwnd); // however it was minimized (6.4)
     }
     if matches!(
         event,
@@ -163,6 +169,13 @@ pub(super) fn update_scene() {
     {
         request_frame();
     }
+    // Start / Search open: show what's typed into its box in our Search pill (6.2).
+    if scene.is_some_and(|s| s.start_search) {
+        crate::shell::search_box::watch(main.0 as isize, SEARCH_TEXT_MSG);
+    } else {
+        crate::shell::search_box::stop();
+    }
+    want_backdrop(); // and how bright it is behind the bar (6.2b)
 }
 
 /// Step aside while a fullscreen app is in front on our monitor (hide the dock and the
@@ -202,6 +215,27 @@ pub(super) fn check_fullscreen(hwnd: HWND) {
             request_frame();
             // The widgets paused while we were hidden: catch up now.
             tick_widgets(hwnd);
+            want_backdrop();
+        }
+    }
+}
+
+/// The focus moved: look for a fullscreen app again a few times over the next second, while
+/// the new window may still be growing to cover the screen (see `FULLSCREEN_TIMER`).
+pub(super) fn recheck_fullscreen_soon() {
+    FULLSCREEN_LEFT.set(FULLSCREEN_RECHECKS);
+    let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    unsafe { SetTimer(Some(main), FULLSCREEN_TIMER, FULLSCREEN_RECHECK_MS, None) };
+}
+
+/// `FULLSCREEN_TIMER` fired: check, and stop once the re-checks are used up.
+pub(super) fn fullscreen_recheck(hwnd: HWND) {
+    check_fullscreen(hwnd);
+    let left = FULLSCREEN_LEFT.get().saturating_sub(1);
+    FULLSCREEN_LEFT.set(left);
+    if left == 0 {
+        unsafe {
+            let _ = KillTimer(Some(hwnd), FULLSCREEN_TIMER);
         }
     }
 }

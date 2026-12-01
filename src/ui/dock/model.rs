@@ -5,12 +5,11 @@
 use super::*;
 
 impl Dock {
-    /// The sections and their pins (from the config). There's always at least one.
-    pub fn set_sections(&mut self, sections: Vec<Section>) {
+    /// The sections and their pins (from the config). There's always at least one, plus the
+    /// left island last (6.7b, see `order_sections`).
+    pub fn set_sections(&mut self, mut sections: Vec<Section>) {
+        Self::order_sections(&mut sections);
         self.sections = sections;
-        if self.sections.is_empty() {
-            self.sections.push(Section::apps(Vec::new()));
-        }
     }
 
     /// New sections from an edited config (4.5): everything slides / grows / shrinks to the
@@ -71,7 +70,19 @@ impl Dock {
             .iter_mut()
             .filter(|t| !t.hidden()) // folded away: nobody sees it, so don't update it
             .filter_map(|t| t.widget.as_mut().map(|w| &mut w.live));
-        widgets::run_due(live, now)
+        let (mut changed, next) = widgets::run_due(live, now);
+        // A widget raising an alarm (6.7: CPU flat out) gets its emote.
+        for t in &mut self.tiles {
+            if let Some(w) = t.widget.as_mut()
+                && w.live.widget.take_alarm()
+                && !t.hidden()
+            {
+                let anchor = super::effects::anchor_of(&t.app_id);
+                self.fx_events.push((anchor, DockFx::Spike));
+                changed = true; // a frame, so the effect gets played
+            }
+        }
+        (changed, next)
     }
 
     /// Windows says devices changed: widgets that care re-read within `soon` (devices
@@ -100,6 +111,24 @@ impl Dock {
             }
         }
         any
+    }
+
+    /// The theme changed (6.1): the Search pill's and the widgets' fonts are re-made with
+    /// its font on the next paint. (Colours and corners are read while painting, and cached
+    /// drawings notice the theme's new stamp by themselves.)
+    pub fn theme_changed(&mut self) {
+        self.search_font = None;
+        self.widget_fonts = None;
+    }
+
+    /// What's typed into Windows' Search box now (6.2). Returns true if the pill changed.
+    pub fn set_search_text(&mut self, text: String) -> bool {
+        if text == self.search_text {
+            return false;
+        }
+        self.search_text = text;
+        self.search_rev = self.search_rev.wrapping_add(1);
+        true
     }
 
     pub fn set_magnification(&mut self, magnification: f32) {
@@ -142,11 +171,17 @@ impl Dock {
                 .collect()
         };
         let before = snapshot(&self.tiles);
-        // Where each icon sat, to slide the ones that change places (below).
-        let rest_before: Vec<(String, f32)> = self
+        // Which windows each icon had, to see which opened and closed (6.5). Not on the first
+        // update: the windows already open then aren't opening.
+        let had = self.started.then(|| self.window_snapshot());
+        // Where each icon sat, to slide the ones that change places (below): in bar
+        // coordinates, and whether it was on the left island (6.7b).
+        let left_before = self.left_section();
+        let ox_before = self.bar_origin().0;
+        let rest_before: Vec<(String, f32, bool)> = self
             .tiles
             .iter()
-            .map(|g| (g.app_id.clone(), g.rest_left))
+            .map(|g| (g.app_id.clone(), g.rest_left, g.section == left_before))
             .collect();
         // `mem::take` moves the tiles out (leaving an empty Vec) so we can rebuild the list
         // while still reusing the old entries (and their loaded icons). Each keeps its old
@@ -165,9 +200,17 @@ impl Dock {
 
         // Pins and widgets, section by section.
         let mut widget_names: Vec<&str> = Vec::new(); // to number repeats: cpu, cpu#2, ...
+        // Collapsed by the user (4.3) or folded for room (6.0).
+        let folded: Vec<bool> = (0..self.sections.len())
+            .map(|s| self.is_folded(s))
+            .collect();
         for (s, section) in self.sections.iter().enumerate() {
-            // A collapsed section starts with its folder tile (its items follow, folded).
-            if section.collapsed {
+            // A folded section starts with its folder tile (its items follow, folded). Not an
+            // empty left island (6.7b): nothing to fold (a running app dragged there counts).
+            let empty_left = s + 1 == self.sections.len()
+                && section.items.is_empty()
+                && !self.arranged.iter().any(|&(_, at)| at == s);
+            if folded[s] && !empty_left {
                 let id = format!("folder:{s}");
                 let mut folder = reuse(&id).unwrap_or_else(|| Tile::folder(id));
                 folder.section = s;
@@ -243,7 +286,19 @@ impl Dock {
             // stale handles would keep its "running" pill showing after the icon is gone.
             g.windows.clear();
             g.last_active = None;
-            let at = at.min(self.tiles.len());
+            // The left island's tiles come last (6.7b): a dock tile stays before them, one of
+            // the island's among them.
+            let left = self.left_section();
+            let first_left = self
+                .tiles
+                .iter()
+                .position(|t| t.section == left)
+                .unwrap_or(self.tiles.len());
+            let at = if g.section == left {
+                at.clamp(first_left, self.tiles.len())
+            } else {
+                at.min(first_left)
+            };
             // Keep the sections in order: one that ends up among another section's icons
             // (its neighbours moved) joins them, so no stray divider appears around it.
             let before = at.checked_sub(1).map(|i| self.tiles[i].section);
@@ -255,13 +310,24 @@ impl Dock {
             self.tiles.insert(at, g);
         }
         self.place_dragged();
+        if let Some(had) = &had {
+            self.note_window_changes(had);
+        }
         // Everything in a collapsed section folds away behind its folder tile (4.3) —
         // including running apps that landed there and a pin dragged into it.
         for g in &mut self.tiles {
-            let collapsed = self.sections.get(g.section).is_some_and(|s| s.collapsed);
+            let collapsed = folded.get(g.section).copied().unwrap_or(false);
             g.folded = collapsed && g.folder.is_none();
         }
 
+        // Forget a "last used" window that has closed while the app kept running: clicking
+        // the icon would bring back a window that no longer exists — nothing happened (found
+        // 2026-11-30: closed one VS Code window, the other one, minimized, never came back).
+        for g in &mut self.tiles {
+            if g.last_active.is_some_and(|h| !g.windows.contains(&h)) {
+                g.last_active = None;
+            }
+        }
         let focused_before = self.focused;
         let foreground = self.foreground;
         self.focused = foreground.and_then(|fg| {
@@ -284,6 +350,7 @@ impl Dock {
                     || (focused == Some(i) && !b.focused_at_start))
             {
                 b.done = true;
+                b.answered = true;
             }
         }
         self.set_targets();
@@ -294,10 +361,22 @@ impl Dock {
         // them over. (Animators call this trick "FLIP".) Opening/closing apps doesn't move
         // anyone's rest spot at this instant — new icons start at zero width and closing
         // ones stay in place — so only real reorders slide.
+        //
+        // The dock's tiles compare in bar coordinates: when the dock re-centres, they move
+        // with it, they don't slide along it. The left island's stay put on screen while the
+        // dock moves (6.7b), and a tile changing islands really travels: those compare on
+        // screen.
         let mut slid = false;
+        let (left, ox) = (self.left_section(), self.bar_origin().0);
         for g in &mut self.tiles {
-            if let Some((_, was)) = rest_before.iter().find(|(id, _)| *id == g.app_id) {
-                let jump = was - g.rest_left;
+            let found = rest_before.iter().find(|(id, _, _)| *id == g.app_id);
+            if let Some(&(_, was, was_left)) = found {
+                let on_left = g.section == left;
+                let jump = if on_left || was_left {
+                    (was + ox_before) - (g.rest_left + ox)
+                } else {
+                    was - g.rest_left
+                };
                 if jump.abs() > 0.01 {
                     g.shift.nudge(jump);
                     slid = true;
@@ -313,14 +392,27 @@ impl Dock {
             .iter()
             .map(|(id, _)| id)
             .eq(before.iter().map(|(id, _)| id));
-        if !same_icons {
+        let change = if !same_icons {
             self.hovered = None; // icons moved under the mouse; the next mouse move fixes it
             Change::Relayout
-        } else if after != before || self.focused != focused_before {
+        } else if after != before
+            || self.focused != focused_before
+            // (A puff to play: a second window opening changes nothing else that's drawn.)
+            || !self.fx_events.is_empty()
+        {
             Change::Repaint
         } else {
             Change::None
+        };
+        // Tiles came or went: maybe sections must fold for room, or can open again (6.0).
+        // Once more with the new folding — that pass decides the same, so it stops there.
+        if !self.refitting && self.refit() {
+            self.refitting = true;
+            self.rebuild();
+            self.refitting = false;
+            return Change::Relayout;
         }
+        change
     }
 
     /// Point every animation at where things should end up now. The first time, jump there.
@@ -395,7 +487,10 @@ impl Dock {
         moving |= self.start_pill.step(dt);
         moving |= self.start_hover.step(dt);
         moving |= self.search_hover.step(dt);
+        moving |= self.start_squash.step(dt);
+        moving |= self.search_squash.step(dt);
         for g in &mut self.tiles {
+            moving |= g.squash.step(dt);
             moving |= g.presence.step(dt);
             moving |= g.pop.step(dt);
             moving |= g.shift.step(dt);
@@ -403,7 +498,22 @@ impl Dock {
                 if b.step(dt) {
                     moving = true;
                 } else {
-                    g.bounce = None; // landed
+                    // Landed. No answer (time ran out, or Windows refused the launch): a
+                    // sweat drop instead of the launch's dust (6.7).
+                    let gave_up = b.failed || !b.answered;
+                    g.bounce = None;
+                    // With a little squash and dust (6.5): its window opened (or it gave up).
+                    if crate::anim::fx::allows(theme::Preset::Subtle) {
+                        g.squash.land();
+                    }
+                    let anchor = super::effects::anchor_of(&g.app_id);
+                    let kind = if gave_up {
+                        DockFx::GaveUp
+                    } else {
+                        DockFx::Launched
+                    };
+                    self.fx_events.push((anchor, kind));
+                    g.launched_at = None; // (its window opened while it bounced, or it gave up)
                 }
             }
             moving |= g.pill_width.step(dt);

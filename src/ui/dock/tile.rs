@@ -19,8 +19,12 @@ impl Tile {
             icon: None,
             pixels: None,
             icon_tried: false,
+            icon_edge: (0.0, 0),
+            icon_pad: 0.0,
             leaving: false,
             bounce: None,
+            squash: Squash::default(),
+            launched_at: None,
             rest_left: 0.0,
             // Critically damped like `presence`, a bit quicker: a reorder settles in ~0.35 s.
             shift: Spring::new(0.0, 200.0, 1.0, PX),
@@ -48,6 +52,8 @@ impl Tile {
             widget: Some(WidgetTile {
                 item: item.clone(),
                 live,
+                cache: Cached::default(),
+                big: Cached::default(),
             }),
             ..Self::new(id, String::new(), None)
         }
@@ -169,6 +175,16 @@ impl Place {
         let w = self.size * self.pop;
         let left = self.left + (self.size - w) / 2.0;
         (left, self.bottom() - w, left + w, self.bottom())
+    }
+
+    /// The icon as painted: `drawn`, squashed or stretched (6.4) about its bottom middle —
+    /// it stands on the bar while it squashes.
+    pub(super) fn squashed(&self) -> (f32, f32, f32, f32) {
+        let (l, t, r, b) = self.drawn();
+        let (sx, sy) = self.squash;
+        let (half, height) = ((r - l) * sx / 2.0, (b - t) * sy);
+        let mid = (l + r) / 2.0;
+        (mid - half, b - height, mid + half, b)
     }
 
     #[cfg(test)] // only the tests need it on its own

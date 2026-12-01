@@ -16,11 +16,13 @@ impl Dock {
         else {
             return false;
         };
+        g.launched_at = Some(std::time::Instant::now());
         match &mut g.bounce {
             // Clicked again mid-bounce: keep hopping (don't restart mid-air), reset the clock.
             Some(b) => {
                 b.t %= BOUNCE_PERIOD;
                 b.done = false;
+                b.failed = false;
             }
             None => {
                 g.bounce = Some(Bounce {
@@ -28,10 +30,27 @@ impl Dock {
                     done: false,
                     windows_at_start: g.windows.len(),
                     focused_at_start: focused,
+                    answered: false,
+                    failed: false,
                 })
             }
         }
         true
+    }
+
+    /// Windows refused to start the app we launched last (ShellExecute failed, 6.7): its
+    /// bounce lands at the end of this hop, with a sweat drop. The newest launch still
+    /// bouncing is the one (launches go out one click at a time).
+    pub fn launch_failed(&mut self) {
+        let newest = self
+            .tiles
+            .iter_mut()
+            .filter(|g| g.bounce.is_some())
+            .max_by_key(|g| g.launched_at);
+        if let Some(b) = newest.and_then(|g| g.bounce.as_mut()) {
+            b.done = true;
+            b.failed = true;
+        }
     }
 
     /// The icon at `index` was clicked. Behaves like the Windows taskbar:
@@ -58,8 +77,10 @@ impl Dock {
     /// that take it react (volume, 5.7). Returns whether it did something (→ redraw).
     pub fn scroll(&mut self, index: usize, notches: i32) -> bool {
         let tile = self.tiles.get_mut(index).filter(|t| !t.leaving);
-        tile.and_then(|t| t.widget.as_mut())
-            .is_some_and(|w| w.live.widget.scroll(notches))
+        tile.and_then(|t| t.widget.as_mut()).is_some_and(|w| {
+            w.live.touch();
+            w.live.widget.scroll(notches)
+        })
     }
 
     /// `click`, knowing where: `x` = the mouse's x in window coordinates (`None` = not a mouse
@@ -75,6 +96,8 @@ impl Dock {
                 let scale = (p.size / width * p.pop).max(0.01);
                 (x - centre) / scale + width / 2.0
             });
+            // A click may flip what it shows (keep-awake on/off, play/pause): redraw it.
+            w.live.touch();
             return w.live.widget.click(local);
         }
         if group.folder.is_some() {
@@ -121,14 +144,11 @@ impl Dock {
         let (x, y, size) = self.slot_center(&g.app_id)?;
         // The menu opens above the tile's top edge. An icon is square, so that's centre − size
         // ÷ 2 — and it's under the mouse, so magnified: its menu sits a little above the bar.
-        // A widget is wider than tall (its "size" is its width) and never magnifies, so its
-        // menu goes where a hovered icon's would (user, 5.6: the same gap for both); from its
-        // "size" it would float a whole widget width above the dock.
+        // A widget is wider than tall (its "size" is its width), so from its "size" its menu
+        // would float a whole widget width above the dock (5.6). Its menu goes just above its
+        // top as drawn under the mouse: 4 px taller than an icon, magnified like one (6.7c).
         let top = match &g.widget {
-            Some(_) => {
-                let bottom = self.bar_origin().1 + ICON_TOP + ICON;
-                bottom - ICON * self.magnification.max(1.0)
-            }
+            Some(_) => self.widget_top(),
             None => y - size / 2.0,
         };
         let section = self.sections.get(g.section);
@@ -136,9 +156,15 @@ impl Dock {
             app_id: g.app_id.clone(),
             app: g.widget.is_none() && g.folder.is_none(),
             section: section.map_or_else(String::new, |s| s.name.clone()),
-            collapsed: section.is_some_and(|s| s.collapsed),
+            collapsed: self.is_folded(g.section),
+            can_expand: !self.auto_folded.contains(&g.section) || self.can_open(g.section),
+            widget_fits: widgets::KNOWN
+                .iter()
+                .map(|(name, _)| self.fits_widget(g.section, widgets::new_width(name)))
+                .collect(),
             section_at: g.section,
-            sections: self.sections.len(),
+            sections: self.dock_sections().len(),
+            left: self.is_left(g.section),
             can_split: self.can_split(index),
             graph: g.widget.as_ref().and_then(|w| w.live.widget.graph()),
             drive: g.widget.as_ref().and_then(|w| w.live.widget.drive()),
@@ -170,7 +196,8 @@ impl Dock {
                 windows: Vec::new(), // no windows = just the label
                 pixels: None,
                 x,
-                bottom: self.preview_bottom(),
+                // Above the widget, which stands taller than an icon (6.7c).
+                bottom: self.preview_bottom().min(self.widget_top() - 8.0),
             });
         }
         let g = self
@@ -197,6 +224,13 @@ impl Dock {
             x,
             bottom: self.preview_bottom(),
         })
+    }
+
+    /// A hovered widget's top edge (window coordinates): it stands `ICON + 4` above the icon
+    /// row's floor and magnifies about it (6.7c).
+    pub(super) fn widget_top(&self) -> f32 {
+        let floor = self.bar_origin().1 + ICON_TOP + ICON;
+        floor - (ICON + 4.0) * self.magnification.max(1.0)
     }
 
     /// Where a hover popup's bottom edge goes (window coordinates): icons grow upwards from
@@ -228,7 +262,7 @@ impl Dock {
         let section = self.tiles[index].section.min(self.sections.len() - 1);
         self.sections[section].items.push(Item::App(pin));
         self.rebuild();
-        Some(self.sections.clone())
+        Some(self.to_save())
     }
 
     /// Unpin the app at `index` (menu "Unpin from dock"): if it's running it slides over to
@@ -242,7 +276,7 @@ impl Dock {
             .clone();
         self.remove_pin(&id);
         self.rebuild();
-        Some(self.sections.clone())
+        Some(self.to_save())
     }
 
     /// Take `app_id`'s pin out of whichever section has it.

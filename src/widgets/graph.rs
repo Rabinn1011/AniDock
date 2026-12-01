@@ -7,7 +7,8 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use super::{Canvas, Text, label_over_value};
-use crate::render::rgba;
+use crate::render::ink::ink;
+use crate::theme::{Role, Tone};
 
 /// How many readings a graph shows: at one every 2 s (CPU / RAM), the last 40 seconds.
 pub const SAMPLES: usize = 20;
@@ -16,9 +17,9 @@ const BAR_SHARE: f32 = 0.7;
 
 /// The graph's empty track behind the bars (theme token in 6.1). Each widget picks its bars'
 /// colour.
-const TRACK: (u32, f32) = (0xFFFFFF, 0.07);
+const TRACK: Tone = (Role::Ink, 0.07);
 /// Green bars (user, 5.1: CPU; 5.2: RAM too). A theme token in 6.1.
-pub const GREEN: (u32, f32) = (0x4CD964, 0.85);
+pub const GREEN: Tone = (Role::Good, 0.85);
 
 /// How often CPU and RAM read (user, 5.4): every 2 s rather than every second — each change
 /// of the number redraws the dock, and the CPU % changes almost every reading (idle cost
@@ -72,7 +73,7 @@ impl Canvas<'_> {
         &self,
         label: &str,
         percent: Option<u32>,
-        graph: Option<(&History, (u32, f32))>,
+        graph: Option<(&History, Tone)>,
         rect: D2D_RECT_F,
     ) {
         let text = D2D_RECT_F {
@@ -96,11 +97,11 @@ impl Canvas<'_> {
 
     /// `history` as thin bars in `rect`, newest on the right (a young history fills in from
     /// the right, as the readings arrive), over a faint track. `colour` = (RGB, opacity).
-    pub fn bars(&self, history: &History, rect: D2D_RECT_F, colour: (u32, f32)) {
+    pub fn bars(&self, history: &History, rect: D2D_RECT_F, colour: Tone) {
         unsafe {
-            self.brush.SetColor(&rgba(TRACK.0, TRACK.1));
+            self.brush.SetColor(&ink(TRACK.0, TRACK.1));
             self.dc.FillRectangle(&rect, self.brush);
-            self.brush.SetColor(&rgba(colour.0, colour.1));
+            self.brush.SetColor(&ink(colour.0, colour.1));
             let slot = (rect.right - rect.left) / SAMPLES as f32;
             let height = rect.bottom - rect.top;
             let empty = SAMPLES - history.len();

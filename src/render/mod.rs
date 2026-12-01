@@ -19,14 +19,20 @@
 //! "accent policy" TranslucentTB uses ignored our window shape and blurred the whole strip).
 //! The blur layers sit in the same tree as our drawing, so they always line up with it.
 
+pub mod cache;
+pub mod ink;
 pub mod look;
+pub mod outline;
+pub mod surface;
 
+use std::cell::Cell;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
     CompositionBackdropBrush, CompositionBrush, CompositionRoundedRectangleGeometry,
     CompositionStretch, Compositor, ContainerVisual, SpriteVisual,
 };
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND};
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HMODULE, HWND, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D::{
@@ -36,6 +42,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
+use windows::Win32::System::Threading::WaitForSingleObjectEx;
 use windows::Win32::System::WinRT::Composition::{ICompositorDesktopInterop, ICompositorInterop};
 use windows::Win32::System::WinRT::{
     CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions,
@@ -56,10 +63,14 @@ pub struct Renderer {
     /// Signalled when the swap chain can take another frame (about once per screen refresh
     /// while we're drawing). The frame loop waits on it instead of on a timer.
     waitable: HANDLE,
+    /// The frame loop's wait on `waitable` succeeded and no frame has used it yet (see
+    /// `frame_ready` / `take_frame_slot`).
+    slot: Cell<bool>,
     /// The visual tree's root, sized to the window.
     root: ContainerVisual,
-    /// Blur layers under the bar and the island, each clipped to a rounded rectangle.
-    backdrops: [Backdrop; 2],
+    /// Blur layers under the bar, the status island and the left island (6.7b), each clipped
+    /// to a rounded rectangle.
+    backdrops: [Backdrop; 3],
     /// The blur brushes: what's behind the window, and the wallpaper (`None` before Windows
     /// 11). Which one the layers show is `blur`.
     behind: CompositionBackdropBrush,
@@ -85,25 +96,22 @@ struct Backdrop {
 
 impl Renderer {
     /// `width`/`height` are physical pixels; `dpi` is the window's DPI (96 = 100% scaling).
-    pub fn new(hwnd: HWND, width: u32, height: u32, dpi: f32) -> Result<Self> {
+    ///
+    /// `device`: the GPU device if one is being made already (`start_device`); `None` = make
+    /// it here.
+    pub fn new(
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+        dpi: f32,
+        device: Option<PendingDevice>,
+    ) -> Result<Self> {
         unsafe {
-            // 1) GPU device. Fall back to WARP (Microsoft's CPU renderer) if there's no usable
-            //    GPU. Set KIRADOCK_FORCE_WARP=1 to test the fallback.
-            let d3d = if std::env::var_os("KIRADOCK_FORCE_WARP").is_some() {
-                create_d3d_device(None, D3D_DRIVER_TYPE_WARP)?
-            } else {
-                // On laptops with two GPUs, use the power-saving (integrated) one: a dock
-                // must never wake the gaming GPU and drain the battery.
-                let factory: IDXGIFactory6 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))?;
-                let low_power: Option<IDXGIAdapter> = factory
-                    .EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER)
-                    .ok();
-                match low_power {
-                    // An explicit adapter requires driver type UNKNOWN (D3D11 rule).
-                    Some(adapter) => create_d3d_device(Some(&adapter), D3D_DRIVER_TYPE_UNKNOWN),
-                    None => create_d3d_device(None, D3D_DRIVER_TYPE_HARDWARE),
-                }
-                .or_else(|_| create_d3d_device(None, D3D_DRIVER_TYPE_WARP))?
+            // 1) GPU device: made on a background thread while startup went on, or here.
+            let made = device.and_then(PendingDevice::take);
+            let d3d = match made {
+                Some(device) => device,
+                None => gpu_device()?,
             };
             // `cast()` asks a COM object for another of its interfaces (like a typed downcast).
             let dxgi_device: IDXGIDevice = d3d.cast()?;
@@ -185,7 +193,7 @@ impl Renderer {
                     last: None,
                 })
             };
-            let backdrops = [make_backdrop()?, make_backdrop()?];
+            let backdrops = [make_backdrop()?, make_backdrop()?, make_backdrop()?];
             // Our drawing on top: the swap chain as a brush, pinned to the top-left and never
             // stretched (mid-resize the image and the visual can briefly differ in size).
             let surface = compositor
@@ -206,6 +214,7 @@ impl Renderer {
                 swap_chain,
                 dpi,
                 waitable,
+                slot: Cell::new(false),
                 root,
                 backdrops,
                 behind,
@@ -225,6 +234,36 @@ impl Renderer {
     /// frame) before drawing; see the frame loop in app/frame.rs.
     pub fn frame_waitable(&self) -> HANDLE {
         self.waitable
+    }
+
+    /// The frame loop's wait on `frame_waitable` came back "ready" (or timed out, see the
+    /// loop's safety net): the next `draw_with` goes ahead without waiting again.
+    pub fn frame_ready(&self) {
+        self.slot.set(true);
+    }
+
+    /// Make sure this frame has its "ready" signal before it's drawn (6.0a bug hunt).
+    ///
+    /// The waitable is a counter: +1 each time the swap chain can take a frame, −1 per wait.
+    /// Every Present must be matched by exactly one wait. Frames drawn from a timer while a
+    /// right-click menu is open (`settle_for_menu`: the menu runs its own message loop) used
+    /// to skip the wait — each one left an extra signal behind, *for good*. From then on the
+    /// loop's wait returned at once, frames piled up, and Present blocked until the screen's
+    /// refresh — on this Intel driver by spinning: ~16 ms of CPU per frame, 10–13% of all
+    /// cores while hovering (user, 2026-11-28: right-click a widget, close the menu, hover).
+    /// The longer the dock ran, the more menus, the more likely.
+    ///
+    /// So: wait here if the loop didn't (up to one refresh-and-a-bit; on timeout draw anyway),
+    /// then drop any extra signals — that heals a counter that is already off.
+    fn take_frame_slot(&self) {
+        unsafe {
+            if !self.slot.replace(false) {
+                WaitForSingleObjectEx(self.waitable, 50, false);
+            }
+            // With at most one frame queued, nothing else can be signalled right now: any
+            // signal still there is left over from an unmatched frame.
+            while WaitForSingleObjectEx(self.waitable, 0, false) == WAIT_OBJECT_0 {}
+        }
     }
 
     /// Point Direct2D at the swap chain's back buffer. Needed after creation and every resize.
@@ -287,7 +326,7 @@ impl Renderer {
         &mut self,
         blur: Option<Blur>,
         opacity: f32,
-        shapes: [Option<D2D_RECT_F>; 2],
+        shapes: [Option<D2D_RECT_F>; 3],
         radius: f32,
     ) -> Result<()> {
         let blur = blur.filter(|_| opacity > 0.0);
@@ -301,7 +340,7 @@ impl Renderer {
         let shapes = if brush.is_some() {
             shapes
         } else {
-            [None, None]
+            [None, None, None]
         };
         if blur != self.blur {
             self.blur = blur;
@@ -317,8 +356,11 @@ impl Renderer {
         }
         let k = self.dpi / 96.0; // composition works in physical pixels
         for (backdrop, shape) in self.backdrops.iter_mut().zip(shapes) {
-            let place =
-                shape.map(|r| [r.left * k, r.top * k, r.right * k, r.bottom * k, radius * k]);
+            // A bar narrower than its corners (the left island growing in): rounder corners.
+            let place = shape.map(|r| {
+                let radius = radius.min((r.right - r.left) / 2.0).max(0.0);
+                [r.left * k, r.top * k, r.right * k, r.bottom * k, radius * k]
+            });
             if place == backdrop.last {
                 continue;
             }
@@ -349,6 +391,7 @@ impl Renderer {
         &self,
         paint: impl FnOnce(&ID2D1DeviceContext, D2D_SIZE_F) -> Result<()>,
     ) -> Result<()> {
+        self.take_frame_slot();
         unsafe {
             let size = self.dc.GetSize();
             self.dc.BeginDraw();
@@ -375,6 +418,53 @@ impl Drop for Renderer {
     }
 }
 
+/// The GPU device, being made on a background thread (budget check, 2026-12-01: making it
+/// took ~510 ms on the dev laptop — mostly NVIDIA's driver loading into the process — and
+/// cold start waited for it; now the rest of startup runs meanwhile).
+pub struct PendingDevice(std::thread::JoinHandle<Option<SendDevice>>);
+
+/// A device handed from that thread to the UI thread.
+struct SendDevice(ID3D11Device);
+// SAFETY: a Direct3D 11 device made without D3D11_CREATE_DEVICE_SINGLETHREADED is
+// free-threaded: any thread may use it. (Rust can't know that about a COM pointer, so we say
+// it: `unsafe impl` = "I checked this".)
+unsafe impl Send for SendDevice {}
+
+impl PendingDevice {
+    /// Wait for it. `None` if making it failed (the renderer then tries again itself).
+    fn take(self) -> Option<ID3D11Device> {
+        self.0.join().ok().flatten().map(|d| d.0)
+    }
+}
+
+/// Start making the GPU device on another thread (call first thing; `Renderer::new` takes it).
+pub fn start_device() -> Option<PendingDevice> {
+    std::thread::Builder::new()
+        .name("gpu device".into())
+        .spawn(|| unsafe { gpu_device() }.ok().map(SendDevice))
+        .ok()
+        .map(PendingDevice)
+}
+
+/// The GPU device. Falls back to WARP (Microsoft's CPU renderer) if there's no usable GPU.
+/// Set KIRADOCK_FORCE_WARP=1 to test the fallback.
+unsafe fn gpu_device() -> Result<ID3D11Device> {
+    if std::env::var_os("KIRADOCK_FORCE_WARP").is_some() {
+        return create_d3d_device(None, D3D_DRIVER_TYPE_WARP);
+    }
+    // On laptops with two GPUs, use the power-saving (integrated) one: a dock must never wake
+    // the gaming GPU and drain the battery.
+    let factory: IDXGIFactory6 = unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0))? };
+    let low_power: Option<IDXGIAdapter> =
+        unsafe { factory.EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER) }.ok();
+    match low_power {
+        // An explicit adapter requires driver type UNKNOWN (D3D11 rule).
+        Some(adapter) => create_d3d_device(Some(&adapter), D3D_DRIVER_TYPE_UNKNOWN),
+        None => create_d3d_device(None, D3D_DRIVER_TYPE_HARDWARE),
+    }
+    .or_else(|_| create_d3d_device(None, D3D_DRIVER_TYPE_WARP))
+}
+
 fn create_d3d_device(
     adapter: Option<&IDXGIAdapter>,
     driver: D3D_DRIVER_TYPE,
@@ -398,6 +488,19 @@ fn create_d3d_device(
 }
 
 /// Colour from 0xRRGGBB plus alpha (0.0 = invisible, 1.0 = solid).
+/// A transform scaling by (`sx`, `sy`) about the point (`x`, `y`): move it to the origin,
+/// scale, move back.
+pub fn scale_about(sx: f32, sy: f32, x: f32, y: f32) -> windows_numerics::Matrix3x2 {
+    windows_numerics::Matrix3x2 {
+        M11: sx,
+        M12: 0.0,
+        M21: 0.0,
+        M22: sy,
+        M31: x * (1.0 - sx),
+        M32: y * (1.0 - sy),
+    }
+}
+
 pub fn rgba(hex: u32, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: ((hex >> 16) & 0xFF) as f32 / 255.0,

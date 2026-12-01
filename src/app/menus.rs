@@ -15,6 +15,14 @@ pub(super) const CMD_GRAPH: u32 = 11;
 pub(super) const CMD_DRIVE: u32 = 500;
 pub(super) const CMD_EXIT: u32 = 100;
 pub(super) const CMD_BOOT: u32 = 101;
+/// Theme → Open themes folder (6.1).
+pub(super) const CMD_THEMES_FOLDER: u32 = 102;
+/// Theme → theme number i of `theme::names()` (6.1).
+pub(super) const CMD_THEME: u32 = 600;
+/// At most this many themes in the menu.
+const MAX_THEMES: usize = 99;
+/// Effects → the theme's choice (+ 0), or level i of `Preset::ALL` (+ 1 + i) (6.3).
+pub(super) const CMD_EFFECTS: u32 = 700;
 /// Jump-list entry number i (3.9) is CMD_JUMP + i.
 pub(super) const CMD_JUMP: u32 = 1000;
 /// Appearance → Desktop → look number i is CMD_LOOK + i.
@@ -50,10 +58,47 @@ pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
         appearance.submenu(state.label(), sub);
     }
     m.submenu("Appearance", appearance);
+    // Themes (6.1): the built-in ones, then the files in the themes folder.
+    let themes = menu::Menu::new()?;
+    let current = theme_name();
+    for (i, name) in crate::theme::names().iter().take(MAX_THEMES).enumerate() {
+        themes.check_item(CMD_THEME + i as u32, &theme_label(name), *name == current);
+    }
+    themes.separator();
+    themes.item(CMD_THEMES_FOLDER, "Open themes folder");
+    m.submenu("Theme", themes);
+    // Effect level (6.3): the theme's preset, or the user's pick over it.
+    let effects = menu::Menu::new()?;
+    let picked = effects_setting();
+    let theirs = crate::theme::preset().label();
+    effects.check_item(
+        CMD_EFFECTS,
+        &format!("Theme's choice ({theirs})"),
+        picked.is_none(),
+    );
+    effects.separator();
+    for (i, level) in crate::theme::Preset::ALL.into_iter().enumerate() {
+        effects.check_item(
+            CMD_EFFECTS + 1 + i as u32,
+            level.label(),
+            picked == Some(level),
+        );
+    }
+    m.submenu("Effects", effects);
     m.check_item(CMD_BOOT, "Open at boot", autostart::enabled());
     m.separator();
     m.item(CMD_EXIT, "Exit");
     Ok(m)
+}
+
+/// A theme's name in the menu: built-in ones capitalised ("Default"), files as named.
+fn theme_label(name: &str) -> String {
+    match name {
+        "default" => "Default".into(),
+        "anime-night" => "Anime Night".into(),
+        "anime-paper" => "Anime Paper".into(),
+        _ => name.to_owned(),
+    }
 }
 
 /// Settings picked in the Kiradock menu (wherever it was opened from). Exit is handled by the
@@ -61,6 +106,28 @@ pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
 pub(super) fn kiradock_command(picked: Option<u32>) {
     match picked {
         Some(CMD_BOOT) => autostart::set(!autostart::enabled()),
+        Some(CMD_THEMES_FOLDER) => {
+            crate::theme::write_example(); // (back, if it was deleted)
+            if let Some(dir) = crate::theme::themes_dir() {
+                winops::launch(&dir.to_string_lossy(), "");
+            }
+        }
+        Some(cmd) if (CMD_THEME..CMD_THEME + MAX_THEMES as u32).contains(&cmd) => {
+            let names = crate::theme::names();
+            if let Some(name) = names.get((cmd - CMD_THEME) as usize) {
+                use_theme(name);
+                config::save_theme(name);
+            }
+        }
+        Some(cmd)
+            if (CMD_EFFECTS..=CMD_EFFECTS + crate::theme::Preset::ALL.len() as u32)
+                .contains(&cmd) =>
+        {
+            let level = (cmd - CMD_EFFECTS)
+                .checked_sub(1) // 0 = the theme's choice
+                .map(|i| crate::theme::Preset::ALL[i as usize]);
+            use_effects(level);
+        }
         Some(cmd) if (CMD_LOOK..CMD_LOOK + look::Look::ALL.len() as u32).contains(&cmd) => {
             let chosen = look::Look::ALL[(cmd - CMD_LOOK) as usize];
             look::choose(chosen);
@@ -241,6 +308,7 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
     };
     give_focus_back(hwnd, previous, closing);
     MENU_OPEN.set(false);
+    backdrop_if_due(); // the menu may have hidden what's behind the bar (6.2b)
     // A jump-list entry: open it (no dock icon needed for that).
     if let Some(entry) = picked
         .and_then(|cmd| cmd.checked_sub(CMD_JUMP))
@@ -361,6 +429,7 @@ pub(super) fn show_tray_menu(hwnd: HWND, at: POINT) {
     }
     give_focus_back(hwnd, previous, &[]);
     MENU_OPEN.set(false);
+    backdrop_if_due(); // the menu may have hidden what's behind the bar (6.2b)
 }
 
 /// A menu closed: hand the focus back to the window that had it (`previous`) — unless that's

@@ -15,11 +15,21 @@ use super::*;
 /// A fixed-size window also means opening/closing apps never resizes the GPU surface.
 /// Returns the window size in physical pixels, and whether its placement changed.
 pub(super) fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
+    place_bar(hwnd, dpi, true)
+}
+
+/// `layout`; `reserve` = false places the bar where its strip will be without reserving it
+/// (the first frame at cold start, while the taskbar is still in the way).
+pub(super) fn place_bar(hwnd: HWND, dpi: u32, reserve: bool) -> Result<(i32, i32, bool)> {
     let scale = |v: f32| (v * dpi as f32 / 96.0).round() as i32;
     let bar_height = scale(dock::BAR_HEIGHT);
     let gap = scale(GAP as f32);
 
-    let strip = appbar::reserve_bottom(hwnd, bar_height + 2 * gap);
+    let strip = if reserve {
+        appbar::reserve_bottom(hwnd, bar_height + 2 * gap)
+    } else {
+        appbar::bottom_strip(hwnd, bar_height + 2 * gap)
+    };
     let bar_bottom = strip.bottom - gap;
     let height = bar_height + scale(dock::HEADROOM);
     let (x, y, width) = (strip.left, bar_bottom - height, strip.right - strip.left);
@@ -50,6 +60,21 @@ pub(super) fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
         ..strip
     });
     Ok((width, height, moved))
+}
+
+/// Cold start, once the first frame is on screen (TAKE_OVER_MSG): move the real taskbar aside
+/// and reserve the edge — the same strip the bar was placed on, so it doesn't move.
+pub(super) fn take_over_taskbar(hwnd: HWND) {
+    let mode = TASKBAR_MODE.get();
+    taskbar::take_over(mode);
+    // Auto-hide mode: block the taskbar's edge reveal (see edge_guard.rs). Hidden mode
+    // doesn't need it — there's nothing left to reveal.
+    if mode == taskbar::Mode::AutoHide
+        && let Err(e) = edge_guard::create(hwnd)
+    {
+        eprintln!("edge guard failed ({e}); taskbar may pop up at the screen edge");
+    }
+    relayout(hwnd, unsafe { GetDpiForWindow(hwnd) });
 }
 
 /// Re-run layout after something changed (taskbar moved, resolution or scaling changed,
@@ -83,6 +108,7 @@ pub(super) fn relayout(hwnd: HWND, dpi: u32) -> bool {
             });
             if resized {
                 request_frame();
+                want_backdrop(); // the bar moved: maybe over something else (6.2b)
             } else {
                 LAST_PLACEMENT.set((0, 0, 0, 0, 0));
                 unsafe {
@@ -127,8 +153,18 @@ pub(super) fn render_frame() {
         DOCK.with(|d| {
             let mut dock = d.try_borrow_mut().ok()?;
             dock.set_surface(renderer.size());
+            // The dock slides left rather than run into the status island (6.0). The island's
+            // width changes rarely (clock text, battery), so reading it per frame is plenty.
+            let island = STATUS.with(|s| {
+                let mut status = s.try_borrow_mut().ok()?;
+                status.set_surface(renderer.size());
+                Some(status.rect().left)
+            });
+            dock.set_island_left(island);
             let mut moving = profile::timed("tick", || dock.tick(dt));
             moving |= look::tick(dt); // fading from one look to another
+            play_dock_fx(&mut dock); // windows opened / closed, drops landed (6.5)
+            moving |= step_fx(dt, &dock); // anime effects (6.3+), before the region below
             STATUS.with(|s| {
                 let mut status = s.try_borrow_mut().ok()?;
                 status.set_surface(renderer.size());
@@ -137,11 +173,15 @@ pub(super) fn render_frame() {
                 // otherwise a growing icon would be cut off for one frame.
                 profile::timed("region", || update_region(&dock, &status));
                 // The blur under the bar and the island (Acrylic / Mica), in step with them.
-                let shapes = [Some(dock.bar_rect()), Some(status.rect())];
+                let shapes = [
+                    Some(dock.bar_rect()),
+                    Some(status.rect()),
+                    dock.left_bar_rect(),
+                ];
                 let style = look::style();
                 let (blur, opacity) = (style.blur, style.blur_opacity);
                 let placed = profile::timed("backdrops", || {
-                    renderer.set_backdrops(blur, opacity, shapes, dock::BAR_RADIUS)
+                    renderer.set_backdrops(blur, opacity, shapes, crate::theme::bar_radius())
                 });
                 if let Err(e) = placed {
                     eprintln!("backdrop failed: {e}");
@@ -153,7 +193,9 @@ pub(super) fn render_frame() {
                 renderer.draw_with(|dc, _| {
                     profile::timed("paint", || {
                         dock.paint(dc)?;
-                        STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))
+                        STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))?;
+                        paint_fx(dc); // over both
+                        Ok(())
                     })
                 })
             });
@@ -165,6 +207,11 @@ pub(super) fn render_frame() {
     // destroying a window sends messages).
     if let Some((_, _, false)) = drawn {
         GHOST.with(|g| g.try_borrow_mut().map(|mut g| g.take()).ok());
+    }
+    // Sections folded / opened for room this frame: widgets that came into view get their
+    // timer (a folded widget isn't updated, so none may be set).
+    if DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.take_refolded())) {
+        tick_widgets(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _));
     }
     let drawn = drawn.map(|(result, moving, _)| (result, moving));
     match drawn {
@@ -212,18 +259,31 @@ pub(super) fn update_region(dock: &Dock, status: &status::Status) {
         right: (r.right * scale).ceil() as i32,
         bottom: (r.bottom * scale).ceil() as i32,
     };
-    // The dock and the status island (3.2): two rectangles, joined.
-    let rects = (physical(dock.hot_rect()), physical(status.rect()));
+    // The dock and the status island (3.2): two rectangles, joined — and while an anime
+    // effect plays (6.3+), the box it draws in, so it isn't clipped. That box blocks clicks
+    // to what's behind it for the effect's half second; it's set when the effect starts and
+    // ends, not per frame.
+    let rects = (
+        physical(dock.hot_rect()),
+        physical(status.rect()),
+        fx_rect().map(physical),
+        dock.left_hot_rect().map(physical), // the left island (6.7b)
+    );
     if LAST_REGION.replace(Some(rects)) == Some(rects) {
         return;
     }
     let started = Instant::now();
     unsafe {
-        let (a, b) = rects;
+        let (a, b, fx, left) = rects;
         let region = CreateRectRgn(a.left, a.top, a.right, a.bottom);
         let island = CreateRectRgn(b.left, b.top, b.right, b.bottom);
         CombineRgn(Some(region), Some(region), Some(island), RGN_OR);
         let _ = DeleteObject(island.into()); // copied into `region`; ours to free
+        for r in [fx, left].into_iter().flatten() {
+            let extra = CreateRectRgn(r.left, r.top, r.right, r.bottom);
+            CombineRgn(Some(region), Some(region), Some(extra), RGN_OR);
+            let _ = DeleteObject(extra.into());
+        }
         // `false` = don't repaint: DirectComposition draws us, not WM_PAINT.
         SetWindowRgn(hwnd, Some(region), false);
     }

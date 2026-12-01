@@ -18,6 +18,7 @@
 //! icons are our own shapes (original-art rule; the anime theme can restyle them) and change
 //! only when Windows reports a change (quick.rs).
 
+pub mod privacy;
 pub mod quick;
 
 mod clock;
@@ -28,6 +29,8 @@ mod tests;
 // The files call each other's functions; these make them visible in all of them.
 pub use clock::ms_to_next_minute;
 use clock::*;
+
+use std::cell::RefCell;
 
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Globalization::{
@@ -41,8 +44,10 @@ use windows::core::{PCWSTR, Result, w};
 use windows_numerics::Vector2;
 
 use crate::anim::dust;
-use crate::anim::{Tween, ease_out_cubic};
-use crate::render::rgba;
+use crate::anim::{Squash, Tween, ease_out_cubic};
+use crate::render::cache::Cached;
+use crate::render::ink::ink;
+use crate::theme::{self, Role, Tone};
 use crate::ui::dock::BAR_HEIGHT;
 use quick::Net;
 
@@ -65,14 +70,14 @@ const GROUP_GAP: f32 = 14.0;
 /// The tray's `^` button at the island's left end (3.4): its width.
 const CHEVRON_W: f32 = 14.0;
 
-/// Colours (theme engine comes in 6.1).
-const INK: (u32, f32) = (0xFFFFFF, 0.92);
-const DIM: (u32, f32) = (0xFFFFFF, 0.28);
+/// Colours: roles the theme fills in (6.1), with how strongly each is painted.
+const INK: Tone = (Role::Ink, 0.92);
+const DIM: Tone = (Role::Ink, 0.28);
 /// Status colours (user request, 3.7): red = critical / disconnected, amber = getting low,
 /// green = charging. Soft tones that read on the dark (or blurred) bar.
-const RED: (u32, f32) = (0xFF6B6B, 1.0);
-const AMBER: (u32, f32) = (0xFFB84D, 1.0);
-const GREEN: (u32, f32) = (0x5BD97A, 1.0);
+const RED: Tone = (Role::Bad, 1.0);
+const AMBER: Tone = (Role::Warn, 1.0);
+const GREEN: Tone = (Role::Good, 1.0);
 
 /// The buttons in the island, left to right.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -98,14 +103,19 @@ pub struct Status {
     battery_text: Option<(IDWriteTextLayout, f32)>,
     quick_w: f32,
     surface: (f32, f32),
-    /// Hover highlight per part: [Quick, Clock].
+    /// Hover highlight per part: [Tray, Quick, Clock].
     hover: [Tween; 3],
+    /// Squash & stretch per part while pressed / just let go (6.4).
+    squash: [Squash; 3],
     /// Hover trail, like the dock's (3.7): on/off, the mouse's x while over the island, and
     /// the island's own dust.
     trail: bool,
     pointer: Option<f32>,
     sweep: dust::Sweep,
     puffs: dust::Puffs,
+    /// The island's content, drawn once per change (6.0a). Key: (time, date, quick state,
+    /// width). A `RefCell` because painting only borrows the island.
+    content: RefCell<Cached<(String, String, quick::State, f32)>>,
 }
 
 impl Default for Status {
@@ -125,10 +135,12 @@ impl Default for Status {
             quick_w: 0.0,
             surface: (0.0, 0.0),
             hover: [Tween::new(0.0, HOVER_FADE, ease_out_cubic); 3],
+            squash: [Squash::default(); 3],
             trail: false,
             pointer: None,
             sweep: dust::Sweep::default(),
             puffs: dust::Puffs::default(),
+            content: RefCell::default(),
         };
         status.measure_quick();
         status
@@ -186,10 +198,10 @@ impl Status {
         Some((layout, metrics.widthIncludingTrailingWhitespace))
     }
 
-    /// Width of the quick group: Wi-Fi, speaker (if there's an output device), battery and
-    /// its percentage (if there's a battery).
+    /// Width of the quick group: the privacy icons in use, Wi-Fi, speaker (if there's an output
+    /// device), battery and its percentage (if there's a battery).
     fn measure_quick(&mut self) {
-        let mut w = ICON;
+        let mut w = self.privacy_w() + ICON;
         if self.quick.volume.is_some() {
             w += ICON_GAP + ICON;
         }
@@ -224,6 +236,41 @@ impl Status {
         }
     }
 
+    /// Privacy icons in use (privacy.rs): each sensor with its icon's left edge (surface x),
+    /// left to right, right after the `^`.
+    fn privacy_icons(&self) -> impl Iterator<Item = (privacy::Sensor, f32)> + '_ {
+        let left = self.rect().left + PAD + CHEVRON_W + ICON_GAP;
+        privacy::Sensor::ALL
+            .into_iter()
+            .zip(self.quick.privacy)
+            .filter(|&(_, on)| on)
+            .enumerate()
+            .map(move |(i, (sensor, _))| (sensor, left + i as f32 * (ICON + ICON_GAP)))
+    }
+
+    /// Room the privacy icons take, gaps included.
+    fn privacy_w(&self) -> f32 {
+        self.quick.privacy.iter().filter(|&&on| on).count() as f32 * (ICON + ICON_GAP)
+    }
+
+    /// The network icon's left edge (surface x): after the `^` and the privacy icons.
+    fn net_left(&self) -> f32 {
+        self.rect().left + PAD + CHEVRON_W + ICON_GAP + self.privacy_w()
+    }
+
+    /// Which privacy icon is at (`x`, `y`) (window coordinates), if any.
+    pub fn privacy_at(&self, x: f32, y: f32) -> Option<privacy::Sensor> {
+        self.privacy_icons()
+            .find(|&(_, left)| self.in_span(Some((left, left + ICON)), x, y))
+            .map(|(sensor, _)| sensor)
+    }
+
+    /// Where a privacy icon's hover label goes (like the battery's).
+    pub fn privacy_label_spot(&self, sensor: privacy::Sensor) -> Option<(f32, f32)> {
+        let (_, left) = self.privacy_icons().find(|&(s, _)| s == sensor)?;
+        Self::label_spot((left, left + ICON), self.rect())
+    }
+
     /// Where the `^` button ends and the quick group begins (surface x).
     fn tray_end(&self) -> f32 {
         self.rect().left + PAD + CHEVRON_W + ICON_GAP / 2.0
@@ -253,7 +300,7 @@ impl Status {
     /// arithmetic as `draw`: ^, gap, network, [gap, speaker], gap, battery, text.
     fn battery_span(&self) -> Option<(f32, f32)> {
         self.quick.battery?;
-        let mut x = self.rect().left + PAD + CHEVRON_W + ICON_GAP + ICON;
+        let mut x = self.net_left() + ICON;
         if self.quick.volume.is_some() {
             x += ICON_GAP + ICON;
         }
@@ -269,7 +316,7 @@ impl Status {
     /// `draw`: ^, gap, network, gap, speaker.
     fn speaker_span(&self) -> Option<(f32, f32)> {
         self.quick.volume?;
-        let left = self.rect().left + PAD + CHEVRON_W + ICON_GAP + ICON + ICON_GAP;
+        let left = self.net_left() + ICON + ICON_GAP;
         Some((left, left + ICON))
     }
 
@@ -283,12 +330,38 @@ impl Status {
         x >= left - ICON_GAP / 2.0 && x < right + ICON_GAP / 2.0 && y >= r.top && y < r.bottom
     }
 
+    /// Where a click effect (6.3+, anim/fx) plays for a click at `x` on `part`: the middle of
+    /// the `^`, of the quick icon nearest `x` (network, speaker, battery), or of the clock
+    /// (surface coordinates).
+    pub fn fx_spot(&self, part: Part, x: f32) -> (f32, f32) {
+        let r = self.rect();
+        let y = r.top + BAR_HEIGHT / 2.0;
+        let left = r.left + PAD;
+        let cx = match part {
+            Part::Tray => left + CHEVRON_W / 2.0,
+            Part::Clock => (self.split() + r.right - PAD) / 2.0,
+            Part::Quick => {
+                let network = self.net_left() + ICON / 2.0;
+                let speaker = self.speaker_span().map(|(l, r)| (l + r) / 2.0);
+                let battery = self.battery_span().map(|(l, _)| l + BATTERY_W / 2.0);
+                let privacy = self.privacy_icons().map(|(_, l)| Some(l + ICON / 2.0));
+                [Some(network), speaker, battery]
+                    .into_iter()
+                    .chain(privacy)
+                    .flatten()
+                    .min_by(|a, b| (a - x).abs().total_cmp(&(b - x).abs()))
+                    .unwrap_or(network)
+            }
+        };
+        (cx, y)
+    }
+
     /// Is the mouse at (`x`, `y`) (window coordinates) on the battery (or its percentage)?
     pub fn on_battery(&self, x: f32, y: f32) -> bool {
         self.in_span(self.battery_span(), x, y)
     }
 
-    /// Is the mouse at (`x`, `y`) on the speaker? (5.7: scroll = volume, click = mute.)
+    /// Is the mouse at (`x`, `y`) on the speaker? (5.7: scroll = volume; a click opens Quick Settings.)
     pub fn on_speaker(&self, x: f32, y: f32) -> bool {
         self.in_span(self.speaker_span(), x, y)
     }
@@ -322,6 +395,39 @@ impl Status {
         changed
     }
 
+    /// The mouse button went down on `part`: it squashes (6.4, at the *subtle* effect level
+    /// and up). Returns true if that needs a frame.
+    pub fn press(&mut self, part: Part) -> bool {
+        if !crate::anim::fx::allows(theme::Preset::Subtle) {
+            return false;
+        }
+        self.squash[part as usize].press();
+        true
+    }
+
+    /// The button came up: the pressed part springs back. True if one was pressed.
+    pub fn release(&mut self) -> bool {
+        let mut any = false;
+        for s in self.squash.iter_mut().filter(|s| s.is_held()) {
+            s.release();
+            any = true;
+        }
+        any
+    }
+
+    /// The theme changed (6.1): re-make the font with the theme's and lay the text out again
+    /// (another font = other widths).
+    pub fn theme_changed(&mut self) {
+        self.font = self.dwrite.as_ref().and_then(|d| clock_font(d).ok());
+        self.time.clear(); // so `refresh` lays the clock out again
+        self.refresh();
+        self.battery_text = self
+            .quick
+            .battery
+            .and_then(|b| self.layout(&format!("{}%", b.percent)));
+        self.measure_quick();
+    }
+
     /// Switch the hover trail on or off (same setting as the dock's).
     pub fn set_trail(&mut self, on: bool) {
         self.trail = on;
@@ -349,6 +455,9 @@ impl Status {
             .hover
             .iter_mut()
             .fold(false, |moving, t| t.step(dt) | moving);
+        for s in &mut self.squash {
+            moving |= s.step(dt);
+        }
         moving |= self.puffs.step(dt);
         let y = self.rect().top + dust::TRAIL_Y;
         let pointer = self.pointer.filter(|_| self.trail);

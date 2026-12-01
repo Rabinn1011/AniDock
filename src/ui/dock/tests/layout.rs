@@ -105,3 +105,85 @@ fn fast_sweeps_leave_puffs_slow_ones_dont() {
     dock.set_pointer(Some(100.0));
     assert!(!dock.kick_up_puffs(frame));
 }
+
+/// `magnified_dock` with the status island's left edge at `island` (window x).
+fn pushed_dock(n: usize, island: f32, pointer: f32) -> Dock {
+    let mut dock = magnified_dock(n, pointer);
+    dock.set_island_left(Some(island));
+    dock.place();
+    dock
+}
+
+#[test]
+fn dock_stays_centred_while_it_clears_the_island() {
+    let centred = magnified_dock(9, 0.0).bar_origin().0;
+    // 9 icons: the bar is 244..756 in the 1000 px surface; an island at 900 is far enough.
+    let dock = pushed_dock(9, 900.0, 0.0);
+    assert_eq!(dock.bar_origin().0, centred);
+}
+
+#[test]
+fn dock_slides_left_to_keep_the_gap_but_not_off_screen() {
+    let dock = pushed_dock(9, 700.0, 0.0);
+    let right = dock.bar_origin().0 + dock.rest_width;
+    assert!(
+        right <= 700.0 - ISLAND_GAP && right > 700.0 - ISLAND_GAP - 1.0,
+        "{right}"
+    );
+    // No room at all: it stops at the screen's edge margin (folding comes next, 6.0).
+    let dock = pushed_dock(9, 300.0, 0.0);
+    assert_eq!(dock.bar_origin().0, EDGE_MARGIN);
+}
+
+#[test]
+fn pushed_dock_grows_leftwards_and_stays_in_its_hot_rect() {
+    let probe = pushed_dock(9, 700.0, 0.0);
+    let (ox, _) = probe.bar_origin();
+    let limit = 700.0 - ISLAND_GAP;
+    let mut x = ox - 50.0;
+    while x < ox + probe.rest_width + 50.0 {
+        let dock = pushed_dock(9, 700.0, x);
+        let (bar, hot) = (dock.bar_rect(), dock.hot_rect());
+        assert!(
+            bar.right <= limit + 0.01,
+            "x={x}: bar reaches {}",
+            bar.right
+        );
+        assert!(
+            bar.left >= hot.left - 0.01 && bar.right <= hot.right + 0.01,
+            "x={x}"
+        );
+        for p in &dock.shown {
+            assert!(ox + p.left >= hot.left - 0.01 && ox + p.left + p.size <= hot.right + 0.01);
+        }
+        x += 0.5;
+    }
+}
+
+#[test]
+fn the_icon_under_the_pointer_is_the_biggest() {
+    // Anywhere along the dock, centred or pushed against the island: the mouse is over the
+    // most magnified icon (or one tied with it, between two). 6.0: growing leftwards used to
+    // slide the big icon ~22 px away — the mouse ended up over a smaller neighbour.
+    for island in [None, Some(700.0)] {
+        let mut probe = magnified_dock(9, 0.0);
+        probe.set_island_left(island);
+        probe.place();
+        let (ox, _) = probe.bar_origin();
+        let mut x = ox + FIRST_APP_LEFT;
+        while x < ox + probe.rest_width - SIDE_PAD {
+            let mut dock = magnified_dock(9, x);
+            dock.set_island_left(island);
+            dock.place();
+            if let Some(h) = dock.hit_test(x) {
+                let biggest = dock.shown.iter().map(|p| p.size).fold(0.0, f32::max);
+                let size = dock.shown[h].size;
+                assert!(
+                    size > biggest - 0.5,
+                    "island {island:?}, x={x}: {size} < {biggest}"
+                );
+            }
+            x += 1.0;
+        }
+    }
+}

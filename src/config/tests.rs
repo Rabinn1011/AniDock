@@ -38,6 +38,7 @@ fn sections_survive_a_save_and_load() {
         running: false,
         collapsed: true,
         items: vec![Item::Widget(WidgetItem::new("cpu"))],
+        ..Default::default()
     });
     let text = toml::to_string_pretty(&config).unwrap();
     assert!(text.contains("[[section.item]]") && text.contains("kind = \"app\""));

@@ -42,6 +42,17 @@ pub fn unregister(hwnd: HWND) {
     unsafe { SHAppBarMessage(ABM_REMOVE, &mut abd) };
 }
 
+/// The strip `reserve_bottom` asks for, without asking: `height` physical pixels along the
+/// bottom of our monitor. For the first frame, before the taskbar has stepped aside (cold
+/// start): asking then would get a strip above it, and the dock would jump down once it's gone.
+pub fn bottom_strip(hwnd: HWND, height: i32) -> RECT {
+    let monitor = monitor_rect(hwnd);
+    RECT {
+        top: monitor.bottom - height,
+        ..monitor
+    }
+}
+
 /// Reserve a strip `height` physical pixels tall along the bottom of our monitor.
 /// Returns the strip Windows actually granted (e.g. it sits above the real taskbar while that
 /// is still visible).

@@ -75,6 +75,7 @@ pub(super) fn start_drag(hwnd: HWND, index: usize, lparam: LPARAM) {
     };
     PRESSED.set(None); // no click when the button comes up
     DRAGGING.set(true);
+    release_squash(); // the drag window shows the icon now, at rest
     if cfg!(debug_assertions) {
         eprintln!("{} drag icon {index}", log_time());
     }
@@ -192,6 +193,17 @@ pub(super) fn mouse_over(hwnd: HWND) -> bool {
 pub(super) const BATTERY_KEY: &str = "status:battery";
 /// The hover key of the status island's speaker (5.7): its label says the volume.
 pub(super) const SPEAKER_KEY: &str = "status:speaker";
+/// The hover keys of the island's privacy icons, in `Sensor::ALL` order: their labels say
+/// which apps use the microphone / camera.
+const PRIVACY_KEYS: [&str; 2] = ["status:privacy:mic", "status:privacy:camera"];
+
+/// The hover key of a privacy icon.
+pub(super) fn privacy_key(sensor: status::privacy::Sensor) -> &'static str {
+    let i = status::privacy::Sensor::ALL
+        .iter()
+        .position(|&s| s == sensor);
+    PRIVACY_KEYS[i.unwrap_or(0)]
+}
 
 /// Tell the dock where the mouse is (`None` = it left): drives magnification and hover.
 pub(super) fn set_pointer(x: Option<f32>) {
@@ -232,6 +244,17 @@ pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
                 x,
                 bottom,
             })
+        })
+    } else if let Some(i) = PRIVACY_KEYS.iter().position(|&k| k == app_id) {
+        // A privacy icon's label: which apps use it, read now.
+        let sensor = status::privacy::Sensor::ALL[i];
+        let spot = STATUS.with(|s| Some(s.try_borrow().ok()?.privacy_label_spot(sensor)))?;
+        spot.map(|(x, bottom)| dock::PreviewFacts {
+            name: status::privacy::label(sensor),
+            windows: Vec::new(),
+            pixels: None,
+            x,
+            bottom,
         })
     } else if app_id == SPEAKER_KEY {
         // The speaker's label (5.7): "Volume 45%", read now (it follows the scroll wheel).

@@ -27,14 +27,15 @@ use windows::core::{GUID, PCWSTR, Result, implement};
 
 use super::{Canvas, Text, Widget, wake};
 use crate::apps::winops::Action;
+use crate::theme::{Role, Tone};
 
 const WIDTH: f32 = 28.0;
 /// Windows' icon font: a microphone, and one crossed out.
 const MIC: &str = "\u{E720}";
 const MIC_OFF: &str = "\u{F781}";
-const ON: (u32, f32) = (0xFFFFFF, 0.9);
-const MUTED: (u32, f32) = (0xFF5A4F, 1.0);
-const NONE: (u32, f32) = (0xFFFFFF, 0.3);
+const ON: Tone = (Role::Ink, 0.9);
+const MUTED: Tone = (Role::Bad, 1.0);
+const NONE: Tone = (Role::Ink, 0.3);
 
 /// A device's display name ("Microphone (Realtek Audio)"): PKEY_Device_FriendlyName.
 const FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {

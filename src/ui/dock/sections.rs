@@ -9,7 +9,8 @@
 //! Rules (user, 4.4c): a new section starts with the tile you right-clicked in it (an empty
 //! section would only show while dragging); deleting a section moves its pins and widgets
 //! into the one on its left (the right one for the first section), so nothing is lost; the
-//! last section can't be deleted.
+//! last section can't be deleted. The left island (6.7b) is no ordinary section: it can be
+//! collapsed and renamed, not moved, deleted or split.
 
 use super::*;
 
@@ -35,15 +36,22 @@ impl Dock {
             .items
             .insert(at, Item::Widget(WidgetItem::new(name)));
         section.collapsed = false;
+        if self.auto_folded.contains(&s) {
+            self.opened = Some(s); // folded for room (6.0): show it, others fold instead
+        }
         self.rebuild();
-        Some(self.sections.clone())
+        Some(self.to_save())
     }
 
     /// Whether the tile at `index` could start a new section: not a folder, and not already
     /// alone in its section (that would leave an empty one behind, which you can't see or
     /// right-click).
     pub(super) fn can_split(&self, index: usize) -> bool {
-        let Some(t) = self.tiles.get(index).filter(|t| t.folder.is_none()) else {
+        let Some(t) = self
+            .tiles
+            .get(index)
+            .filter(|t| t.folder.is_none() && !self.is_left(t.section))
+        else {
             return false;
         };
         self.tiles.iter().enumerate().any(|(i, o)| {
@@ -66,6 +74,7 @@ impl Dock {
                 running: false,
                 collapsed: false,
                 items: Vec::new(),
+                ..Default::default()
             },
         );
         self.renumber(|s| if s >= new { s + 1 } else { s });
@@ -75,14 +84,14 @@ impl Dock {
         // ...and a running app keeps its new spot (arrange.rs).
         self.remember_arrangement();
         self.rebuild();
-        Some(self.sections.clone())
+        Some(self.to_save())
     }
 
     /// Rename the section of the tile at `index`. Returns the sections to save.
     pub fn rename_section(&mut self, index: usize, name: &str) -> Option<Vec<Section>> {
         let s = self.tiles.get(index).filter(|t| !t.hidden())?.section;
         self.sections.get_mut(s)?.name = name.to_owned();
-        Some(self.sections.clone())
+        Some(self.to_save())
     }
 
     /// Swap the section of the tile at `index` with its neighbour: `left` or right. Returns
@@ -90,7 +99,8 @@ impl Dock {
     pub fn move_section(&mut self, index: usize, left: bool) -> Option<Vec<Section>> {
         let s = self.tiles.get(index).filter(|t| !t.hidden())?.section;
         let other = if left { s.checked_sub(1)? } else { s + 1 };
-        if other >= self.sections.len() {
+        // Neither the left island nor past it (it stays last).
+        if self.is_left(s) || other >= self.left_section() {
             return None;
         }
         self.sections.swap(s, other);
@@ -101,7 +111,7 @@ impl Dock {
         });
         // The rebuild lays the tiles out in the new section order; both sections slide over.
         self.rebuild();
-        Some(self.sections.clone())
+        Some(self.to_save())
     }
 
     /// Delete the section of the tile at `index`: its pins and widgets join the section on its
@@ -109,10 +119,13 @@ impl Dock {
     /// stay where they are on screen, just without the divider. If it got the running apps,
     /// the other one gets them now. Returns the sections to save (`None` for the last one).
     pub fn delete_section(&mut self, index: usize) -> Option<Vec<Section>> {
-        if self.sections.len() < 2 {
+        if self.dock_sections().len() < 2 {
             return None;
         }
         let s = self.tiles.get(index).filter(|t| !t.hidden())?.section;
+        if self.is_left(s) {
+            return None;
+        }
         let gone = self.sections.remove(s);
         // Index of the neighbour now that `s` is out of the list.
         let into = s.saturating_sub(1);
@@ -134,7 +147,7 @@ impl Dock {
             }
         });
         self.rebuild();
-        Some(self.sections.clone())
+        Some(self.to_save())
     }
 
     /// "Show graph" on a CPU / RAM widget (5.3): switch its mini graph on or off. Saved with
@@ -143,10 +156,11 @@ impl Dock {
         let w = self.tiles.get_mut(index)?.widget.as_mut()?;
         let on = !w.live.widget.graph()?;
         w.live.widget.set_graph(on);
+        w.live.touch();
         w.item.graph = on;
         self.sections_from_tiles();
         self.rebuild(); // its width changed: neighbours slide
-        Some(self.sections.clone())
+        Some(self.to_save())
     }
 
     /// "Drive ▸ D:" on a disk widget (5.5): show that drive. Saved with the widget
@@ -155,10 +169,11 @@ impl Dock {
         let w = self.tiles.get_mut(index)?.widget.as_mut()?;
         w.live.widget.drive()?;
         w.live.widget.set_drive(letter);
+        w.live.touch();
         w.live.due_by(std::time::Instant::now());
         w.item.drive = letter.to_owned();
         self.sections_from_tiles();
-        Some(self.sections.clone())
+        Some(self.to_save())
     }
 
     /// How many of the tile at `index`'s section's pins and widgets come before it.

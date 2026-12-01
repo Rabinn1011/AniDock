@@ -1,0 +1,74 @@
+[colours]
+# Text, glyphs, lines, highlights, the bar's edge — each use sets its own strength.
+ink = "#FFFFFF"
+# The bar's fill. How much of it shows is the look (Kiradock menu → Appearance).
+bar = "#1E1E2A"
+# The focused app's pill, the Start sparkle.
+accent = "#8AB4FF"
+# Graphs, a charging battery.
+good = "#4CD964"
+# Attention, low disk space, keep-awake on.
+warn = "#FFB02E"
+# Very low battery or disk, a muted microphone.
+bad = "#FF5A4F"
+# Over light backgrounds (a white window behind the bar) the dock switches to these.
+ink_on_light = "#16161E"
+bar_on_light = "#F3F4F8"
+# accent_on_light, good_on_light, warn_on_light, bad_on_light: left out = a darker
+# version of the colour above.
+
+[shape]
+# Corner roundness in pixels: the bar and the status island (0 = square, up to 24 = round
+# ends), and the highlight behind an icon (0–12).
+bar_radius = 18
+tile_radius = 8
+
+[text]
+# The font of the clock, the widgets and the Search pill (any installed font family).
+font = "Segoe UI"
+
+[effects]
+# "none" (no effects), "subtle" (dust trail, unpin poof), "anime" (plus the anime
+# effects: an impact on every click) or "manga" (plus sound-effect lettering).
+# Also in the Kiradock menu → Effects.
+preset = "subtle"
+# The dust clouds (hover trail, unpin poof): their light top, their shaded underside, and
+# the outline around the whole cloud.
+dust = "#EFE8FF"
+dust_shade = "#A98BE0"
+dust_outline = "#1C1230"
+# The click impact's dark aura: the shockwave ring and the lightning bolts — a blood-red
+# rim and glow around a near-black core.
+aura = "#D0142E"
+aura_core = "#0C0306"
+# When a window opens other than from the dock: a green aura (rim and glow around a pale
+# yellow-green core) with gold embers.
+open_aura = "#22D860"
+open_aura_core = "#F0FFA8"
+embers = "#FFB534"
+# When a window closes: dark purple aura rings (a violet rim and glow around a near-black
+# core).
+close_aura = "#A62CFF"
+close_aura_core = "#0A0312"
+
+[surface]
+# The manga look of the bar and the islands (6.8; all off here).
+# The bar's fill covers at least this much of the backdrop, whatever the look (0–1; 0 = the
+# look decides: Acrylic and Mica show only the blur).
+fill = 0.0
+# An ink edge around the bar: its thickness in pixels (0 = the look's thin edge) and colour.
+edge_width = 0
+edge = "#000000"
+# Screentone: halftone dots in the text colour over the lower half of the bar, growing towards
+# the bottom like a printed gradient tone. How strong (0 = none, 1 = solid) and the distance
+# between dots (px).
+tone = 0.0
+tone_spacing = 5
+# Cel shading: a hard-edged darker band over the lower part of the bar (0 = none, 1 = black).
+shade = 0.0
+# An outline around every app icon, in the text colour (light on a dark bar, dark on a light
+# one): its thickness in pixels (0 = none).
+icon_edge_width = 0
+# A plate behind every app icon and widget: a rounded square a shade darker than the bar,
+# with a faint edge. How dark (0 = no plates, 1 = black).
+plate = 0.25

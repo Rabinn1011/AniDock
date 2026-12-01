@@ -1,7 +1,7 @@
-//! Screen brightness (5.13): a sun and "80%" over a level line, like the volume widget (user's
-//! pick). Scroll on it = 5 % brighter / dimmer a notch; click = Windows' Display settings;
-//! hover = "Brightness 80%". For a laptop's own screen — external monitors mostly can't be
-//! dimmed by Windows: then it shows "–".
+//! Screen brightness (5.13): a sun in a ring that fills with the brightness, and "80%" beside
+//! it (level.rs, like the volume widget). Scroll on it = 5 % brighter / dimmer a notch; click =
+//! Display settings; hover = "Brightness 80% · scroll to change". For a laptop's own screen —
+//! external monitors mostly can't be dimmed by Windows: then it shows "–".
 //!
 //! How (decided in a 5.13 spike, measured against WMI):
 //!  - Changing it: the display driver's brightness request on the `\\.\LCD` device
@@ -245,7 +245,7 @@ impl Widget for Brightness {
 
     fn hover(&self) -> Option<String> {
         Some(match self.shown {
-            Some(p) => format!("Brightness {p}%"),
+            Some(p) => format!("Brightness {p}%{}", super::SCROLL_HINT),
             None => "Brightness can't be changed on this display".into(),
         })
     }
@@ -271,7 +271,10 @@ mod tests {
     #[test]
     fn hover_says_the_level() {
         let b = |shown| Brightness { watch: None, shown }.hover();
-        assert_eq!(b(Some(80)).as_deref(), Some("Brightness 80%"));
+        assert_eq!(
+            b(Some(80)).as_deref(),
+            Some("Brightness 80% · scroll to change")
+        );
         assert!(b(None).unwrap().contains("can't be changed"));
     }
 }

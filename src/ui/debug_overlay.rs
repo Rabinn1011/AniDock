@@ -93,7 +93,7 @@ pub fn create() -> Result<()> {
             SWP_NOACTIVATE | SWP_SHOWWINDOW,
         )?;
 
-        let renderer = Renderer::new(hwnd, width as u32, height as u32, dpi as f32)?;
+        let renderer = Renderer::new(hwnd, width as u32, height as u32, dpi as f32, None)?;
         let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
         let text = dwrite.CreateTextFormat(
             w!("Segoe UI"),

@@ -134,8 +134,8 @@ impl Dock {
                 Slot::Spot { section, at }
             }
         };
-        // Over a collapsed section's folder (4.3): into it, at the end.
-        if self.sections.get(section).is_some_and(|s| s.collapsed) {
+        // Over a folded section's folder (4.3, 6.0): into it, at the end.
+        if self.is_folded(section) {
             let at = self
                 .tiles
                 .iter()
@@ -156,8 +156,16 @@ impl Dock {
 
     /// Which section `x` (bar coordinates) is over, in the rest layout: sections meet at the
     /// middle of the divider between them; before the first / after the last = those.
+    /// Left of the dock, past the middle of the gap: the left island (6.7b).
     pub(super) fn section_at(&self, x: f32) -> usize {
-        let mut shown = self.tiles.iter().filter(|g| !g.hidden());
+        let left = self.left_section();
+        if self.over_left(x) {
+            return left;
+        }
+        let mut shown = self
+            .tiles
+            .iter()
+            .filter(|g| !g.hidden() && g.section != left);
         let Some(first) = shown.next() else {
             return self.running_section();
         };
@@ -222,11 +230,14 @@ impl Dock {
             icon.app_id.clone_from(&self.tiles[i].app_id);
             if phase == Phase::Poof {
                 icon.vanish.set_target(0.0);
-                self.poof.burst(icon.x.value(), icon.y.value());
+                // The dust is an effect (off at effect level none); the icon shrinks away anyway.
+                if crate::anim::fx::allows(theme::Preset::Subtle) {
+                    self.poof.burst(icon.x.value(), icon.y.value());
+                }
             }
         }
         self.rebuild();
-        (self.sections != before).then(|| self.sections.clone())
+        (self.sections != before).then(|| self.to_save())
     }
 
     /// The drag was interrupted (the mouse capture was taken away): put the icon back where
@@ -268,6 +279,10 @@ impl Dock {
                 .iter()
                 .any(|t| t.section == s && t.app_id != dragged);
             if !empty || dragged_in == Some(s) {
+                continue;
+            }
+            // The left island's slot (6.7b): only where it fits left of the dock.
+            if self.is_left(s) && !self.left_slot_fits() {
                 continue;
             }
             let id = format!("slot:{s}");
@@ -354,7 +369,12 @@ impl Dock {
                 moving |= icon.y.step(dt);
                 moving |= icon.size.step(dt);
                 if !moving {
-                    self.drag_icon = None; // landed: the dock draws the icon from now on
+                    // Landed: the dock draws the icon from now on — with a squash and a
+                    // little dust (6.5).
+                    let id = self.drag_icon.take().map(|icon| icon.app_id);
+                    if let Some(id) = id {
+                        self.landed(&id);
+                    }
                     return true;
                 }
             }

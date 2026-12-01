@@ -36,9 +36,11 @@
 //!   layout.rs    rest / magnified layout, dividers, hit-testing, window region
 //!   actions.rs   clicks, pin / unpin, facts for menus and previews
 //!   drag.rs      drag and drop
+//!   effects.rs   where anime effects play: clicked tiles, Start, Search (6.3+, anim/fx)
 //!   arrange.rs   where dragged running apps sit (in memory, while they're open)
 //!   attention.rs flashing windows (3.10)
 //!   folders.rs   collapsed sections (4.3): folder tiles, collapse / expand, names on hover
+//!   left.rs      the left island (6.7b): a section of its own at the screen's left edge
 //!   sections.rs  menu edits (4.4c): add widget, new / rename / move / delete section
 //!   tile.rs      one tile's state, launch bounce, matching pins to programs
 //!   paint.rs     drawing
@@ -48,8 +50,10 @@ mod actions;
 mod arrange;
 mod attention;
 mod drag;
+mod effects;
 mod folders;
 mod layout;
+mod left;
 mod model;
 mod paint;
 mod sections;
@@ -57,6 +61,7 @@ mod sections;
 mod tests;
 mod tile;
 
+pub use effects::{DockFx, FxSpot, Press};
 pub use paint::SPARKLE_PINCH;
 pub use sections::NAME_MAX;
 // Shared with the other dock files (they all `use super::*`).
@@ -70,12 +75,14 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::core::Result;
 
 use crate::anim::dust::{self, Puffs};
-use crate::anim::{Spring, Tween, ease_out_cubic};
+use crate::anim::{Spring, Squash, Tween, ease_out_cubic};
 use crate::apps::icons::{self, Pixels};
 use crate::apps::tracker::{AppWindow, Tracker, is_path_id};
 use crate::apps::winops::Action;
 use crate::config::{Item, Pin, Section, WidgetItem};
-use crate::render::rgba;
+use crate::render::cache::Cached;
+use crate::render::ink::ink;
+use crate::theme::{self, Role, Tone};
 use crate::ui::ghost;
 use crate::widgets;
 
@@ -83,14 +90,22 @@ use crate::widgets;
 /// Height of the bar itself — same as Windows 11's own taskbar (was 56 until 2.2; the user
 /// found icons too big once magnified).
 pub const BAR_HEIGHT: f32 = 48.0;
-/// Corner radius of the bar and the status island (logical px).
-pub const BAR_RADIUS: f32 = 18.0;
 /// Transparent space above the bar inside our window, for magnified icons to grow into
 /// (1.9 spike: the window is taller than the reserved strip; see app/frame.rs `layout`).
-/// Fits the largest magnification: 24 × 2.5 = 60 tall, minus the 34 below the icon top.
-pub const HEADROOM: f32 = 32.0;
+/// Fits the largest magnification (24 × 2.5 = 60 tall, minus the 34 below the icon top) —
+/// and since 6.3 the click effects flying up out of an icon (was 32: the first, small test
+/// burst was "so minimal", user). Only the window region takes clicks, so the extra space
+/// stays click-through; its cost is a taller GPU surface (~1 MB).
+pub const HEADROOM: f32 = 96.0;
 pub(crate) const ICON: f32 = 24.0; // like Windows 11's taskbar (was 32 until 2.2)
 const SPACING: f32 = 14.0; // between icons
+/// Room between the dock and the status island when the dock has to slide left (6.0).
+const ISLAND_GAP: f32 = 8.0;
+/// The closest the dock comes to the screen's left edge (6.0).
+const EDGE_MARGIN: f32 = 6.0;
+/// Most secant steps when finding the magnification peak under the pointer (`place`); it
+/// usually settles in 2–3.
+const PEAK_STEPS: usize = 6;
 const SIDE_PAD: f32 = 12.0; // bar edge to first/last icon
 const ICON_TOP: f32 = 10.0; // icon occupies 10..34; the pill sits below it
 const PILL_CENTER_Y: f32 = 41.0;
@@ -99,6 +114,9 @@ const PILL_RUNNING_WIDTH: f32 = 6.0;
 const PILL_FOCUSED_WIDTH: f32 = 16.0;
 /// Hover highlight extends this far around the icon.
 pub(crate) const HOVER_PAD: f32 = 6.0;
+/// A tile's plate (6.8d) extends this far around an icon (at its unmagnified size; it grows
+/// with it): 34 px plates in 38 px slots.
+const PLATE_PAD: f32 = 5.0;
 /// Between sections (4.1): this much extra room, with a thin line in the middle of the gap
 /// (so the line has a full icon spacing on each side), `DIVIDER_HEIGHT` tall.
 const DIVIDER: f32 = SPACING;
@@ -132,18 +150,18 @@ const DETACH: f32 = 48.0;
 /// The dragged icon while it's off the dock: see-through, "about to go".
 const DETACHED_OPACITY: f32 = 0.45;
 
-// Colours (theme engine comes in 6.1).
-const PILL_RUNNING: (u32, f32) = (0xFFFFFF, 0.45);
-pub const PILL_FOCUSED: (u32, f32) = (0x8AB4FF, 1.0);
-const HOVER: (u32, f32) = (0xFFFFFF, 0.10);
-const DIVIDER_LINE: (u32, f32) = (0xFFFFFF, 0.30);
+// Colours: roles the theme fills in (6.1), with how strongly each is painted.
+const PILL_RUNNING: Tone = (Role::Ink, 0.45);
+pub const PILL_FOCUSED: Tone = (Role::Accent, 1.0);
+const HOVER: Tone = (Role::Ink, 0.10);
+const DIVIDER_LINE: Tone = (Role::Ink, 0.30);
 
 /// Attention (3.10): an app flashed its window (`FlashWindowEx` — a new chat message, a
 /// finished download). Its icon gets an amber glow behind it that pulses `ALERT_PULSES` times,
 /// then stays softly lit — no more frames — until that window gets the focus. The pill turns
 /// amber too. Theme-neutral for now; the anime theme adds an emote mark in 6.7.
-const ALERT_GLOW: u32 = 0xFFA31A;
-const ALERT_PILL: (u32, f32) = (0xFFB02E, 1.0);
+const ALERT_GLOW: Role = Role::Warn;
+const ALERT_PILL: Tone = (Role::Warn, 1.0);
 /// Glow opacity: resting level once the pulses are over, and the peak of each pulse.
 const ALERT_STEADY: f32 = 0.28;
 const ALERT_PEAK: f32 = 0.70;
@@ -192,11 +210,22 @@ struct Tile {
     pixels: Option<Pixels>,
     /// We tried loading the icon (so a missing icon isn't retried on every frame).
     icon_tried: bool,
+    /// The outline `icon` was made with (6.8b): (thickness in the icon's pixels, colour);
+    /// 0 thick = plain. A theme with another outline re-makes it from `pixels`.
+    icon_edge: (f32, u32),
+    /// How far the outline sticks out of the icon's square on each side, as a share of the
+    /// icon's width (`icon` is that much bigger; drawn that much bigger around its rect).
+    icon_pad: f32,
     /// An unpinned app whose last window closed: kept in the list while it shrinks away,
     /// not clickable, dropped by the next `update` once `presence` reaches 0.
     leaving: bool,
     /// Launch bounce in progress (clicked to start; hops until its window shows up).
     bounce: Option<Bounce>,
+    /// Squash & stretch while pressed / just let go (6.4).
+    squash: Squash,
+    /// When it was last clicked to launch (6.5): its window showing up then isn't "opened from
+    /// elsewhere" (see `DockFx`).
+    launched_at: Option<std::time::Instant>,
 
     // Animated (see anim/mod.rs). Targets are set in `update` / `set_hovered`, values are
     // advanced in `tick` and drawn in `paint`.
@@ -232,6 +261,11 @@ struct Tile {
 struct WidgetTile {
     item: WidgetItem,
     live: widgets::Live,
+    /// Its last drawing (6.0a), redrawn when `live.revision()` moves.
+    cache: Cached<u64>,
+    /// The same drawing at the magnification's peak size, pasted (shrunk) while it's
+    /// magnified, so it stays sharp; made on its first hover (6.7c).
+    big: Cached<(u64, u32)>,
 }
 
 /// A collapsed section's tile (4.3): a mini grid of the section's first four tiles. The
@@ -257,10 +291,17 @@ pub enum Change {
 struct Place {
     left: f32,
     size: f32,
+    /// How magnified it is: `size` over its unmagnified width (1 = not at all). A widget is
+    /// scaled by it as a whole (it's wider than tall, so `size` alone doesn't say).
+    mag: f32,
     /// Launch bounce: how far the icon is lifted off its resting spot.
     lift: f32,
     /// Pop-in scale of the icon itself (the slot is `size` wide regardless).
     pop: f32,
+    /// Squash & stretch (6.4): width and height multipliers, (1, 1) at rest. Only the
+    /// painting uses them (`Place::squashed`); hit-testing, menus and effects go by the
+    /// icon at rest (`drawn`).
+    squash: (f32, f32),
 }
 
 /// Launch bounce: the clicked icon hops until the app answers — a new window appears, or (for
@@ -275,6 +316,11 @@ struct Bounce {
     windows_at_start: usize,
     /// Whether the app had focus when clicked (if not, gaining it also counts).
     focused_at_start: bool,
+    /// The app answered (a window, or the focus): the bounce ends happy. Not answered by the
+    /// time it lands = it gave up (6.7: sweat drop).
+    answered: bool,
+    /// Windows refused to start it (`Dock::launch_failed`): land now, sweating.
+    failed: bool,
 }
 
 /// What a right-click menu shows for one tile (see `Dock::menu_facts`).
@@ -285,10 +331,16 @@ pub struct MenuFacts {
     /// Its section's name, and whether that's collapsed ("Collapse Dev" / "Expand Dev").
     pub section: String,
     pub collapsed: bool,
-    /// Which section it is (0 = first) and how many there are: "Move left / right",
-    /// "Delete section" (4.4c).
+    /// "Expand" can open it (a section folded for room may have no room to open, 6.0).
+    pub can_expand: bool,
+    /// Per `widgets::KNOWN` entry: it would fit in this section ("Add widget ▸", 6.0).
+    pub widget_fits: Vec<bool>,
+    /// Which section it is (0 = first) and how many the dock has (not counting the left
+    /// island): "Move left / right", "Delete section" (4.4c).
     pub section_at: usize,
     pub sections: usize,
+    /// It's on the left island (6.7b): its section can't be moved or deleted.
+    pub left: bool,
     /// "Move to new section" makes sense (see `Dock::can_split`).
     pub can_split: bool,
     /// A widget with a mini graph: whether it's shown ("Show graph" ✓, 5.3).
@@ -399,13 +451,25 @@ pub struct Dock {
     start_open: bool,
     start_pill: Spring,
     start_hover: Tween,
+    start_squash: Squash,
     /// The sparkle shape, made once on first paint (Direct2D geometry, unit size).
     sparkle: Option<ID2D1PathGeometry>,
     /// The Search pill: left edge as drawn (bar coordinates; slides as Start magnifies),
     /// hover highlight, and the font for its label (made on first paint).
     search_left: f32,
     search_hover: Tween,
+    search_squash: Squash,
     search_font: Option<IDWriteTextFormat>,
+    /// What's typed into Windows' Search box (6.2, shell/search_box.rs), shown in the pill;
+    /// "" = the "Search" placeholder. Bumped `search_rev` on each change (the cache's key).
+    search_text: String,
+    search_rev: u32,
+    /// The Search pill's magnifier and label / typed text, drawn once per change (6.0a).
+    search_cache: Cached<u32>,
+    /// The icons' plate (6.8d), drawn once at the magnification's peak size and pasted under
+    /// every icon (drawing ~30 rounded rectangles a frame cost ~0.5% CPU while animating), and
+    /// what it was drawn for: (theme stamp, DPI, peak magnification).
+    plate: Option<((u32, f32, u32), ID2D1Bitmap1)>,
     /// The widgets' shared fonts (made on first paint, like `search_font`).
     widget_fonts: Option<widgets::Fonts>,
     /// Bar width at rest (logical px): follows the icons' presence, so it animates with them.
@@ -436,8 +500,24 @@ pub struct Dock {
     /// Shown (magnified) layout, one per tile; rebuilt by `place`. Kept between frames so
     /// its memory is reused (no allocation per frame).
     shown: Vec<Place>,
-    /// Total extra width of the magnified icons: the bar grows by this, half on each side.
+    /// Total extra width of the magnified icons: the bar grows by this...
     spread: f32,
+    /// ...this much of it to the left (half while centred; all of it against the island, 6.0).
+    spread_left: f32,
+    /// The left island's magnified icons' extra width (6.7b): it grows rightwards only.
+    left_spread: f32,
+    /// The bar's right edge must stay left of this (surface x): the status island minus a gap
+    /// (6.0). `None` = no limit (tests, or no island).
+    right_limit: Option<f32>,
+    /// Sections folded because the dock didn't fit (6.0; see folders.rs). Not saved.
+    auto_folded: Vec<usize>,
+    /// A folded-for-room section the user opened with a click: kept open (folders.rs).
+    opened: Option<usize>,
+    /// Sections folded or opened by themselves since the app last asked (`take_refolded`):
+    /// widgets that came into view need their timer (they aren't updated while folded).
+    refolded: bool,
+    /// `rebuild` is re-running itself after a re-fit (stops it recursing further).
+    refitting: bool,
     /// The mouse is over the dock right now.
     inside: bool,
     /// Hover trail (dust puffs behind a sweeping mouse) switched on.
@@ -445,12 +525,18 @@ pub struct Dock {
     puffs: Puffs,
     /// Turns the pointer's sweeps into puffs.
     sweep: dust::Sweep,
+    /// Effects to play (6.5: windows opened / closed, a drop landed), on which tile; the app
+    /// collects them each frame (`take_fx`).
+    fx_events: Vec<(crate::anim::fx::Anchor, DockFx)>,
+    /// Windows that left for another virtual desktop (6.5): not closed, so no smoke when they
+    /// leave and no dust when they come back.
+    parked: Vec<HWND>,
 }
 
 impl Default for Dock {
     fn default() -> Self {
         Self {
-            sections: vec![Section::apps(Vec::new())],
+            sections: vec![Section::apps(Vec::new()), Section::left_island()],
             dividers: Vec::new(),
             windows: Vec::new(),
             foreground: None,
@@ -461,16 +547,24 @@ impl Default for Dock {
             start: Place {
                 left: SIDE_PAD,
                 size: ICON,
+                mag: 1.0,
                 lift: 0.0,
                 pop: 1.0,
+                squash: (1.0, 1.0),
             },
             start_open: false,
             start_pill: Spring::snappy(0.0, PX),
             start_hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
+            start_squash: Squash::default(),
             sparkle: None,
             search_left: SIDE_PAD + SLOT,
             search_hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
+            search_squash: Squash::default(),
             search_font: None,
+            search_text: String::new(),
+            search_rev: 0,
+            search_cache: Cached::default(),
+            plate: None,
             widget_fonts: None,
             rest_width: SIDE_PAD * 2.0 + ICON,
             started: false,
@@ -487,10 +581,19 @@ impl Default for Dock {
             magnify: Spring::new(0.0, 300.0, 1.0, 0.005),
             shown: Vec::new(),
             spread: 0.0,
+            spread_left: 0.0,
+            left_spread: 0.0,
+            right_limit: None,
+            auto_folded: Vec::new(),
+            opened: None,
+            refolded: false,
+            refitting: false,
             inside: false,
             trail: false,
             puffs: Puffs::default(),
             sweep: dust::Sweep::default(),
+            fx_events: Vec::new(),
+            parked: Vec::new(),
         }
     }
 }

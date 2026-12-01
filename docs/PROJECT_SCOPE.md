@@ -166,6 +166,9 @@ Visual vocabulary:
   skewed, with thick outline), later optionally hand-drawn paths of our own.
 - **Emote marks:** "!" pop for attention/flash, sweat drop for errors, anger vein for CPU spikes.
 
+Effect levels: none → subtle → anime → **manga** (user, 2026-11-30). Lettering only appears at manga
+(anime + lettering); everything else in the map below is anime and up.
+
 Effect map (first pass — tune in Phase 6):
 
 | Trigger | Effect | Lettering |

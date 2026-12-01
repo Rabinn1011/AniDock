@@ -126,23 +126,63 @@ Repo stays **private** until this milestone is done.
   brightness): 12.8–15.7 MB + 1.2 MB watchdog, idle CPU 0.03–0.07% (graphs on or off), exe 1.23 MB ✅
 
 ## Phase 6 — Themes & anime effects
-- ☐ 6.0 The dock never overlaps the status island (user, 5.13): it's centred and grows both ways, but the island
-  takes ~290 px on the right only, so a wide dock (all Phase 5 widgets) runs into it. Stay centred while it fits;
-  then slide left just enough to keep a gap from the island; past that, shrink/overflow (decide with the user).
-  Related: widgets left of Start + Search (7.3).
-- ☐ 6.1 Theme engine: token files (colors, radius, sizes, fonts, effect preset), hot reload
-- ☐ 6.2 Default theme polish (light + dark)
-- ☐ 6.2b Readability over light backgrounds (user, 2026-11-28): the 3.8 halo was removed (it doubled the
-  cost of every animation frame). Find a cheap way — e.g. content colour that follows what's behind the
-  bar, sampled rarely, not per frame.
-- ☐ 6.3 FX core: fixed-capacity particle pool, effect timelines, reduce-motion support
-- ☐ 6.4 Effects: squash & stretch, impact flash, speed lines
-- ☐ 6.5 Effects: shard burst, sparkles/glints, smoke & dust puffs
-- ☐ 6.6 Onomatopoeia lettering (DirectWrite, outlined + skewed katakana)
-- ☐ 6.7 Emote marks (!, sweat drop, anger vein) for attention/error/CPU spike
-- ☐ 6.8 Anime theme: ink outlines, screentone dock surface, wire up effect map (Scope §8)
-- ☐ 6.9 Optional SFX sounds (off by default)
-- Budget check: —
+- ✅ 6.0a Hover cost (user, 2026-11-28: Task Manager showed up to 15% while sweeping the dock): cached pictures
+  for widgets / island / Search pill, dust trail from pre-drawn disc images — sweep 3.7% → 2.1% of all cores;
+  and the real culprit of the 15%: frames drawn while a right-click menu was open skipped the swap chain's
+  "ready" wait, so every menu left Present spinning (~16 ms CPU a frame) for the rest of the dock's life
+- ✅ 6.0 The dock never overlaps the status island (user, 5.13): centred while it fits, then slides left keeping an
+  8 px gap and grows leftwards there; no room even then → sections fold into their folders (last first, not
+  saved); "Add widget ▸" greys out what wouldn't fit ("dock is full"). Related: widgets left of Start + Search (7.3).
+- ✅ 6.1 Theme engine: colours (by role, with light-backdrop pairs), corner radii, text font, effect preset;
+  built-in Default + your own files in the themes folder (`based_on`, only what changes), picked in the
+  Kiradock menu → Theme or `theme = ` in config.toml, live reload, commented themes/example.toml. Sizes stay
+  config settings (7.2), not theme tokens (user picks).
+- ✅ 6.2 Default theme polish (user: "everything is good", two changes): the dust trail rises at a slant and
+  has a violet tint (theme tokens `dust`, `dust_shade`, `dust_outline`); the Search pill shows what's typed into
+  Windows' Search box, like a focused text field (accent edge, text, caret)
+- ✅ 6.2b Readability over light backgrounds (user, 2026-11-28; the 3.8 halo was removed for cost; white
+  PowerPoint slide behind the dock: "literally unreadable"): content flips to dark ink over light backdrops, and
+  the bar surface with it (Tinted / Opaque fill turns light, the edge dark — free). One brightness value from
+  the screen just above / below the bar, read only on scene changes (focus, windows, settings, wallpaper),
+  instant switch, always automatic (user picks).
+- ✅ 6.3 FX core: fixed-capacity particle pool, effect timelines, reduce-motion support — plus (user) the click
+  impact on everything clickable (apps, widgets, Start, Search, island buttons): flash, dark aura ring + black
+  lightning (red rim), lavender cloud billow, violet shards / stars / glints, halo, speed lines; Effects ▸ menu
+- ✅ 6.4 Effects: squash & stretch (press/release) on everything clickable at the subtle level and up;
+  per-action variants of the impact at anime: launch (upward jet + second ring), minimize (implodes, then pops)
+- ✅ 6.5 Effects: dust when a window opens (the icon lands with a squash), smoke when one closes, landing dust
+  on a drop; at subtle and up. At anime: a green aura for windows opened other than from the dock, sparkle extras
+- ✅ 6.6 Onomatopoeia lettering (DirectWrite, outlined + skewed katakana) at a new top effect level, **Manga**
+  (user, 2026-11-30: lettering is the loudest effect, so opt-in): none → subtle → anime → manga; manga = anime
+  + lettering. Nothing lettering-related loaded or drawn below manga. Emote marks (6.7) stay at anime.
+  ゴゴゴ (CPU spike) and キラッ (Pomodoro done) come with their triggers (6.7 / later)
+- ✅ 6.7 Emote marks (!, sweat drop, anger vein) for attention/error/CPU spike (anime level; user picks: sweat =
+  launch problems, vein = CPU ≥ 90% for 5 s, once until it drops below 70%)
+- ✅ 6.7b Left island (user, 2026-12-01): a third island at the screen's left edge for anything — apps, widgets;
+  invisible while empty, shows an empty slot while you drag ("there's a place here too"). Widgets / pins dropped
+  there are saved there; running apps sit there unpinned while open (pin via right-click, as in the dock). Room
+  (my pick, user OK'd "the dock comes first"): the dock never moves for it; it folds into its folder first.
+- ✅ 6.7c Widgets magnify on hover like icons (user, 2026-12-01; they kept their size since 4.2): grow from the floor,
+  stay sharp (a second picture drawn at the peak size, shrunk smoothly), menu and label just above them.
+- ✅ 6.8 Anime theme: ink outlines, screentone dock surface, wire up effect map (Scope §8). User picks (2026-12-01):
+  two switchable built-in themes (Anime Night, Anime Paper), ink outlines on app icons, hover glint.
+  - ✅ 6.8a Both themes + the manga surface on the bar and both islands: ink edge, screentone, cel shade, least fill
+    (theme `[surface]`, tunable live)
+  - ✅ 6.8b Outlines around app icons in the text colour (drawn once per icon). Also (user, after 6.8a: dots made
+    widget text hard to read): dots fainter and sparser, lower half of the bar only
+  - ✗ 6.8c Hover glint — dropped (user, 2026-12-01: "no need for hover glints")
+  - ✅ 6.8d Tile plates (user, from a reference screenshot): a rounded plate a shade darker than the bar behind every
+    app icon and widget — on in all three built-in themes (Paper lighter)
+- ✗ 6.9 Optional SFX sounds — skipped (user, 2026-12-01: a "nice to have" at most; maybe never)
+- Budget check (2026-12-01, release, user's config: 3 sections + left island, 11 widgets, effects manga):
+  idle **21.6 MB** after a day's use (17.4–17.7 MB fresh) + **1.4 MB** watchdog, idle CPU 0.05%, GPU 0.02%,
+  exe 1.72 MB ✅; hover sweeps over the whole dock and left island 1.91–1.96% of all cores ✅ (< 3%); effects
+  (8 windows opened + closed at manga) peak 19.8 MB ✅ (≤ 100 MB). **Cold start 1.3–1.5 s → 0.55–0.58 s**, still
+  over the 300 ms budget (user's pick: the simple fix): it waited for Explorer switching the taskbar (~630 ms) and
+  for the GPU device (~510 ms: NVIDIA's driver loading; this laptop is dGPU-only, WARP takes 41 ms). Now the device
+  is made on a background thread from the first line of `run`, and the taskbar steps aside after the first frame
+  (TAKE_OVER_MSG); the first frame places the bar on its strip without reserving it, so it doesn't jump when the
+  reservation follows. Left over: the driver's ~0.5 s (the WARP-first option, declined for now)
 
 ## Phase 7 — Settings window
 - ☐ 7.1 Decide: WebView2 (`wry`) vs native for the on-demand settings process
@@ -164,7 +204,14 @@ Repo stays **private** until this milestone is done.
 - ☐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar
 - ☐ 8.6 Final budget audit + README with screenshots
 - ☐ 8.7 Redraw only what changed (user, 5.3): dirty-rect presents, so a widget's once-a-second graph
-  doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off)
+  doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off). 6.0a measured: what's
+  left per frame is fixed overhead (an empty frame costs ~60% of a full one), so this mostly saves GPU /
+  compositor work, not dock CPU — decide with the user whether it's still worth it
+- ☐ 8.8 Minimize admin windows (user, 2026-11-30): Windows blocks a normal app from minimizing an
+  elevated window (Task Manager, admin Terminal) — ShowWindow, ShowWindowAsync, CloseWindow all refused.
+  Today the click only moves the focus to the next window, which covers it (nothing visible when it's the
+  only window). Fix: a tiny helper exe with `uiAccess="true"` in its manifest (must be signed and live in
+  Program Files, so it ships with the installer, 8.5); the dock asks it to minimize. Keep it idle-free.
 - Budget check: —
 
 ## After v1.0 — nice to have
@@ -173,6 +220,9 @@ Repo stays **private** until this milestone is done.
 - ☐ A.2 Todo / quick notes popup panel (user, 2026-11-28; was 5.8)
 - ☐ A.3 Pomodoro timer (user, 2026-11-28; was 5.9)
 - ☐ A.4 Weather (Open-Meteo, location from config) (user, 2026-11-28; was 5.10)
+- ☐ A.5 Dock size setting (user, 2026-11-29): one scale for the whole dock and island — bar height, icons,
+  widgets, text, island all grow together (and the reserved strip / window with them). Why: widget labels
+  ("CPU", "RAM") and small glyphs like the Bluetooth icon are hard to read at today's size
 
 ---
 
@@ -756,3 +806,259 @@ Repo stays **private** until this milestone is done.
   by changing it via WMI: the widget followed). Scroll ±5 % on the 5 % grid, click = Display settings. A/B: 15.59 vs
   15.62 MB, 0.091% vs 0.088% — no measurable cost. 157 tests. **Phase 5 done** (5.8–5.10 moved after v1.0). User found:
   a wide dock covers the status island → 6.0.
+- 2026-11-28 — **Phase 5 merged** (PR #6). 6.0a hover cost (user: Task Manager up to 15% while sweeping; under 5% is
+  fine). Measured with scripted sweeps (CPU time of all 8 cores + CPU *cycles* via QueryProcessCycleTime — this
+  laptop's clock wanders, cycles don't): the dock that had run for hours swept at **10.7%**, a fresh one at 3.1–3.7%
+  (fast sweeps), lingering with previews 1–4.7%. Not reproduced: 30 config reloads, display off/on, gaming GPU (3.4%),
+  software rendering (7–8.5%), Acrylic vs Mica (user uses Acrylic everywhere). Open question — the user's dock now
+  runs with KIRADOCK_PROFILE=1 to catch it (→ found, see below). Cost hunt: an empty frame = 1.0–1.5 ms CPU vs 3–3.9 ms full; skipping
+  parts one at a time (lap timers inside a Direct2D frame mislead — work lands at flush points): the hover dust was
+  ~40% of a sweep (216 ellipses a frame, 72 stroked), everything else drawn ~15%, the rest fixed per-frame cost.
+  **Fixes:** `render/cache.rs` `Cached<K>` = a GPU bitmap at screen DPI, pasted at whole pixels (1:1, pixel-diffed
+  against the old build), redrawn when its key changes — widgets (key = `Live::revision`, moved on every re-read,
+  click, scroll, graph/drive change), the island's content (key = time, date, quick state, width; background +
+  hover highlights stay live), the Search pill's magnifier + label. Dust: the ink outline is a filled disc ½
+  outline bigger (same pixels as a stroke under the shade fill), and `Puffs::paint_gpu` pastes pre-drawn disc
+  images (4 sizes, so no disc shrinks by over 2× — one 48 px disc looked jagged) — filmstrip-checked against the
+  old trail. Bug found on the way: a Direct2D context keeps its own DPI when its target changes (`paint_into` now
+  switches to the bitmap's). Updating the blur layer every frame costs nothing measurable. **Result** (alternating
+  A/B, 4 rounds): sweep 3.71% → 2.10% of all cores, 686 → 367 Mcycles/s; idle 16.1–16.5 MB + 1.2 MB watchdog
+  (same as before), 0.02–0.08% CPU, GPU 0.02%, exe 1.24 MB. 159 tests (+2).
+- 2026-11-28 — 6.0a, the 15% found (user: right-click the CPU widget, left-click it to close the menu, hover → 13%):
+  the profiler on the user's dock showed paint 0.6 ms but **draw 16 ms/frame of CPU**. The swap chain's frame-latency
+  waitable is a counter (+1 per free slot, −1 per wait); the 15 ms `MENU_FRAME_TIMER` frames (3.9 `settle_for_menu`)
+  were drawn without waiting, each leaving a spare signal for good → the loop's wait returned at once, frames queued
+  up, and Present blocked until the next refresh — spinning, on this Intel driver. More menus over a longer uptime =
+  the long-running dock's 10.7%. Fix: `Renderer::draw_with` takes the frame's slot itself (`take_frame_slot`: waits
+  ≤ 50 ms unless the loop already did — `frame_ready` — then drains spare signals, which also heals a counter that is
+  off). User re-tested: stays 2–3% in Task Manager; log: draw 1–2 ms/frame, sweeps 2.2–2.5% of all cores.
+- 2026-11-28 — 6.0 done (user's picks: grow leftwards when pushed; fold sections when there's no room; then — after
+  seeing an opened section overlap the island — a "dock is full" rule). `Dock::set_island_left` each frame (island
+  rect − `ISLAND_GAP` 8); `bar_origin` = centred, or slid left to the limit, not past `EDGE_MARGIN` 6. Leftward share
+  of the growth = max(half, total − room on the right) (`spread_left`; bar, hot rect and paint use it). Growing one
+  way slid the magnified icon ~22 px off the pointer (onto the neighbour): `place` now magnifies around the *rest*
+  point that lands under the pointer (`shown_x`, ≤ 6 secant steps, usually 2–3) — a sweep test proves the hovered icon
+  is always the biggest (it failed before even for a centred dock near its ends). Folding (folders.rs): `auto_folded`
+  (runtime only) = fewest sections from the last one whose folding makes it fit, decided from final widths
+  (`width_with`), re-fitted at the end of `rebuild` and when the island moves; a click opens one (`opened`) only if it
+  fits with the others folded, else its label says "no room to open" and "Expand" is greyed; open apps that overflow
+  release it. "Add widget ▸" greys each widget that wouldn't fit in that section (`widgets::new_width` = a fresh
+  widget's width — cheap: watchers start on the first update). Also (user): a PowerPoint slideshow kept the dock up
+  until a screenshot moved the focus — fullscreen is now re-checked 4× 250 ms after every focus change and when a
+  moved window settles (a test window going fullscreen 0.7 s after taking focus was already caught by
+  ABN_FULLSCREENAPP in 7–20 ms on both builds, so PowerPoint's path is unverified). Hover A/B: 2.17% vs 1.88% median
+  (noise). Idle 16.3 MB + 1.2 MB watchdog, 0.09% CPU, GPU 0.02%, exe 1.25 MB. 169 tests (+10). Test-script lesson: an
+  `$env:APPDATA` set in a script leaked into the user's restarted dock (a scratch config showed up) — scripts restore it.
+- 2026-11-29 — 6.2b done (user's picks: flip the surface too if free — it is, same draw calls; least-cost switch =
+  instant; one value; auto only, no setting). render/ink.rs: `ink(hex, a)` replaces `rgba` in every bar painter
+  (dock, island, widgets): over a light backdrop white → `DARK_INK` 0x16161E, the bar colour → `LIGHT_BAR`, accents
+  ×0.72; look.rs `style()` turns the fill light and the edge dark (same alphas). Switches at luminance ≥ 0.30, back
+  < 0.16 (white and dark text read equally at ~0.19; mid-grey 0.22 stays put). Cached drawings carry the ink in
+  their key (one redraw per flip). shell/behind.rs: GDI `BitBlt` of the strip's 1 px gaps above / below the bar,
+  full width — our window region leaves them clear, so they show what the blur is made of (maximized windows stop
+  above the strip → the wallpaper). app/behind.rs: asked for by `update_scene`, settings / wallpaper changes, the
+  dock moving or coming back from fullscreen; a 300 ms timer coalesces bursts; waits while the pointer is on the
+  dock, a menu is open or a drag runs (then runs on leave / menu close). The read costs ~2 M cycles but *waits*
+  ~33 ms for the GPU copy, so it runs on a short-lived 64 KB-stack thread and posts `BEHIND_MSG` back. Tested:
+  white / LightGray windows → dark ink, Gray (0.22) → unchanged, closed → light; Opaque look turns light over
+  DarkGray. Known gaps: maximize / restore without a focus change isn't seen (no event without the location
+  hook); with Mica the bar shows the wallpaper, but a window over the strip still counts. Idle 15.1 MB + 1.2 MB
+  watchdog, 0.02% CPU, exe 1.26 MB. 172 tests (+3).
+- 2026-11-29 — 6.1 done (user's picks: built-in + themes folder; colours / radii / font / effects, sizes stay in
+  config; Theme menu + config; commented example file). New `theme/` module: `default.toml` is compiled in (also the
+  source of themes/example.toml, every line commented out); a file theme is a TOML table merged onto its
+  `based_on` (default "default", chains ≤ 8, cycles reported), then read into `Theme` with `deny_unknown_fields`
+  (a typo names the key and lists the valid ones; "#RRGGBB" checked). Painters ask for a `Role` (Ink, Bar, Accent,
+  Good, Warn, Bad) + alpha (`Tone`) instead of hex: ~40 colour constants converted; the island's battery colours
+  and the attention glow now share the widgets' green / amber / red (were 3 near-identical shades each). Every
+  role has an `_on_light` colour (given, or 72 % of the colour) — 6.2b's flip now comes from the theme. Radii: bar +
+  island (`bar_radius`, island hover = −5), tile highlight / glow / blank tile / drop slot (`tile_radius`, −1, −2).
+  Font: clock, widgets, Search label (icon font stays Segoe Fluent). Preset `none` turns the dust trail off
+  (`trail_on`); subtle / anime = today's effects until 6.3. `theme::stamp()` (theme generation + ink) replaces the
+  ink flag in cached drawings' keys; `Dock::theme_changed` / `Status::theme_changed` re-make fonts. The config
+  watcher now watches subfolders (themes); every folder change re-reads the theme in use (a broken file → default
+  meanwhile, one tray notification per distinct problem). Kiradock menu → Theme ▸ (built-ins, then files; "Open
+  themes folder"). Tray icon keeps its own accent (it's the logo). Tested on a scratch config: test theme (yellow
+  ink, pink accent, Consolas, radius 4) applied by saving config.toml; editing the theme file (radius 24) applied
+  live; a typo → message + default. Spin A/B (frames non-stop, 3 rounds): 357–425 vs 384–473 Mcycles/s before
+  (noise, no regression). Idle 15.0 MB + 1.2 MB watchdog, 0.06% CPU, exe 1.44 MB (+0.18: TOML table paths).
+  178 tests (+6).
+- 2026-11-29 — 6.2 done (user). Trail: puffs rise 90–120 px/s before drag (was 18–34; 55–80 was "a bit more"),
+  ~16–21 px over a life — from the bar's floor to about its middle, so the trail slopes up behind the pointer.
+  Colours now theme tokens in `[effects]`: lavender #EFE8FF, violet shade #A98BE0, plum outline #1C1230 (were
+  off-white / grey-blue / near-black); the pre-drawn disc images are re-made when they change. Search pill (user:
+  a friend clicked it, typed, and looked at our pill for the letters): shell/search_box.rs — while Start / Search
+  is open (`update_scene`), a thread reads Windows' box over UI Automation every 80 ms: the focused element of the
+  Search window's process with AutomationId `SearchTextBox` (spike: a RichEditBox whose Value follows every
+  keystroke), only that element, no keyboard hook. Posts SEARCH_TEXT_MSG on change; ends ≤ 3 polls after Search
+  leaves the front. Pill: accent edge while open, the typed text (its end in view when long, clipped) and a
+  static caret, cached per text revision (no per-frame string copy). Cost: Search open 15.1 vs 17.7–24.0
+  Mcycles/s closed (noise); debug reads ~1.4 ms wall each, mostly waiting on SearchHost. Idle A/B vs 6.1 (4
+  rounds): 7.1–12.4 vs 9.2–10.9 Mcycles/s, 0.05–0.09% vs 0.03–0.07% (TotalProcessorTime ticks are 15.6 ms =
+  ~0.01% steps); a minute of debug log shows nothing new running at idle (one backdrop read at startup). Idle
+  15.1 MB + 1.2 MB watchdog, exe 1.46 MB. 178 tests. Also logged A.5 (dock size setting, user).
+- 2026-11-29 — 6.3 done. FX core in src/anim/fx/: `Pool<T, N>` (fixed array, a dead slot or else the one
+  nearest its end; the dust trail moved onto it) + shared xorshift `Rng`; `Particle` (drift, drag, gravity,
+  spin; per kind a size / opacity curve); timelines = constant `Effect { needs, reach, cues }`, each cue a
+  `Burst` or `Clouds` at a time; a `Play` follows its anchor (a tile's hashed app id, Start, Search; island
+  buttons stay put) and fires cues as they come due. One player for dock + island (app/fx.rs), stepped and
+  drawn after both. Drawing: stars / shards / speed lines / glints pre-drawn as images at 4 sizes and pasted
+  turned (re-made on theme stamp); the aura ring, halo and bolts are made-once jagged geometries (4 rings, 8
+  bolts) stroked in glow / rim / core layers and flickering between variations every 50 ms; the flash is a
+  disc. Effect level none / subtle / anime: Kiradock menu → Effects ▸ (Theme's choice / None / Subtle / Anime,
+  `[dock] effects`), else the theme's preset, and none while Windows' "Animation effects" are off (trail and
+  unpin poof need subtle; magnify, slides, bounce always play). The impact needs anime. User iterations: test
+  spark fan "so minimal" → impact on every click; HEADROOM 32 → 96 px so it can fly (click-through; while an
+  effect plays its box joins the window region, set at start and end only); dark aura per the user's
+  reference (our own take: black lightning, red rim / glow; theme `aura`, `aura_core`), then purple-white
+  (stars / shards / glints / flash / halo in the clouds' colours, a 9-puff cloud billow via `Puffs::billow`,
+  puffs got their own life), bolts 6 → 4 → 3. User (Task Manager, debug build): clicks 1.5–3.5 %, spamming
+  < 4 %. Idle A/B vs 6.2 (release, alternating): 14.18 / 14.23 vs 14.55 / 14.20 MB, 0.01–0.04 vs 0.02–0.03 %
+  CPU, GPU 0 — no change. Exe 1.52 MB. 185 tests.
+- 2026-11-29 — 6.3 follow-up (user): at the anime level the hover trail gets small dark-aura bolts among its
+  clouds (anim/fx/trail.rs): one per 50 px swept, 0.22–0.3 s, pointing back up the trail's slope, rising with
+  the puffs; 4 bolt pictures (the impact's shapes) drawn once and pasted, flickering every 50 ms; owned by
+  `Puffs`, so the dock and the island both get them. Hover sweep A/B (release, real config, 10 s scripted
+  sweeps, alternating, 4 rounds): 2.05–2.17 % of all cores with vs 1.95–2.48 % without (380–413 vs 383–465
+  Mcycles/s) — no measurable cost. 186 tests.
+- 2026-11-29 — Fix (user): a widget's click effect sat ~10 px high when its graph was on — the effect's middle
+  was taken from a square as wide as the tile; widgets now use the icon row's middle (`Dock::locate_fx`).
+- 2026-11-29 — 6.4 done (user's picks: squash at subtle + anime; "same impact, a twist per action"). `anim::Squash`
+  (a spring with two feels: firm press, bouncy release that overshoots into a stretch; a tap still squashes to
+  0.6): 0.8× tall / 1.12× wide (Scope §8), about the bottom middle so icons stay on the bar. Every tile, Start,
+  Search and the island's three parts; painting only (`Place::squashed`; hit-testing and effects use the rest
+  rect); the island draws its cached content three times, each clipped to its part. The window region reserves
+  the stretch only while something squashes (two region changes per press, not one per frame). Effects:
+  `IMPACT`'s cues became shared constants; `LAUNCH` adds an upward jet of lines and stars and a wider second
+  ring; `MINIMIZE` closes an aura ring in (`Kind::Implode`), pulls lines, stars and clouds into the icon, then
+  pops (flash, bolts, halo, glints). Tests check every effect's reach and cue order. Idle 15.35 MB + 1.17 MB
+  watchdog, 0.05% CPU, exe 1.54 MB. 192 tests (+5). Follow-up (user): the minimize effect also plays when a
+  window is minimized any other way (its "–" button, Win+M, the app itself), from the minimize-start event the
+  dock already watched (`minimized_fx`); skipped if a click on the icon just played one, at most 4 at once.
+  Win+D plays it on every icon too (user: Windows 11 minimizes the windows for it); Alt+Tab doesn't (it only
+  switches focus). 193 tests.
+- 2026-11-29 — 6.5 done (user's picks: every window, not just app start/quit; dust at subtle, sparkle extras at
+  anime). Each rebuild compares which windows each icon had (`window_snapshot` / `note_window_changes`): a new
+  window = `DockFx::Opened` (the icon lands with a squash, `Squash::land`), a gone one = `Closed` (smoke at the
+  icon's middle, also while it shrinks away), a drop's landing = `Landed`. A window from a dock launch (clicked
+  < 20 s before, `Tile::launched_at`) = `Launched`: the click already had its effect, so only the landing squash
+  and dust, when the bounce lands (user). At most 4 per rebuild; the app plays them each frame (`play_dock_fx`):
+  dust at the icon's foot, not following it (anchor 0); the rest on the icon. Subtle: `OPEN_DUST`, `CLOSE_SMOKE`,
+  `LAND_DUST`. Anime adds `CLOSE_SPARKLE`, `LAND_SPARKLE`, and for windows opened another way `OPEN_AURA` (user:
+  green-yellow aura lines and bolts with the clouds, click length): the impact's shape in a green aura — pale
+  flash, green crackling ring and three bolts (user: seven, with four flickering up, were "a lot"), the clouds, gold embers floating up, green
+  halo, glints, and a second wider ring (user: the first, 0.36 s, was "too fast to even notice": now 0.6 s). New particle `Tint` (dark / open / ember) picks the colours of aura shapes and flashes; theme
+  `[effects]` gets `open_aura`, `open_aura_core`, `embers`. No new images. Windows moving to another virtual
+  desktop are cloaked, not closed: `parked`, no puff leaving or coming back. A second window opening now asks
+  for a frame (`Change::Repaint`). Live (Character Map, not from the dock): opening 1.88% of all cores over 2.5 s
+  (icon load and grow-in included), closing 0.55%; idle 16.8 MB + 1.2 MB watchdog, 0.05% CPU, exe 1.56 MB.
+  194 tests (+1).
+- 2026-11-29 — Extras (user, after 6.5). **Privacy indicators** in the status island, like Windows' taskbar: a
+  green microphone / camera between the `^` and the Wi-Fi while an app uses it (`ui/status/privacy.rs`). First
+  try: the registry's capability consent store (`LastUsedTimeStop` = 0 while in use) — on the user's Windows 11
+  26H2 it stopped being written in Oct 2026 (`PersistedInDatabase`; the data moved to a database under
+  ProgramData that only Windows can read), so nothing showed during a recording. Now: microphone = Core Audio
+  capture sessions (an active session on any capture device; new-session and state-change callbacks), camera =
+  Media Foundation's sensor activity monitor (streaming processes per camera). Both on one thread of their own
+  (session notifications need a multithreaded COM apartment) that sleeps on an event until Windows calls; it
+  publishes the processes and posts QUICK_MSG. Location dropped (no public source; user's pick). Hover:
+  "Microphone: Discord" (process names); click: that privacy page in Settings. Live: during the user's Discord
+  call + Camera app both icons showed. Idle A/B, same exe with the watch on / off (env switch, removed after),
+  7 alternating rounds of 30 s: 7.0–8.3 vs 6.9–7.8 Mcycles/s in 6 rounds (one 23.4 outlier with it on, not
+  repeated), memory +0.2–0.3 MB, one sleeping thread more. Exe 1.57 → 1.61 MB (Media Foundation bindings).
+  **Volume / brightness widgets**
+  redrawn (user's sketch): the icon inside a ring that fills clockwise from the top in the accent colour, the
+  number beside it (`widgets/level.rs`, width 52 → 58; the old line meter is gone); their hover labels end in
+  "· scroll to change". 196 tests (+2).
+- 2026-11-29 — Tweaks before 6.6 (user). The island's speaker opens Quick Settings again on a click, like Wi-Fi
+  and battery (the 5.7 click-to-mute is gone; scrolling still sets the volume, the volume widget still mutes).
+  `CLOSE_SPARKLE` gets two dark purple aura rings (new `Tint::Close`, theme `close_aura` / `close_aura_core`,
+  violet rim and glow around a black core; user's reference: purple aura with black crackle), 50 px then 74 px
+  0.14 s later, 0.6 s each; its halo 40 → 56 px, 0.3 → 0.45 s ("so fast and not noticeable"). Reach 84 → 104.
+  User: "perfect". No budget run (user: minor). 196 tests.
+- 2026-11-29 — Trail bolts in two colours (user): two red, then one dark purple (the closing rings' `close_aura`),
+  round and round (`TrailBolts::turn`). A second set of four pictures, same shapes, made once (~64 KB on the GPU);
+  per frame still one paste per bolt. (Green, from the opening aura, was tried first: "doesn't really match".)
+  A/B hover sweep, red-only vs red-red-purple, 4 alternating rounds of 8 s each (x 880–1200, pass 0.8 s): old
+  349–469 Mcycles/s, 1.93–2.51% CPU; new 381–545 Mcycles/s, 1.97–2.61% CPU — overlapping, within this laptop's
+  noise. 196 tests.
+- 2026-11-30 — Fixes on phase 6 (user-reported): Win+X menu could open without the focus and get stuck
+  (the 600 ms taskbar-focus guard fired before it showed; now waits until a popup is seen, up to 3 s).
+  Admin windows (Task Manager, admin Terminal): restoring them is refused (UIPI) → `SwitchToThisWindow`;
+  our keypresses (island buttons, Start, Win+X) were dropped while one had the focus → focus the desktop
+  first (detected by posting a registered message; WM_NULL is let through, so it can't tell). Minimizing
+  them is refused by every API → 8.8. An app's "last used" window that closed while the app kept running
+  made its icon do nothing → forgotten on update. 197 tests.
+- 2026-11-30 — 6.6 done (`anim/fx/lettering.rs`): new effect level **Manga** (anime + lettering; user: lettering is
+  the loudest effect, so opt-in). Words: バン！ launch, シュッ window opens (not after our own launch: it already got
+  バン！), ポン closes, ズシャ drop, ヒュン minimize (user's addition); none on plain switching (too frequent). Look:
+  letter outlines from Yu Gothic Bold (DirectWrite glyph run → Direct2D path), leaned forward, letters jiggled up/
+  down and packed tight, baked once into a picture (violet drop shadow, thick ink outline, white fill); per frame
+  one paste, slammed in at 1.6×, held, snapped away (0.85 s). The font is opened only on the first word and let go
+  after. Also fixed: the Effects menu only took 4 commands (now follows the level list). A/B, same exe, user's
+  config with effects anime vs manga, 8 window open+close per round, 4 alternating rounds: 6842–6937 vs
+  7025–7457 Mcycles (+~4%, ~17 Mcycles a word incl. the one-time drawing), memory +0.5 MB working set; idle
+  unchanged (nothing runs without a word playing). 197 tests.
+- 2026-11-30 — 6.7 done (`anim/fx/emotes.rs`): emote marks at the anime level, our own drawings baked once like the
+  lettering (violet shadow, ink outline): yellow "!" (theme `warn`) pops above an icon and wobbles when one of its
+  windows starts flashing (once per flashing spell); sky-blue sweat drop when a launch goes wrong — Windows refused
+  it (the launch thread posts LAUNCH_FAILED_MSG, the icon lands at once) or no window/focus by the time the bounce
+  gives up; red anger vein (the aura's red) throbbing on the CPU widget when the CPU has been ≥ 90% for 5 s, once
+  until it drops below 70% (`Widget::take_alarm`), plus ゴゴゴ at manga. User saw "!" and the vein live. Cost:
+  nothing until a mark plays (same paste path as the words). A capture once showed the CPU widget at 54–73%
+  while Windows' counter read 96–100%: checked — the widget's formula matches the counter window for window
+  (86/86, 97/97, 98/98, 91/91 %); the gap was the test (8 load jobs starting and stopping seconds apart). 200 tests.
+- 2026-12-01 — 6.7b done (`ui/dock/left.rs`): the left island is a section flagged `left = true`, always the last one
+  in the dock's list (adding it renumbers nothing), so tiles, drag & drop, drop slots, folders and widgets work
+  there unchanged; only the layout differs — its tiles start at the screen's left edge (bar coordinates, negative),
+  no divider, magnify rightwards only. Own bar, blur layer (3rd backdrop) and window-region rect, all absent while
+  empty. Empty island isn't saved (made up again on load). Can be collapsed / renamed, not moved / deleted / split.
+  Room: the dock keeps its place; the island folds when it doesn't fit left of it; the dock only gives way for the
+  folder. Fixed on the way: the magnification peak was clamped to the dock's own span (island icons never grew);
+  sections folded / opened for room by themselves never re-armed the widget timer (a widget stayed "–" until some
+  other event) — now any self-fold re-runs the scheduler. Live: CPU widget + Discord + a running Character Map
+  dragged in and out, slot while dragging, magnification, config round trip. Idle unchanged: 0.046% CPU, 17.2 MB
+  private WS + 1.4 MB watchdog (release). 210 tests.
+- 2026-12-01 — 6.7c done: widgets join the magnification bell (`Place::mag`; presence scales about the centre, the
+  magnification about the floor, like icons). Sharp: while magnified, a widget pastes a second cached picture drawn
+  `magnification`× finer (`Cached::draw_sharp_at`, multi-sample shrink); at rest the pixel-exact one as before —
+  made on first hover, ~0.1 MB per widget. The window region's width bound assumed icon-sized tiles (exact 2.5-slot
+  sum); with widgets it sums the bell over every tile centre (+10%) — a test sweeps the mouse over three wide widgets
+  and fails with the old bound (bar 1.5 px outside the region). Region height: widgets stand 4 px taller. Hover
+  plate on widgets only with magnification off now. Live: brightness widget magnified, crisp, label above it. No
+  idle work added (paste only while hovering). 211 tests. Hover cost, A/B vs 6.7b (same config, 8 s scripted sweeps
+  over the dock, 4 alternating rounds): old 1.89–2.00%, new 1.94–2.18% of all cores — about +0.1%.
+- 2026-12-01 — 6.8a done (`render/surface.rs`): one painter for the bar, the left island and the status island.
+  Theme `[surface]`: `fill` (least fill opacity, so Paper stays paper over Acrylic/Mica's blur), `edge_width` /
+  `edge` (thick ink edge inside the rect, with the look's thin light line just inside it — the ink alone vanished on
+  the user's dark wallpaper), `tone` / `tone_spacing` (screentone: one dot column the bar's height drawn once into a
+  bitmap, dots growing towards the bottom, repeated sideways by a wrap bitmap brush; re-made on theme / ink flip /
+  DPI change), `shade` (hard cel band over the lower 38%, a clipped fill). Default theme: all off (unchanged look).
+  Built-ins are theme files now, `based_on = "default"`: anime-night (ink-blue, violet accent, panel corners,
+  Segoe UI Semibold, preset anime; flips to paper over light windows — checked live over a white window),
+  anime-paper (cream fill 0.96, black ink, grey dots). Cost, KIRADOCK_PROFILE=spin (frames non-stop, same exe,
+  4 alternating rounds): default 1.94–2.06%, anime-night 1.90–2.24% of all cores (~+0.07%); idle unchanged.
+  213 tests.
+- 2026-12-01 — 6.8b done (`render/outline.rs`): theme `[surface] icon_edge_width`; each icon's outlined picture is made
+  on the CPU from its kept pixels (dilate the alpha by the width with a one-pixel soft rim, ink behind, icon over it,
+  premultiplied), uploaded instead of the plain one and drawn that much bigger around its square; re-made only when
+  the outline's width or colour changes. Colour = the ink (text) colour, not a theme colour: a black outline vanished
+  on Night's dark bar, a light one would vanish over a white window — the ink flips with the backdrop (6.2b), so the
+  outline is light on Night, dark on Paper and on Night-over-white (checked live). Region height includes it. No
+  per-frame cost (same one bitmap per icon). Dots (user: "trippy" behind small widget text): tone only below half the
+  bar's height, Night 0.20 → 0.12 at 5 → 7 px, Paper 0.28 → 0.16 at 4 → 6 px. 215 tests.
+- 2026-12-01 — 6.8d done: theme `[surface] plate` (darkness; Default and Night 0.25, Paper 0.08 — grey blocks on cream
+  otherwise): a rounded plate (tile radius + 2) 5 px around each icon, magnified and squashed with it; around each
+  widget's box. First version drew the plates as rounded rectangles every frame: spin A/B (same exe, plates off vs on,
+  4 rounds) +0.4–0.7% of all cores while animating. Now the icons' plate is one picture drawn at the magnification's
+  peak size (corners and edge scaled, so pasted at rest it matches) and pasted under each icon, and a widget's plate
+  is drawn into its cached picture: +~0.1% (noise level). Hover highlight on a plated widget goes over the plate.
+  Region height includes the plate. Start stays bare (like the reference's), Search has its pill. 215 tests.
+- 2026-12-01 — Phase 6 budget check + cold start: lap timers in `run` showed `taskbar::take_over` ~630 ms (Explorer's
+  ABM_SETSTATE ~430 ms, hiding its windows ~200 ms) and `Renderer::new` ~530 ms (D3D11CreateDevice ~510 ms, the
+  rest 30 ms); everything else ~100 ms. Fix: `render::start_device` (device on a "gpu device" thread; D3D11 devices
+  are free-threaded, so handed over with `unsafe impl Send`), `place_bar(.., reserve: false)` + `appbar::bottom_strip`
+  for the first placement, `render_frame()` right after ShowWindow, then TAKE_OVER_MSG → `take_over_taskbar` (take
+  over, edge guard in auto-hide mode, relayout = reserve the same strip). Window rect logged every 3 ms through a
+  start: never moves; Explorer flips its taskbar on/off a few times for ~0.4 s while switching (under the dock), ends
+  hidden; taskbar back on exit. 215 tests.

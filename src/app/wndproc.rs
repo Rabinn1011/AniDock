@@ -49,9 +49,8 @@ pub(super) extern "system" fn wndproc(
                     request_frame(); // transparency effects switched: blur on/off
                 }
                 tick_clock(hwnd); // maybe the time/date format changed
-                let on = TRAIL_SETTING.load(Ordering::SeqCst) && animations_enabled();
-                DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.set_trail(on)).ok());
-                STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_trail(on)).ok());
+                want_backdrop(); // maybe the wallpaper changed (6.2b)
+                apply_effect_level(); // maybe "Animation effects" went off: effects off
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             // Screen resolution changed.
@@ -136,7 +135,21 @@ pub(super) extern "system" fn wndproc(
                     // hidden taskbar while it's up — taking it would close the menu (found
                     // 3.4: right-click on the sparkle, menu vanished after 600 ms). Look
                     // again later; cheap, and only while the hidden taskbar has the focus.
-                    if taskbar_popup_open() {
+                    let open = taskbar_popup_open();
+                    if open {
+                        TASKBAR_POPUP_SEEN.set(true);
+                    }
+                    // Not showing *yet* counts too: the menu's first opening can take over a
+                    // second. Taking the focus before it shows leaves it open without the
+                    // focus, and then clicking elsewhere never closes it (found 2026-11-30:
+                    // right-click on Start, menu stuck over the dock). Once it has shown and
+                    // closed (Esc), hand the focus on at once.
+                    let waits = TASKBAR_FOCUS_WAITS.get();
+                    let still_coming = !TASKBAR_POPUP_SEEN.get() && waits < TASKBAR_FOCUS_MAX_WAITS;
+                    if open || still_coming {
+                        if !open {
+                            TASKBAR_FOCUS_WAITS.set(waits + 1);
+                        }
                         SetTimer(
                             Some(hwnd),
                             TASKBAR_FOCUS_TIMER,
@@ -164,9 +177,19 @@ pub(super) extern "system" fn wndproc(
                 }
                 LRESULT(0)
             }
+            WM_TIMER if wparam.0 == FULLSCREEN_TIMER => {
+                fullscreen_recheck(hwnd);
+                LRESULT(0)
+            }
             WM_TIMER if wparam.0 == SCENE_TIMER => {
                 let _ = KillTimer(Some(hwnd), SCENE_TIMER);
+                // A window moved or resized: maybe it now covers the screen (6.0).
+                check_fullscreen(hwnd);
                 update_scene();
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == BEHIND_TIMER => {
+                measure_backdrop(hwnd);
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == CLOCK_TIMER => {
@@ -259,7 +282,7 @@ pub(super) extern "system" fn wndproc(
                     } else if s.on_speaker(x, y) {
                         Some(SPEAKER_KEY)
                     } else {
-                        None
+                        s.privacy_at(x, y).map(privacy_key)
                     }
                 });
                 set_pointer_or(part.is_none().then_some(x), label);
@@ -281,7 +304,9 @@ pub(super) extern "system" fn wndproc(
                     return LRESULT(0);
                 }
                 PRESSED.set(None);
+                release_squash();
                 set_pointer(None);
+                backdrop_if_due(); // waited for the pointer to leave (6.2b)
                 let changed = STATUS.with(|s| {
                     s.try_borrow_mut()
                         .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
@@ -300,19 +325,28 @@ pub(super) extern "system" fn wndproc(
                 {
                     return LRESULT(0);
                 }
+                // What's pressed squashes while the button is held (6.4).
                 if let Some(part) = status_part(mouse_x(hwnd, lparam), mouse_y(hwnd, lparam)) {
                     PRESSED_STATUS.set(Some(part));
                     TRAY_WAS_OPEN.set(tray::flyout_open());
+                    press_squash(None, Some(part));
                     return LRESULT(0);
                 }
                 if let Some(keys) = shell_button_at(hwnd, lparam) {
                     PRESSED_SHELL.set(Some(keys));
                     START_WAS_OPEN.set(tracker::start_menu_open());
+                    let button = if on_start(hwnd, lparam) {
+                        dock::Press::Start
+                    } else {
+                        dock::Press::Search
+                    };
+                    press_squash(Some(button), None);
                     return LRESULT(0);
                 }
                 let at = icon_at(hwnd, lparam);
                 PRESSED.set(at);
-                if at.is_some() {
+                if let Some(i) = at {
+                    press_squash(Some(dock::Press::Tile(i)), None);
                     PRESS_AT.set(mouse_px(lparam));
                     // Capture the mouse: we keep getting its moves (and the button-up) even
                     // outside our window, which dragging off the dock needs.
@@ -327,11 +361,13 @@ pub(super) extern "system" fn wndproc(
                     finish_drag(hwnd, true);
                 }
                 PRESSED.set(None);
+                release_squash();
                 LRESULT(0)
             }
             // Act on release, like the Windows taskbar (lets you change your mind by
             // dragging off the icon before letting go).
             WM_LBUTTONUP => {
+                release_squash(); // whatever was pressed springs back (6.4)
                 if DRAGGING.get() {
                     finish_drag(hwnd, false);
                     return LRESULT(0);
@@ -346,20 +382,21 @@ pub(super) extern "system" fn wndproc(
                 if let Some(pressed) = PRESSED_STATUS.take() {
                     let (x, y) = (mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
                     let at = status_part(x, y);
-                    // The speaker mutes / unmutes instead (user, 5.7); Quick Settings is still
-                    // on the Wi-Fi and battery icons (and Win+A).
-                    let speaker = STATUS.with(|s| s.try_borrow().is_ok_and(|s| s.on_speaker(x, y)));
-                    if pressed == status::Part::Quick
+                    // The speaker opens Quick Settings like Wi-Fi and battery (user, pre-6.6: it
+                    // used to mute, from 5.7); scrolling on it still changes the volume.
+                    // A privacy icon (mic / camera / location in use): its page in Settings.
+                    let sensor = STATUS.with(|s| s.try_borrow().ok()?.privacy_at(x, y));
+                    if let Some(sensor) = sensor
+                        && pressed == status::Part::Quick
                         && at == Some(pressed)
-                        && speaker
                         && mouse_over(hwnd)
                     {
-                        status::quick::toggle_mute();
-                        // The press hid the label: bring it back, saying "Muted (45%)".
-                        preview::hover(Some(SPEAKER_KEY));
+                        island_fx(pressed, x);
+                        winops::launch(sensor.settings(), "");
                         return LRESULT(0);
                     }
                     if at == Some(pressed) && mouse_over(hwnd) {
+                        island_fx(pressed, x);
                         match pressed {
                             status::Part::Tray => {
                                 // Keep the flyout above the island (8 px gap).
@@ -382,6 +419,9 @@ pub(super) extern "system" fn wndproc(
                         && mouse_over(hwnd)
                         && (!START_WAS_OPEN.get() || still_open)
                     {
+                        let start = on_start(hwnd, lparam);
+                        let spot = DOCK.with(|d| d.try_borrow().ok()?.shell_fx_spot(start));
+                        click_fx(spot, &crate::anim::fx::IMPACT);
                         winops::press_keys(keys);
                     }
                     return LRESULT(0);
@@ -401,9 +441,13 @@ pub(super) extern "system" fn wndproc(
                 if let Some(i) = at
                     && pressed == Some(i)
                 {
+                    // The click effect (6.3+, anime level only), on any tile: where it plays,
+                    // found before anything changes the tiles.
+                    let spot = DOCK.with(|d| d.try_borrow().ok()?.fx_spot(i));
                     // A collapsed section's folder (4.3): open the section.
                     let opened = DOCK.with(|d| d.try_borrow_mut().ok()?.expand(i));
                     if let Some(sections) = opened {
+                        click_fx(spot, &crate::anim::fx::IMPACT);
                         preview::hide();
                         config::save_sections(&sections);
                         request_frame();
@@ -416,6 +460,26 @@ pub(super) extern "system" fn wndproc(
                     let action = DOCK.with(|d| d.try_borrow().ok()?.click_at(i, shift, Some(x)));
                     if cfg!(debug_assertions) {
                         eprintln!("{} click icon {i}: {action:?}", log_time());
+                    }
+                    // Which effect, by what the click does (6.4) — played before acting, as
+                    // acting can re-enter wndproc.
+                    use crate::anim::fx::{IMPACT, LAUNCH, MINIMIZE};
+                    let effect = match &action {
+                        Some(winops::Action::Launch { .. }) => &LAUNCH,
+                        Some(winops::Action::Minimize(_)) => &MINIMIZE,
+                        _ => &IMPACT,
+                    };
+                    click_fx(spot, effect);
+                    // Manga level (6.6): a launch or a minimize gets its sound effect
+                    // lettered (switching windows doesn't: too frequent, user).
+                    match &action {
+                        Some(winops::Action::Launch { .. }) => {
+                            click_fx(spot, &crate::anim::fx::WORD_LAUNCH)
+                        }
+                        Some(winops::Action::Minimize(_)) => {
+                            click_fx(spot, &crate::anim::fx::WORD_MINIMIZE)
+                        }
+                        _ => {}
                     }
                     if let Some(action) = action {
                         // Launching: start the icon's bounce first (the launch itself can
@@ -487,6 +551,21 @@ pub(super) extern "system" fn wndproc(
                 }
                 LRESULT(0)
             }
+            BEHIND_MSG => {
+                backdrop_measured(wparam, lparam);
+                LRESULT(0)
+            }
+            SEARCH_TEXT_MSG => {
+                let text = crate::shell::search_box::text();
+                let changed = DOCK.with(|d| {
+                    d.try_borrow_mut()
+                        .is_ok_and(|mut d| d.set_search_text(text))
+                });
+                if changed {
+                    request_frame();
+                }
+                LRESULT(0)
+            }
             RESCAN_MSG => {
                 RESCAN_PENDING.set(false);
                 if !resync() {
@@ -503,8 +582,17 @@ pub(super) extern "system" fn wndproc(
                 }
                 LRESULT(0)
             }
+            TAKE_OVER_MSG => {
+                take_over_taskbar(hwnd);
+                LRESULT(0)
+            }
             RELAYOUT_LATER_MSG => {
                 relayout(hwnd, GetDpiForWindow(hwnd));
+                LRESULT(0)
+            }
+            LAUNCH_FAILED_MSG => {
+                DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.launch_failed()).ok());
+                request_frame();
                 LRESULT(0)
             }
             // Temporary way to quit until we have a menu.

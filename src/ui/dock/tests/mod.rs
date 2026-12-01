@@ -11,6 +11,7 @@ mod drag;
 mod edit;
 mod folders;
 mod layout;
+mod left;
 mod menu;
 mod sections;
 mod slots;
@@ -67,8 +68,15 @@ fn settle(dock: &mut Dock) {
     panic!("animations never settled");
 }
 
+/// The tiles' ids in order — without the left island's drop slot (6.7b), which shows during
+/// every drag that has room for it and shrinks away after; tests/left.rs checks it.
 fn ids(dock: &Dock) -> Vec<&str> {
-    dock.tiles.iter().map(|g| g.app_id.as_str()).collect()
+    let left = dock.left_section();
+    dock.tiles
+        .iter()
+        .filter(|g| !(g.drop_slot && g.section == left))
+        .map(|g| g.app_id.as_str())
+        .collect()
 }
 
 fn pin(app: &str) -> Pin {
@@ -137,6 +145,7 @@ fn dock_sections(sections: &[(&[&str], bool)], running: &[&str]) -> Dock {
                 running: *gets_running,
                 collapsed: false,
                 items: pins.iter().map(|a| Item::App(pin(a))).collect(),
+                ..Default::default()
             })
             .collect(),
     );

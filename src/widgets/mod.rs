@@ -43,20 +43,22 @@ mod ram;
 mod unknown;
 mod volume;
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ROUNDED_RECT, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, ID2D1RenderTarget, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 use windows::core::{BOOL, HSTRING, PCWSTR, Result, w};
 
 use crate::apps::winops::Action;
-use crate::render::rgba;
+use crate::render::ink::ink;
+use crate::theme::{Role, Tone};
 
 /// One kind of widget. `Box<dyn Widget>` = "some widget, we don't care which": the dock holds
 /// them all the same way and calls these methods (Rust picks the right type's version at run
@@ -94,6 +96,11 @@ pub trait Widget {
     fn scroll(&mut self, _notches: i32) -> bool {
         false
     }
+    /// Something worth an emote happened since the last call (6.7: the CPU widget saw the CPU
+    /// flat out). Asked after each `update`; true once per event.
+    fn take_alarm(&mut self) -> bool {
+        false
+    }
     /// Whether its mini graph is shown; `None` = it has no graph (no "Show graph" menu item).
     fn graph(&self) -> Option<bool> {
         None
@@ -107,6 +114,9 @@ pub trait Widget {
     /// Show drive `letter` ("" = the Windows drive), from the config or the menu.
     fn set_drive(&mut self, _letter: &str) {}
 }
+
+/// Added to the hover label of widgets the scroll wheel changes (user, after 6.5).
+pub const SCROLL_HINT: &str = " · scroll to change";
 
 /// Every widget there is: (config name, menu label) — the "Add widget" menu (4.4c). Add new
 /// widgets here *and* in `create`.
@@ -122,6 +132,13 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("awake", "Keep awake"),
     ("brightness", "Screen brightness"),
 ];
+
+/// How wide the widget `name` starts out (graphs off, one Bluetooth column) — for "Add
+/// widget ▸", greyed out when it wouldn't fit (6.0). Making one is cheap: widgets only start
+/// watching the system on their first update.
+pub fn new_width(name: &str) -> f32 {
+    create(name).width()
+}
 
 /// Make the widget called `name` in the config. Unknown names get a "?" stand-in, so a typo
 /// shows up in the dock (and stays in the file) instead of silently vanishing.
@@ -151,12 +168,30 @@ pub fn create(name: &str) -> Box<dyn Widget> {
 pub struct Live {
     pub widget: Box<dyn Widget>,
     due: Instant,
+    /// Goes up whenever what the widget shows may have changed: it was re-read, scrolled,
+    /// clicked or re-configured. The dock keeps a cached picture of each widget (6.0a) and
+    /// redraws it only when this moved. A `Cell` so it can go up through `&self` too (a click
+    /// only borrows the dock).
+    revision: Cell<u64>,
 }
 
 impl Live {
     /// Due right away: a new widget gets its first reading at the next scheduler run.
     pub fn new(widget: Box<dyn Widget>, now: Instant) -> Self {
-        Self { widget, due: now }
+        Self {
+            widget,
+            due: now,
+            revision: Cell::new(0),
+        }
+    }
+
+    /// What the widget shows may have changed: its cached picture is redrawn.
+    pub fn touch(&self) {
+        self.revision.set(self.revision.get() + 1);
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision.get()
     }
 
     /// Update it by `at` at the latest (e.g. devices changed: re-read soon).
@@ -210,6 +245,10 @@ pub fn run_due<'a>(
     let mut next: Option<Instant> = None;
     for live in widgets {
         if live.due <= now + SLACK {
+            // Touched even if `update` says "no change": a re-read is the moment a widget's
+            // state can move, so the cache never trusts a widget's own bookkeeping. (An
+            // unchanged widget asks for no frame, so its redraw waits for one anyway.)
+            live.touch();
             changed |= live.widget.update();
             live.due = now + live.widget.every();
         }
@@ -234,14 +273,12 @@ pub enum Text {
     Line,
 }
 
-const LABEL_COLOUR: (u32, f32) = (0xFFFFFF, 0.6);
-const VALUE_COLOUR: (u32, f32) = (0xFFFFFF, 0.95);
-const ICON_COLOUR: (u32, f32) = (0xFFFFFF, 0.8);
-const SMALL_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
-const BUTTON_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
-const LINE_COLOUR: (u32, f32) = (0xFFFFFF, 0.9);
-/// A meter's empty part.
-const METER_TRACK: (u32, f32) = (0xFFFFFF, 0.18);
+const LABEL_COLOUR: Tone = (Role::Ink, 0.6);
+const VALUE_COLOUR: Tone = (Role::Ink, 0.95);
+const ICON_COLOUR: Tone = (Role::Ink, 0.8);
+const SMALL_COLOUR: Tone = (Role::Ink, 0.9);
+const BUTTON_COLOUR: Tone = (Role::Ink, 0.9);
+const LINE_COLOUR: Tone = (Role::Ink, 0.9);
 
 /// The widgets' fonts (DirectWrite text formats), made once by the dock on its first paint.
 pub struct Fonts {
@@ -279,7 +316,10 @@ impl Fonts {
                 Ok(f)
             };
             // A line that ends in "…" when too long: left-aligned, trimmed per character.
-            let line = format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.0)?;
+            // The theme's text font (6.1); the icon font is Windows' own.
+            let font = crate::theme::font();
+            let text = PCWSTR(font.as_ptr()); // borrows `font`, which lives to the end
+            let line = format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.0)?;
             line.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
             let ellipsis = dwrite.CreateEllipsisTrimmingSign(&line)?;
             let trimming = DWRITE_TRIMMING {
@@ -289,10 +329,10 @@ impl Fonts {
             };
             line.SetTrimming(&trimming, &ellipsis)?;
             Ok(Self {
-                label: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.0)?,
-                value: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?,
+                label: format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.0)?,
+                value: format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?,
                 icon: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 11.0)?,
-                small: format(w!("Segoe UI"), DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5)?,
+                small: format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5)?,
                 button: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 13.0)?,
                 line,
             })
@@ -331,17 +371,17 @@ impl Canvas<'_> {
     /// `text` centred in `rect`, in one of the shared styles.
     pub fn text(&self, text: &str, style: Text, rect: D2D_RECT_F) {
         let (format, colour) = self.style(style);
-        self.text_in(text, format, rgba(colour.0, colour.1), rect);
+        self.text_in(text, format, ink(colour.0, colour.1), rect);
     }
 
     /// `text` in one of the shared styles but another colour (e.g. a low battery in amber).
-    pub fn text_tinted(&self, text: &str, style: Text, colour: (u32, f32), rect: D2D_RECT_F) {
+    pub fn text_tinted(&self, text: &str, style: Text, colour: Tone, rect: D2D_RECT_F) {
         let (format, _) = self.style(style);
-        self.text_in(text, format, rgba(colour.0, colour.1), rect);
+        self.text_in(text, format, ink(colour.0, colour.1), rect);
     }
 
     /// A style's font and its usual colour.
-    fn style(&self, style: Text) -> (&IDWriteTextFormat, (u32, f32)) {
+    fn style(&self, style: Text) -> (&IDWriteTextFormat, Tone) {
         match style {
             Text::Label => (&self.fonts.label, LABEL_COLOUR),
             Text::Value => (&self.fonts.value, VALUE_COLOUR),
@@ -349,29 +389,6 @@ impl Canvas<'_> {
             Text::Small => (&self.fonts.small, SMALL_COLOUR),
             Text::Button => (&self.fonts.button, BUTTON_COLOUR),
             Text::Line => (&self.fonts.line, LINE_COLOUR),
-        }
-    }
-
-    /// A level meter (volume, 5.7): a thin rounded line across `rect`, filled `fraction`
-    /// (0..1) from the left in `colour`, over a faint track.
-    pub fn meter(&self, fraction: f32, colour: (u32, f32), rect: D2D_RECT_F) {
-        let radius = (rect.bottom - rect.top) / 2.0;
-        let rounded = |rect| D2D1_ROUNDED_RECT {
-            rect,
-            radiusX: radius,
-            radiusY: radius,
-        };
-        let filled = D2D_RECT_F {
-            right: rect.left + (rect.right - rect.left) * fraction.clamp(0.0, 1.0),
-            ..rect
-        };
-        unsafe {
-            self.brush.SetColor(&rgba(METER_TRACK.0, METER_TRACK.1));
-            self.dc.FillRoundedRectangle(&rounded(rect), self.brush);
-            if filled.right > filled.left {
-                self.brush.SetColor(&rgba(colour.0, colour.1));
-                self.dc.FillRoundedRectangle(&rounded(filled), self.brush);
-            }
         }
     }
 

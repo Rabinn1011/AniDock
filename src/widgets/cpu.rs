@@ -1,7 +1,7 @@
 //! CPU usage: "CPU" over "12%", every 2 s (`READOUT_EVERY`), and beside it the last 40 s as
 //! thin bars (5.1, user's pick). Click → Task Manager.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
@@ -21,6 +21,44 @@ pub struct Cpu {
     history: History,
     /// The mini graph is shown (5.3: off unless switched on).
     graph: bool,
+    /// The CPU spike alarm (6.7, user's pick): at or above `SPIKE` for `SPIKE_FOR` → one
+    /// anger vein, then not again until it has dropped below `CALM`.
+    spike: Spike,
+}
+
+/// Busy at least this much (percent)...
+const SPIKE: u32 = 90;
+/// ...for this long → the alarm.
+const SPIKE_FOR: Duration = Duration::from_secs(5);
+/// Re-armed once it drops below this (a load hovering around 90% doesn't keep firing).
+const CALM: u32 = 70;
+
+#[derive(Default)]
+struct Spike {
+    /// Since when every reading has been ≥ `SPIKE`.
+    high_since: Option<Instant>,
+    /// Fired this spike already (wait for calm).
+    fired: bool,
+    /// Fired, not yet taken by `take_alarm`.
+    pending: bool,
+}
+
+impl Spike {
+    /// A new reading of `percent` at `now`.
+    fn note(&mut self, percent: u32, now: Instant) {
+        if percent >= SPIKE {
+            let since = *self.high_since.get_or_insert(now);
+            if !self.fired && now.duration_since(since) >= SPIKE_FOR {
+                self.fired = true;
+                self.pending = true;
+            }
+        } else {
+            self.high_since = None;
+            if percent < CALM {
+                self.fired = false;
+            }
+        }
+    }
 }
 
 /// Idle and total (kernel + user) time of all cores since boot. Windows counts idle time as
@@ -64,6 +102,7 @@ impl Widget for Cpu {
             self.percent = Some(percent);
             // Kept even while the graph is hidden (switched on, it has its history at once).
             self.history.push(percent);
+            self.spike.note(percent, Instant::now());
             // A shown graph moves along with every reading, even when the number stays the
             // same: a frame per reading while it's visible. Hidden: only when the number changes.
             changed |= self.graph;
@@ -85,6 +124,10 @@ impl Widget for Cpu {
         canvas.readout("CPU", self.percent, graph, rect);
     }
 
+    fn take_alarm(&mut self) -> bool {
+        std::mem::take(&mut self.spike.pending)
+    }
+
     fn graph(&self) -> Option<bool> {
         Some(self.graph)
     }
@@ -104,6 +147,35 @@ impl Widget for Cpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spike_fires_once_after_five_seconds_until_it_calms_down() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut cpu = Cpu::default();
+        let mut feed = |percent, s| {
+            cpu.spike.note(percent, at(s));
+            cpu.take_alarm()
+        };
+        assert!(!feed(95, 0) && !feed(97, 2) && !feed(92, 4), "not 5 s yet");
+        assert!(feed(99, 6), "5 s flat out");
+        assert!(
+            !feed(99, 8) && !feed(85, 10) && !feed(95, 12),
+            "once per spike"
+        );
+        assert!(!feed(95, 18), "85% wasn't calm: still the same spike");
+        assert!(!feed(60, 20), "calm");
+        assert!(!feed(95, 22) && !feed(95, 24));
+        assert!(feed(95, 28), "a new spike fires again");
+        // A dip below 90% restarts the 5 s.
+        let mut cpu = Cpu::default();
+        let mut feed = |percent, s| {
+            cpu.spike.note(percent, at(s));
+            cpu.take_alarm()
+        };
+        assert!(!feed(95, 0) && !feed(80, 4) && !feed(95, 6) && !feed(95, 10));
+        assert!(feed(95, 12));
+    }
 
     #[test]
     fn usage_is_the_busy_share_of_the_elapsed_time() {

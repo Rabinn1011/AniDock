@@ -8,8 +8,10 @@
 //!   reload.rs   live config reload (4.5)
 //!   events.rs   window events, flashing, desktop state, fullscreen, re-sync
 
+mod behind;
 mod events;
 mod frame;
+mod fx;
 mod menus;
 mod mouse;
 pub(crate) mod profile;
@@ -19,8 +21,10 @@ mod wndproc;
 
 // The app's files call each other's functions; these make them all visible in every
 // file (each one starts with `use super::*`).
+use behind::*;
 use events::*;
 use frame::*;
+use fx::*;
 use menus::*;
 use mouse::*;
 use reload::*;
@@ -81,6 +85,10 @@ const GAP: i32 = 1;
 // The window procedure is a plain function Windows calls, so it can't receive our state as an
 // argument. Thread-locals are the simple way to share it: only the UI thread touches them.
 // `RefCell`/`Cell` allow changing them at runtime (borrowing is checked by Rust).
+/// The window region's parts (physical px): the dock, the status island, an effect's box (6.3)
+/// and the left island (6.7b).
+type RegionRects = (RECT, RECT, Option<RECT>, Option<RECT>);
+
 thread_local! {
     static RENDERER: RefCell<Option<Renderer>> = const { RefCell::new(None) };
     static TRACKER: RefCell<Option<Tracker>> = const { RefCell::new(None) };
@@ -114,6 +122,8 @@ thread_local! {
     static DRAGGING: Cell<bool> = const { Cell::new(false) };
     /// A fullscreen app is in front: the dock is hidden (3.5).
     static FULLSCREEN: Cell<bool> = const { Cell::new(false) };
+    /// Fullscreen re-checks still to go after the last focus change (see `FULLSCREEN_TIMER`).
+    static FULLSCREEN_LEFT: Cell<u8> = const { Cell::new(0) };
     /// The app whose icon is under the mouse (for the hover preview, 3.8).
     static HOVER_APP: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The click that closed an icon's menu (on that same icon): when it was, so the press
@@ -126,15 +136,21 @@ thread_local! {
     /// The drag window (ghost.rs), while a drag or its landing / poof plays.
     static GHOST: RefCell<Option<ghost::Ghost>> = const { RefCell::new(None) };
     /// The window region last set (physical px), to skip setting an identical one.
-    static LAST_REGION: Cell<Option<(RECT, RECT)>> = const { Cell::new(None) };
+    static LAST_REGION: Cell<Option<RegionRects>> = const { Cell::new(None) };
     /// Something changed: draw a frame at the next opportunity.
     static NEEDS_FRAME: Cell<bool> = const { Cell::new(false) };
     /// An animation is running: keep drawing a frame per screen refresh until it settles.
     static ANIMATING: Cell<bool> = const { Cell::new(false) };
+    /// How the real taskbar is put aside (command line), for `take_over_taskbar`.
+    static TASKBAR_MODE: Cell<taskbar::Mode> = const { Cell::new(taskbar::Mode::Hidden) };
     /// When the previous frame was drawn (to know how far to advance animations).
     static LAST_FRAME: Cell<Option<Instant>> = const { Cell::new(None) };
     /// A RESCAN_MSG is already on its way (many window events coalesce into one re-scan).
     static RESCAN_PENDING: Cell<bool> = const { Cell::new(false) };
+    /// While the hidden taskbar holds the focus: extra grace rounds used so far, and whether a
+    /// taskbar popup (Win+X menu) has shown since. Reset each time the taskbar gets the focus.
+    static TASKBAR_FOCUS_WAITS: Cell<u8> = const { Cell::new(0) };
+    static TASKBAR_POPUP_SEEN: Cell<bool> = const { Cell::new(false) };
     /// Windows' change notification on the config folder (4.5): the main loop waits on it.
     static CONFIG_WATCH: RefCell<Option<config::Watch>> = const { RefCell::new(None) };
     /// Debug builds: frames drawn in the current burst, and when the burst began.
@@ -188,6 +204,8 @@ const HAND_FOCUS_MSG: u32 = WM_APP + 6;
 
 /// Posted to ourselves: re-scan the windows (see `on_window_event`).
 const RESCAN_MSG: u32 = WM_APP + 5;
+/// Message (6.2): the text in Windows' Search box changed (shell/search_box.rs).
+const SEARCH_TEXT_MSG: u32 = WM_APP + 11;
 
 /// While a frame is wanted, wait at most this long for the swap chain's "ready" signal
 /// before drawing anyway (see the frame loop).
@@ -195,6 +213,10 @@ const FRAME_WAIT_MS: u32 = 100;
 
 /// Posted to ourselves to re-layout once a paint that blocked the resize has finished.
 const RELAYOUT_LATER_MSG: u32 = WM_APP + 3;
+/// Posted by a launch thread (6.7): Windows refused to start what we launched.
+const LAUNCH_FAILED_MSG: u32 = WM_APP + 12;
+/// Posted once the first frame is on screen (cold start): now take the taskbar's place.
+const TAKE_OVER_MSG: u32 = WM_APP + 13;
 
 /// Timer ID for `--test-panic`.
 #[cfg(debug_assertions)]
@@ -208,6 +230,9 @@ const TASKBAR_FOCUS_TIMER: usize = 3;
 /// How long the hidden taskbar may keep the focus: Win+B / Win+X sequences pass through it
 /// on their way to the flyout or menu.
 const TASKBAR_FOCUS_GRACE_MS: u32 = 600;
+/// Extra grace rounds while no popup has shown yet: the Win+X menu's first opening (XAML
+/// warming up) can take well over 600 ms. 4 more rounds = up to 3 s in all.
+const TASKBAR_FOCUS_MAX_WAITS: u8 = 4;
 
 /// Timer ID: windows moved (maybe maximized / restored) — look at the screen once they've
 /// settled. Every move restarts it, so a burst of moves costs one check.
@@ -226,6 +251,13 @@ const WIDGET_TIMER: usize = 7;
 const WIDGET_TOLERANCE_MS: u32 = 100;
 /// Timer ID (4.5): the config folder changed and has been quiet since (see reload.rs).
 const CONFIG_TIMER: usize = 8;
+/// Timer ID (6.0, user): re-check for a fullscreen app a few times after the focus moved.
+/// A PowerPoint slideshow takes the focus *before* it has grown to cover the screen, and grows
+/// without another focus change — the dock stayed up over the show until something else
+/// (a screenshot) moved the focus. `FULLSCREEN_RECHECKS` checks, `FULLSCREEN_RECHECK_MS` apart.
+const FULLSCREEN_TIMER: usize = 9;
+const FULLSCREEN_RECHECK_MS: u32 = 250;
+const FULLSCREEN_RECHECKS: u8 = 4;
 
 /// Shell hook codes (wParam of the "SHELLHOOK" message) for flashing (3.10): `HSHELL_FLASH`
 /// = `HSHELL_REDRAW | HSHELL_HIGHBIT` (the `windows` crate only has the parts).
@@ -278,6 +310,10 @@ pub fn run(args: &[String]) -> Result<()> {
     // Safety net for crashes a panic hook can't see (killed, access violation...). Started
     // before we touch the taskbar, so there's no window where we've changed it unguarded.
     watchdog::spawn();
+    // The GPU device takes ~0.5 s to make (the graphics driver loading): on its own thread,
+    // while the rest of startup goes on (budget check 2026-12-01).
+    let device = crate::render::start_device();
+    TASKBAR_MODE.set(mode);
 
     unsafe {
         // The shell's icon APIs are COM objects, which need COM set up on this thread.
@@ -332,16 +368,9 @@ pub fn run(args: &[String]) -> Result<()> {
             Ordering::SeqCst,
         );
 
-        // Move the real taskbar aside *before* claiming the edge, so our first layout already
-        // gets the bottom of the screen. (If it settles later, ABN_POSCHANGED re-lays us out.)
-        taskbar::take_over(mode);
-        // Auto-hide mode: block the taskbar's edge reveal (see edge_guard.rs). Hidden mode
-        // doesn't need it — there's nothing left to reveal.
-        if mode == taskbar::Mode::AutoHide
-            && let Err(e) = edge_guard::create(hwnd)
-        {
-            eprintln!("edge guard failed ({e}); taskbar may pop up at the screen edge");
-        }
+        // The taskbar is moved aside only once the first frame is on screen (TAKE_OVER_MSG,
+        // `take_over_taskbar`): Explorer takes ~0.6 s to switch it, and the dock appearing
+        // waited for that (budget check 2026-12-01).
         if let Err(e) = corner::create(hwnd) {
             eprintln!("show-desktop corner failed: {e}");
         }
@@ -363,18 +392,26 @@ pub fn run(args: &[String]) -> Result<()> {
             apply_settings(&mut dock, config.dock);
             dock.update(&tracker);
         });
+        // The theme config.toml names (6.1), and an example theme file to start from.
+        crate::theme::write_example();
+        refresh_theme();
         // Live reload (4.5): from now on, saving config.toml updates the dock.
         CONFIG_WATCH.with(|w| *w.borrow_mut() = config::Watch::start());
 
-        // Reserve the edge, place the bar, then create the renderer and draw once.
+        // Place the bar where its strip will be (reserved once the taskbar is out of the way),
+        // then the renderer (its GPU device should be ready by now), and draw once.
         let dpi = GetDpiForWindow(hwnd);
-        let (width, height, _) = layout(hwnd, dpi)?;
-        let renderer = Renderer::new(hwnd, width as u32, height as u32, dpi as f32)?;
+        let (width, height, _) = place_bar(hwnd, dpi, false)?;
+        let renderer = Renderer::new(hwnd, width as u32, height as u32, dpi as f32, device)?;
         look::set_wallpaper_supported(renderer.supports(look::Blur::Wallpaper));
         RENDERER.with(|r| *r.borrow_mut() = Some(renderer));
         request_frame();
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        // The first frame now (topmost, it covers the taskbar for the moment), then — after
+        // the rest of startup — the taskbar steps aside.
+        render_frame();
+        let _ = PostMessageW(Some(hwnd), TAKE_OVER_MSG, WPARAM(0), LPARAM(0));
         trayicon::add(hwnd);
         // Don't let a config problem pass silently (it once looked like "all my pins are gone").
         if let Some(problem) = config_problem {
@@ -442,6 +479,9 @@ pub fn run(args: &[String]) -> Result<()> {
                 );
             }
             if frame && (woke == WAIT_OBJECT_0 || timed_out) {
+                // This frame's "ready" signal is taken (or given up on): the renderer mustn't
+                // wait for another one.
+                RENDERER.with(|r| r.try_borrow().ok()?.as_ref().map(Renderer::frame_ready));
                 render_frame();
                 continue;
             }
@@ -492,6 +532,15 @@ fn exit_now() -> ! {
         let _ = TerminateProcess(GetCurrentProcess(), 0);
     }
     std::process::exit(0) // not reached; satisfies the "never returns" type
+}
+
+/// Windows refused a launch (called from the launch thread, apps/winops): the bouncing icon
+/// lands with a sweat drop (6.7). Posted, so the dock is touched on its own thread.
+pub fn launch_failed() {
+    let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), LAUNCH_FAILED_MSG, WPARAM(0), LPARAM(0));
+    }
 }
 
 /// Wall-clock time of day (UTC) as `hh:mm:ss.mmm`, for debug logs — so a log line can be

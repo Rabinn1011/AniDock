@@ -116,6 +116,7 @@ fn quick_group_grows_with_what_there_is() {
     let mut s = island();
     let bare = s.rect().right - s.rect().left;
     let state = quick::State {
+        privacy: [false; 2],
         net: Net::Wifi(4),
         volume: Some((0.5, false)),
         battery: Some(quick::Battery {
@@ -137,6 +138,7 @@ fn the_battery_has_a_hover_spot_only_with_a_battery() {
     let mut s = island();
     let mid = s.rect().top + 10.0;
     let state = quick::State {
+        privacy: [false; 2],
         net: Net::Wifi(4),
         volume: Some((0.5, false)),
         battery: None,
@@ -180,4 +182,54 @@ fn volume_labels() {
     assert_eq!(quick::volume_label(Some((0.45, false))), "Volume 45%");
     assert_eq!(quick::volume_label(Some((0.45, true))), "Muted (45%)");
     assert_eq!(quick::volume_label(None), "No audio device");
+}
+
+#[test]
+fn privacy_icons_sit_after_the_chevron_only_while_in_use() {
+    let mut s = island();
+    let mut state = quick::State {
+        net: Net::Wifi(4),
+        ..Default::default()
+    };
+    s.set_quick(state);
+    let (net_before, width_before) = (s.net_left(), s.rect().right - s.rect().left);
+    let mid = s.rect().top + BAR_HEIGHT / 2.0;
+    assert!(
+        s.privacy_at(net_before - ICON, mid).is_none(),
+        "none in use: no icons"
+    );
+    // The microphone and the camera in use.
+    state.privacy = [true, true];
+    assert!(s.set_quick(state));
+    let icons: Vec<_> = s.privacy_icons().collect();
+    assert_eq!(icons.len(), 2);
+    let (mic, mic_left) = icons[0];
+    let (camera, camera_left) = icons[1];
+    assert_eq!(
+        (mic, camera),
+        (privacy::Sensor::Mic, privacy::Sensor::Camera)
+    );
+    assert!(mic_left > s.tray_end() && camera_left > mic_left);
+    // The network moves over for them, the island grows by as much, and both are found.
+    let grown = s.rect().right - s.rect().left;
+    assert_eq!(grown - width_before, 2.0 * (ICON + ICON_GAP));
+    assert!(s.net_left() > camera_left + ICON);
+    assert_eq!(
+        s.privacy_at(mic_left + ICON / 2.0, mid),
+        Some(privacy::Sensor::Mic)
+    );
+    assert_eq!(
+        s.privacy_at(camera_left + 1.0, mid),
+        Some(privacy::Sensor::Camera)
+    );
+    assert_eq!(s.hit(mic_left + 1.0, mid), Some(Part::Quick));
+    // The camera stops: only the microphone's icon is left.
+    state.privacy = [true, false];
+    assert!(s.set_quick(state));
+    assert!(s.privacy_label_spot(privacy::Sensor::Camera).is_none());
+    assert!(s.privacy_label_spot(privacy::Sensor::Mic).is_some());
+    assert_eq!(
+        s.rect().right - s.rect().left - width_before,
+        ICON + ICON_GAP
+    );
 }

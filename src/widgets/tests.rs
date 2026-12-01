@@ -80,3 +80,21 @@ fn no_widgets_no_timer() {
     assert!(!changed);
     assert_eq!(next, None);
 }
+
+#[test]
+fn a_re_read_moves_the_revision_so_the_cached_picture_is_redrawn() {
+    let t0 = Instant::now();
+    // A widget that says "no change" still gets a new revision when re-read (6.0a: the cache
+    // doesn't trust a widget's own bookkeeping).
+    let (mut a, _) = fake(1000, false, t0);
+    let (mut b, _) = fake(5000, true, t0);
+    run_due([&mut a, &mut b], t0);
+    let (ra, rb) = (a.revision(), b.revision());
+    // One second later only `a` is due: only its picture goes stale.
+    run_due([&mut a, &mut b], t0 + Duration::from_secs(1));
+    assert!(a.revision() > ra);
+    assert_eq!(b.revision(), rb);
+    // A click / scroll / new setting touches it too.
+    b.touch();
+    assert!(b.revision() > rb);
+}

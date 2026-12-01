@@ -20,6 +20,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use super::{Canvas, Text, Widget};
 use crate::apps::winops::Action;
+use crate::theme::{Role, Tone};
 use watch::Watch;
 
 /// One button's width, and the gap between the buttons and the title.
@@ -29,7 +30,7 @@ const GAP: f32 = 4.0;
 const TITLE: f32 = 104.0;
 const WIDTH: f32 = 3.0 * BUTTON + GAP + TITLE;
 /// A button that can't be pressed right now (or nothing is playing).
-const DIM: (u32, f32) = (0xFFFFFF, 0.3);
+const DIM: Tone = (Role::Ink, 0.3);
 
 /// The buttons' icons, from Windows' icon font (Segoe Fluent Icons / MDL2 Assets).
 const PREVIOUS: &str = "\u{E892}";

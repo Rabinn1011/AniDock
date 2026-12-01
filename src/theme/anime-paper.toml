@@ -1,0 +1,42 @@
+# Anime Paper (6.8): a printed manga page — cream paper, black ink, a thick panel border,
+# grey screentone dots towards the bottom and a hard cel-shaded band. Paper whatever is behind
+# it (the fill covers the backdrop in every look).
+based_on = "default"
+
+[colours]
+ink = "#121016"
+bar = "#F3EEE2"
+accent = "#6B3FD6"
+good = "#1E9E55"
+warn = "#B86E00"
+bad = "#D2283C"
+ink_on_light = "#121016"
+bar_on_light = "#F3EEE2"
+accent_on_light = "#6B3FD6"
+good_on_light = "#1E9E55"
+warn_on_light = "#B86E00"
+bad_on_light = "#D2283C"
+
+[shape]
+bar_radius = 8
+tile_radius = 6
+
+[text]
+font = "Segoe UI Semibold"
+
+[effects]
+preset = "anime"
+dust = "#FFFFFF"
+dust_shade = "#B9B2C8"
+dust_outline = "#121016"
+
+[surface]
+fill = 0.96
+edge_width = 3
+edge = "#121016"
+tone = 0.16
+tone_spacing = 6
+shade = 0.10
+icon_edge_width = 1.5
+# Plates behind icons and widgets: lighter than on a dark bar (grey blocks otherwise).
+plate = 0.08

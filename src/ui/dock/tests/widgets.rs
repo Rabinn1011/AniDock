@@ -18,6 +18,7 @@ fn dock_with_system(system: Vec<Item>, running: &[&str]) -> Dock {
             running: false,
             collapsed: false,
             items: system,
+            ..Default::default()
         },
     ]);
     dock.update(&tracker(running));
@@ -45,18 +46,48 @@ fn a_widget_is_a_tile_in_its_section_with_its_own_width() {
 }
 
 #[test]
-fn widgets_keep_their_size_while_icons_magnify() {
+fn widgets_magnify_like_icons() {
     let mut dock = dock_with_system(vec![widget("cpu")], &[]);
     let w = dock.tiles[2].width();
-    // Pointer right on the widget: it doesn't grow (icons nearby still do).
+    // Pointer right on the widget: it grows like an icon (6.7c; until then it kept its size).
     let (x, _) = icon_center(&dock, 2);
     dock.set_pointer(Some(x));
     settle(&mut dock);
-    assert_eq!(dock.shown[2].size, w);
+    assert!(
+        dock.shown[2].size > w * 1.7,
+        "grown: {} of {w}",
+        dock.shown[2].size
+    );
+    assert!((dock.shown[2].mag - 1.75).abs() < 0.05);
     assert!(dock.shown[1].size > ICON, "the icon next to it grew");
-    // ...and it lights up instead, like the Search pill.
-    assert_eq!(dock.hovered, Some(2));
-    assert_eq!(dock.tiles[2].hover.value(), 1.0);
+    assert_eq!(dock.hit_test(x), Some(2), "still under the mouse");
+    // The growing is the hover feedback: no highlight plate.
+    assert_eq!(dock.hovered, None);
+}
+
+#[test]
+fn the_region_holds_a_magnified_widget() {
+    // Two wide widgets between icons: wherever the mouse is, the bar as drawn stays inside
+    // the window region (which clips drawing), and so does the widgets' magnified top.
+    let mut dock = dock_with_system(vec![widget("net"), widget("cpu"), widget("ram")], &["x"]);
+    let (ox, _) = dock.bar_origin();
+    let mut x = ox - 40.0;
+    while x < ox + dock.rest_width + 40.0 {
+        dock.set_pointer(Some(x));
+        settle(&mut dock);
+        let (hot, bar) = (dock.hot_rect(), dock.bar_rect());
+        assert!(
+            bar.left >= hot.left - 0.01 && bar.right <= hot.right + 0.01,
+            "at {x}: bar {:?} outside region {:?}",
+            (bar.left, bar.right),
+            (hot.left, hot.right)
+        );
+        assert!(
+            dock.widget_top() >= hot.top - 0.01,
+            "widget top clipped at {x}"
+        );
+        x += 7.0;
+    }
 }
 
 #[test]
@@ -96,10 +127,11 @@ fn widgets_are_clicked_not_launched() {
 }
 
 #[test]
-fn a_wide_widgets_menu_opens_just_above_it_like_an_icons() {
+fn a_wide_widgets_menu_opens_just_above_it() {
     // Found in 5.6: the menu sat a widget's *width* above the dock (a 172 px wide media widget's
     // menu floated far up), because the tile's top was worked out as for a square icon. Now
-    // it's where the menu of a hovered (= magnified) icon goes: the same gap above the bar.
+    // it opens just above the widget as drawn under the mouse: magnified like an icon (6.7c),
+    // 4 px taller — a few px above where an icon's menu goes.
     let mut dock = dock_with_system(vec![widget("net")], &[]);
     dock.set_magnification(1.75);
     let (x, _) = icon_center(&dock, 0);
@@ -112,7 +144,7 @@ fn a_wide_widgets_menu_opens_just_above_it_like_an_icons() {
         "the test needs a wide widget"
     );
     assert!(
-        (icon - net).abs() <= 4.0,
+        net <= icon && icon - net <= 4.0 * 1.75 + 0.5,
         "icon menu at {icon}, widget menu at {net}"
     );
 }
@@ -193,4 +225,21 @@ fn the_drag_window_draws_a_dragged_widget() {
     let (x, y) = icon_center(&dock, 0);
     assert!(dock.begin_drag(0, x, y));
     assert!(dock.ghost_view().unwrap().widget.is_none());
+}
+
+#[test]
+fn a_wide_widgets_click_effect_sits_on_the_icon_row() {
+    // Wider than tall (net): the effect's middle is the icon row's, not a square's as wide.
+    let dock = dock_with_system(vec![widget("net")], &[]);
+    let i = dock.tiles.iter().position(|t| t.widget.is_some()).unwrap();
+    let (_, (x, y), scale) = dock.fx_spot(i).unwrap();
+    let (ox, oy) = dock.bar_origin();
+    let place = dock.shown[i];
+    assert!(place.size > ICON + 10.0, "a wide widget: {}", place.size);
+    assert_eq!(y, oy + ICON_TOP + ICON / 2.0);
+    assert_eq!(x, ox + place.left + place.size / 2.0);
+    assert!(scale < 1.0);
+    // An app icon's stays its icon's middle (the same row, at rest).
+    let (_, (_, app_y), _) = dock.fx_spot(0).unwrap();
+    assert!((app_y - y).abs() < 0.01);
 }

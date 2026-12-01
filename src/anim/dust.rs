@@ -5,18 +5,30 @@
 //! overlapping circles with an ink outline around the *whole* trail: all outlines are drawn
 //! first, then all fills on top, so the fills cover every inner line and only the cluster's
 //! silhouette keeps its outline — neighbouring puffs merge into one cloud. Fills are two-tone
-//! (cel shading): each lobe in a cool shadow tone, then a smaller light disc shifted up-left
-//! on top, leaving a shadow crescent at the bottom right. Puffs pop in with
-//! a little overshoot, drift backwards and up while slowing down, then shrink away (no
-//! fading: fading would let the hidden inner outlines show through).
+//! (cel shading): each lobe in a shadow tone, then a smaller light disc shifted up-left
+//! on top, leaving a shadow crescent at the bottom right. Colours come from the theme (6.2:
+//! lavender with a violet shade, user). Puffs pop in with a little overshoot, drift backwards
+//! and clearly upwards while slowing down — so the trail behind the pointer rises like a
+//! slope, kicked up and flying off (6.2, user) — then shrink away (no fading: fading would
+//! let the hidden inner outlines show through).
 //!
-//! Memory: a fixed array of puffs made once — nothing is allocated while effects play
-//! (PROJECT_SCOPE §4). When it's full, the oldest puff is reused.
+//! Memory: a fixed pool of puffs made once (anim/fx's `Pool`) — nothing is allocated while
+//! effects play (PROJECT_SCOPE §4). When it's full, the oldest puff is reused.
 
-use windows::Win32::Graphics::Direct2D::{D2D1_ELLIPSE, ID2D1RenderTarget, ID2D1SolidColorBrush};
+use std::cell::RefCell;
+
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_LINEAR, ID2D1Bitmap1, ID2D1DeviceContext,
+    ID2D1RenderTarget, ID2D1SolidColorBrush,
+};
 use windows_numerics::Vector2;
 
-use crate::render::rgba;
+use super::ease_out_back;
+use super::fx::{self, Pool, Rng, Spent, TrailBolts};
+use crate::render::{cache, rgba};
+use crate::theme;
+use crate::theme::Preset;
 
 /// Most puffs alive at once. A fast sweep spawns ~55 a second, each lives ~0.4 s.
 const CAPACITY: usize = 24;
@@ -29,10 +41,11 @@ const OUTLINE: f32 = 2.4;
 /// How quickly drift slows down (per second): velocity × e^(−DRAG·t).
 const DRAG: f32 = 5.0;
 
-// Colours (theme engine comes in 6.1): an off-white cloud, cool shadow, dark ink line.
-const LIGHT: (u32, f32) = (0xF4F6FB, 1.0);
-const SHADE: (u32, f32) = (0xA9B4CC, 1.0);
-const INK: (u32, f32) = (0x0E0E16, 1.0);
+/// Upward drift of a trail puff (px/s, before drag), lowest and highest. With the drag a puff
+/// rises ~0.18 s × this over its life: ~16–21 px, from the floor of the bar to about its
+/// middle. User (6.2): "incline it, like it flies upwards" — was 18–34 (a flat trail,
+/// ~4 px); 55–80 (~12 px) was "good, a bit more".
+const RISE: (f32, f32) = (90.0, 120.0);
 /// The light disc: this fraction of the lobe's radius, shifted up-left by `HIGHLIGHT_SHIFT`
 /// of it.
 const HIGHLIGHT: f32 = 0.78;
@@ -46,8 +59,9 @@ struct Puff {
     /// Drift speed (px per second).
     vx: f32,
     vy: f32,
-    /// Seconds since spawned; the puff is alive while `age < LIFE`.
+    /// Seconds since spawned, and how many it lives (`LIFE` for the trail and the poof).
     age: f32,
+    life: f32,
     /// Size multiplier (faster sweeps make bigger puffs).
     size: f32,
     /// The circles making up this puff: (x offset, y offset, radius), in multiples of
@@ -55,14 +69,24 @@ struct Puff {
     lobes: [(f32, f32, f32); 3],
 }
 
-impl Puff {
-    fn alive(&self) -> bool {
-        self.age < LIFE
+impl Spent for Puff {
+    fn progress(&self) -> f32 {
+        if self.life > 0.0 {
+            self.age / self.life
+        } else {
+            1.0
+        }
     }
 
+    fn end(&mut self) {
+        self.age = self.life;
+    }
+}
+
+impl Puff {
     /// Current scale, 0..~1.15: pop in with overshoot, swell a little, shrink away.
     fn scale(&self) -> f32 {
-        let t = self.age / LIFE;
+        let t = self.progress().min(1.0);
         if t < 0.18 {
             ease_out_back(t / 0.18)
         } else if t < 0.55 {
@@ -74,19 +98,15 @@ impl Puff {
     }
 }
 
-/// Overshoots slightly past 1 before settling there: things "pop" into existence.
-fn ease_out_back(t: f32) -> f32 {
-    let c = 1.7;
-    let u = t - 1.0;
-    1.0 + (c + 1.0) * u * u * u + c * u * u
-}
-
 /// Hover trail (2.3): sweeps slower than this (logical px/s) leave no puffs...
 const TRAIL_MIN_SPEED: f32 = 220.0;
 /// ...and puffs reach full size this much faster than that.
 const TRAIL_FULL_SPEED: f32 = 900.0;
 /// One puff per this many px swept.
 const TRAIL_STEP: f32 = 15.0;
+/// At the anime effect level, a little dark-aura bolt among the puffs per this many px swept
+/// (6.3, user; anim/fx/trail.rs).
+const BOLT_STEP: f32 = 50.0;
 /// Puffs start this far behind the pointer...
 const TRAIL_BEHIND: f32 = 8.0;
 /// ...at this height in a bar (from its top): along the "floor" by the pills, where dust gets
@@ -99,8 +119,9 @@ pub const TRAIL_Y: f32 = 39.0;
 pub struct Sweep {
     /// Pointer x at the previous frame, while over the bar: how far it moved since.
     from: Option<f32>,
-    /// Distance swept since the last puff.
+    /// Distance swept since the last puff, and since the last bolt.
     dist: f32,
+    bolt_dist: f32,
 }
 
 impl Sweep {
@@ -111,12 +132,14 @@ impl Sweep {
         let from = std::mem::replace(&mut self.from, pointer);
         let (Some(from), Some(now)) = (from, pointer) else {
             self.dist = 0.0;
+            self.bolt_dist = 0.0;
             return false;
         };
         let moved = now - from;
         let speed = moved.abs() / dt.max(0.001); // logical px per second
         if speed < TRAIL_MIN_SPEED {
             self.dist = 0.0; // slow, careful moves leave no trail
+            self.bolt_dist = 0.0;
             return false;
         }
         let dir = moved.signum();
@@ -131,25 +154,37 @@ impl Sweep {
             puffs.spawn(x, y, dir, size);
             spawned = true;
         }
+        if fx::allows(Preset::Anime) {
+            self.bolt_dist += moved.abs();
+            while self.bolt_dist >= BOLT_STEP {
+                self.bolt_dist -= BOLT_STEP;
+                let x = now - dir * (self.bolt_dist + TRAIL_BEHIND + 4.0);
+                puffs.bolts.spawn(x, y, dir, size);
+                spawned = true;
+            }
+        }
         spawned
     }
 }
 
 pub struct Puffs {
-    slots: [Puff; CAPACITY],
-    /// Tiny random-number generator state (xorshift; quality doesn't matter here).
-    rng: u32,
+    pool: Pool<Puff, CAPACITY>,
+    rng: Rng,
+    /// The trail's dark-aura bolts (anime level only), drawn over the puffs.
+    bolts: TrailBolts,
 }
 
 impl Default for Puffs {
     fn default() -> Self {
         Self {
             // `LIFE` as the age = "dead": every slot starts free.
-            slots: [Puff {
+            pool: Pool::new(Puff {
                 age: LIFE,
+                life: LIFE,
                 ..Default::default()
-            }; CAPACITY],
-            rng: 0x9E37_79B9,
+            }),
+            rng: Rng::default(),
+            bolts: TrailBolts::default(),
         }
     }
 }
@@ -157,19 +192,15 @@ impl Default for Puffs {
 impl Puffs {
     /// A random number in `lo..hi`.
     fn random(&mut self, lo: f32, hi: f32) -> f32 {
-        // xorshift32: shift-and-xor scrambling, a classic 3-line generator.
-        self.rng ^= self.rng << 13;
-        self.rng ^= self.rng >> 17;
-        self.rng ^= self.rng << 5;
-        lo + (hi - lo) * (self.rng >> 8) as f32 / (1u32 << 24) as f32
+        self.rng.range(lo, hi)
     }
 
     /// Kick up a puff at (`x`, `y`). `dir` = which way the mouse is going (−1 left, +1 right);
     /// the puff drifts the other way. `size` ≈ 0.7..1.3.
     pub fn spawn(&mut self, x: f32, y: f32, dir: f32, size: f32) {
         let vx = -dir * self.random(25.0, 55.0) * size;
-        let vy = -self.random(18.0, 34.0);
-        self.spawn_moving(x, y, vx, vy, size);
+        let vy = -self.random(RISE.0, RISE.1);
+        self.spawn_moving(x, y, vx, vy, size, LIFE);
     }
 
     /// The unpin "poof" (2.5): a ring of bigger puffs bursting outwards from (`x`, `y`), the
@@ -191,20 +222,48 @@ impl Puffs {
                 // A little lift: dust rises.
                 sin * speed - 20.0,
                 size,
+                LIFE,
+            );
+        }
+    }
+
+    /// A billowing cloud (6.3's click impact): `count` puffs fanned over `angles` (degrees,
+    /// −90 = up) from (`x`, `y`), starting `start` px out, flying at `speed` px/s with `lift`
+    /// px/s extra upwards, each `size` big (× the trail's) and living `life` seconds. Every pair
+    /// is a random range. They merge into one outlined cloud like the trail's puffs.
+    #[allow(clippy::too_many_arguments)] // one call site, reading like a recipe
+    pub fn billow(
+        &mut self,
+        (x, y): (f32, f32),
+        count: u32,
+        angles: (f32, f32),
+        start: (f32, f32),
+        speed: (f32, f32),
+        size: (f32, f32),
+        life: (f32, f32),
+        lift: f32,
+    ) {
+        let step = (angles.1 - angles.0) / count.max(1) as f32;
+        for i in 0..count {
+            let deg = angles.0 + step * (i as f32 + 0.5 + self.random(-0.3, 0.3));
+            let (sin, cos) = deg.to_radians().sin_cos();
+            let out = self.random(start.0, start.1);
+            let v = self.random(speed.0, speed.1);
+            let size = self.random(size.0, size.1);
+            let life = self.random(life.0, life.1);
+            self.spawn_moving(
+                x + cos * out,
+                y + sin * out,
+                cos * v,
+                sin * v - lift,
+                size,
+                life,
             );
         }
     }
 
     /// A puff at (`x`, `y`) drifting at (`vx`, `vy`) px/s (slowed down by drag).
-    fn spawn_moving(&mut self, x: f32, y: f32, vx: f32, vy: f32, size: f32) {
-        // A free slot, or else the oldest puff (it's nearly gone anyway).
-        let i = (0..CAPACITY)
-            .find(|&i| !self.slots[i].alive())
-            .unwrap_or_else(|| {
-                (0..CAPACITY)
-                    .max_by(|&a, &b| self.slots[a].age.total_cmp(&self.slots[b].age))
-                    .unwrap_or(0)
-            });
+    fn spawn_moving(&mut self, x: f32, y: f32, vx: f32, vy: f32, size: f32, life: f32) {
         let lobes = [
             (0.0, 0.0, 1.0),
             (
@@ -218,22 +277,25 @@ impl Puffs {
                 self.random(0.5, 0.7),
             ),
         ];
-        self.slots[i] = Puff {
+        // A free slot, or else the oldest puff (it's nearly gone anyway).
+        let puff = Puff {
             x: x + self.random(-1.5, 1.5),
             y: y + self.random(-1.5, 1.5),
             vx,
             vy,
             age: 0.0,
+            life,
             size: size * self.random(0.85, 1.1),
             lobes,
         };
+        self.pool.spawn(puff);
     }
 
     /// Advance by `dt` seconds. Returns true while any puff is alive (keep drawing).
     pub fn step(&mut self, dt: f32) -> bool {
         let slow = (-DRAG * dt).exp(); // drag over this frame
         let mut any = false;
-        for p in self.slots.iter_mut().filter(|p| p.alive()) {
+        for p in self.pool.live_mut() {
             p.x += p.vx * dt;
             p.y += p.vy * dt;
             p.vx *= slow;
@@ -241,63 +303,177 @@ impl Puffs {
             p.age += dt;
             any |= p.alive();
         }
-        any
+        any | self.bolts.step(dt)
     }
 
     /// Forget every puff (effect switched off).
     pub fn clear(&mut self) {
-        for p in &mut self.slots {
-            p.age = LIFE;
-        }
+        self.pool.clear();
+        self.bolts.clear();
     }
 
-    /// Any puffs alive (still to be drawn)?
+    /// Any puffs (or trail bolts) alive (still to be drawn)?
     pub fn any(&self) -> bool {
-        self.slots.iter().any(Puff::alive)
+        self.pool.any() || self.bolts.any()
     }
 
-    /// Draw the live puffs: every outline first, then every fill on top (see module docs).
-    ///
-    /// Takes any Direct2D render target: the dock's GPU context (an `ID2D1DeviceContext` *is*
-    /// a render target — Rust converts the reference automatically) or the drag window's
-    /// software one (ghost.rs).
-    pub fn paint(&self, dc: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush) {
-        let live = || self.slots.iter().filter(|p| p.alive());
+    /// Every disc of every live puff, in drawing order: all ink outlines first, then all
+    /// shade fills, then all light discs (see module docs). `f` gets (layer 0..3 = ink /
+    /// shade / light, centre x, centre y, radius).
+    fn each_disc(&self, mut f: impl FnMut(usize, f32, f32, f32)) {
+        let live = || self.pool.live();
         // Each lobe as a circle: (centre x, centre y, radius).
         let circles = |p: &Puff| {
             let r = RADIUS * p.size * p.scale();
             p.lobes
                 .map(|(dx, dy, k)| (p.x + dx * r, p.y + dy * r, k * r))
         };
-        let ellipse = |(x, y, r): (f32, f32, f32)| D2D1_ELLIPSE {
-            point: Vector2 { X: x, Y: y },
-            radiusX: r,
-            radiusY: r,
-        };
-        unsafe {
-            brush.SetColor(&rgba(INK.0, INK.1));
-            for p in live() {
-                for c in circles(p) {
-                    // Outline grows with the puff, so tiny new puffs don't look all ink.
-                    let width = OUTLINE * p.scale().min(1.0);
-                    dc.DrawEllipse(&ellipse(c), brush, width, None);
-                }
+        // The ink outline, as a *filled* disc reaching half an outline width past the lobe: the
+        // shade fill on top covers its inner part, which leaves exactly the outline a stroke
+        // would — and a stroked ellipse is the expensive kind (6.0a).
+        for p in live() {
+            // Outline grows with the puff, so tiny new puffs don't look all ink.
+            let half = OUTLINE * p.scale().min(1.0) / 2.0;
+            for (x, y, r) in circles(p) {
+                f(0, x, y, r + half);
             }
-            brush.SetColor(&rgba(SHADE.0, SHADE.1));
-            for p in live() {
-                for c in circles(p) {
-                    dc.FillEllipse(&ellipse(c), brush);
-                }
+        }
+        for p in live() {
+            for (x, y, r) in circles(p) {
+                f(1, x, y, r);
             }
-            brush.SetColor(&rgba(LIGHT.0, LIGHT.1));
-            for p in live() {
-                for (x, y, r) in circles(p) {
-                    let shift = r * HIGHLIGHT_SHIFT;
-                    dc.FillEllipse(&ellipse((x - shift, y - shift, r * HIGHLIGHT)), brush);
-                }
+        }
+        for p in live() {
+            for (x, y, r) in circles(p) {
+                let shift = r * HIGHLIGHT_SHIFT;
+                f(2, x - shift, y - shift, r * HIGHLIGHT);
             }
         }
     }
+
+    /// Draw the live puffs as Direct2D ellipses, on any render target — used by the drag
+    /// window (ghost.rs), whose software target can't use the GPU discs of `paint_gpu`.
+    pub fn paint(&self, dc: &ID2D1RenderTarget, brush: &ID2D1SolidColorBrush) {
+        let colours = theme::dust();
+        let mut layer = usize::MAX;
+        self.each_disc(|l, x, y, r| unsafe {
+            if l != layer {
+                layer = l;
+                brush.SetColor(&rgba(colours[l], 1.0));
+            }
+            let ellipse = D2D1_ELLIPSE {
+                point: Vector2 { X: x, Y: y },
+                radiusX: r,
+                radiusY: r,
+            };
+            dc.FillEllipse(&ellipse, brush);
+        });
+    }
+
+    /// Draw the live puffs on the dock's GPU context (dock and island): each disc is a
+    /// pre-drawn disc image pasted at its size (6.0a). Up to 24 puffs × 3 lobes × 3 layers =
+    /// 216 ellipses a frame were ~40% of the dock's CPU while sweeping; pasted images cost
+    /// the CPU next to nothing (Direct2D batches them). Same colours, same order, same look.
+    pub fn paint_gpu(&self, dc: &ID2D1DeviceContext, brush: &ID2D1SolidColorBrush) {
+        if !self.any() {
+            return;
+        }
+        DISCS.with(|d| {
+            let mut discs = d.borrow_mut();
+            // Made once, and again when the theme's dust colours change.
+            let colours = theme::dust();
+            if discs.as_ref().is_none_or(|d| d.colours != colours) {
+                *discs = Discs::new(dc, colours)
+                    .inspect_err(|e| eprintln!("dust discs: {e}"))
+                    .ok();
+            }
+            let Some(discs) = &*discs else {
+                return self.paint(dc, brush); // couldn't make them: ellipses still work
+            };
+            let (mut dpi, mut _dpi_y) = (96.0, 96.0);
+            unsafe { dc.GetDpi(&mut dpi, &mut _dpi_y) };
+            let k = dpi / 96.0;
+            self.each_disc(|l, x, y, r| unsafe {
+                // The smallest disc at least this big (in screen pixels): shrinking by less
+                // than 2x keeps the edge smooth; one big disc shrunk 6x looked jagged.
+                let level = DISC_RADII
+                    .iter()
+                    .position(|&radius| radius >= r * k)
+                    .unwrap_or(DISC_RADII.len() - 1);
+                // The image is a bit bigger than its disc (room for the antialiased edge).
+                let h = r * disc_side(level) as f32 / 2.0 / DISC_RADII[level];
+                let rect = D2D_RECT_F {
+                    left: x - h,
+                    top: y - h,
+                    right: x + h,
+                    bottom: y + h,
+                };
+                dc.DrawBitmap(
+                    &discs.images[level][l],
+                    Some(&rect),
+                    1.0,
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                    None,
+                    None,
+                );
+            });
+        });
+        self.bolts.paint(dc); // over the clouds
+    }
+}
+
+/// The disc images' radii in pixels, smallest first (like a texture's mipmaps): puff discs
+/// are 2–15 px on screen, each drawn from the next bigger image.
+const DISC_RADII: [f32; 4] = [2.5, 5.0, 10.0, 20.0];
+
+/// A disc image's side in pixels: the disc plus a pixel of room for its antialiased edge.
+fn disc_side(level: usize) -> u32 {
+    (DISC_RADII[level] * 2.0).ceil() as u32 + 2
+}
+
+/// Antialiased disc images, per size and layer colour, made once on the dock's GPU context
+/// (12 images, ~7 KB in all) — per set of colours (`theme::dust`: outline, shade, light).
+struct Discs {
+    images: [[ID2D1Bitmap1; 3]; DISC_RADII.len()],
+    colours: [u32; 3],
+}
+
+impl Discs {
+    fn new(dc: &ID2D1DeviceContext, colours: [u32; 3]) -> windows::core::Result<Self> {
+        let disc = |level: usize, colour: u32| -> windows::core::Result<ID2D1Bitmap1> {
+            let side = disc_side(level);
+            // 96 DPI: one logical unit = one pixel of the image.
+            let bitmap = cache::target_bitmap(dc, (side, side), 96.0)?;
+            cache::paint_into(dc, &bitmap, |dc| unsafe {
+                let brush = dc.CreateSolidColorBrush(&rgba(colour, 1.0), None)?;
+                let c = side as f32 / 2.0;
+                let ellipse = D2D1_ELLIPSE {
+                    point: Vector2 { X: c, Y: c },
+                    radiusX: DISC_RADII[level],
+                    radiusY: DISC_RADII[level],
+                };
+                dc.FillEllipse(&ellipse, &brush);
+                Ok(())
+            })?;
+            Ok(bitmap)
+        };
+        let level = |l| -> windows::core::Result<[ID2D1Bitmap1; 3]> {
+            Ok([
+                disc(l, colours[0])?,
+                disc(l, colours[1])?,
+                disc(l, colours[2])?,
+            ])
+        };
+        Ok(Self {
+            images: [level(0)?, level(1)?, level(2)?, level(3)?],
+            colours,
+        })
+    }
+}
+
+thread_local! {
+    /// Shared by the dock's and the island's trails (they draw on the same GPU context).
+    static DISCS: RefCell<Option<Discs>> = const { RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -326,8 +502,8 @@ mod tests {
         }
         puffs.spawn(999.0, 0.0, 1.0, 1.0);
         // Slot 0 (the oldest) now holds the new puff.
-        assert_eq!(puffs.slots[0].age, 0.0);
-        assert!((puffs.slots[0].x - 999.0).abs() < 2.0);
+        assert_eq!(puffs.pool.slot(0).age, 0.0);
+        assert!((puffs.pool.slot(0).x - 999.0).abs() < 2.0);
     }
 
     #[test]
@@ -335,13 +511,23 @@ mod tests {
         let mut puffs = Puffs::default();
         puffs.spawn(100.0, 40.0, 1.0, 1.0); // mouse going right
         puffs.step(0.1);
-        assert!(puffs.slots[0].x < 100.0, "drifts left (behind)");
-        assert!(puffs.slots[0].y < 40.0, "drifts up");
+        assert!(puffs.pool.slot(0).x < 100.0, "drifts left (behind)");
+        assert!(puffs.pool.slot(0).y < 40.0, "drifts up");
+        // Over its life it rises clearly, more than it falls behind: the trail slopes up (6.2).
+        for _ in 0..20 {
+            puffs.step(0.02);
+        }
+        let p = *puffs.pool.slot(0);
+        assert!(40.0 - p.y > 8.0, "rose {}", 40.0 - p.y);
+        assert!(40.0 - p.y > 100.0 - p.x, "rises more than it trails");
     }
 
     #[test]
     fn scale_pops_in_and_shrinks_to_nothing() {
-        let mut p = Puff::default();
+        let mut p = Puff {
+            life: LIFE,
+            ..Default::default()
+        };
         assert!(p.scale().abs() < 1e-6);
         p.age = LIFE * 0.12;
         assert!(p.scale() > 1.0, "overshoot while popping in");
@@ -354,12 +540,31 @@ mod tests {
         let mut puffs = Puffs::default();
         puffs.burst(100.0, 100.0);
         puffs.step(0.15);
-        let live: Vec<&Puff> = puffs.slots.iter().filter(|p| p.alive()).collect();
+        let live: Vec<&Puff> = puffs.pool.live().collect();
         assert_eq!(live.len(), 9);
         // Some left, some right, some above, some below the centre.
         assert!(live.iter().any(|p| p.x < 90.0) && live.iter().any(|p| p.x > 110.0));
         assert!(live.iter().any(|p| p.y < 90.0) && live.iter().any(|p| p.y > 105.0));
         while puffs.step(1.0 / 60.0) {}
         assert!(!puffs.any());
+    }
+
+    #[test]
+    fn discs_come_ink_then_shade_then_light() {
+        let mut puffs = Puffs::default();
+        puffs.spawn(100.0, 40.0, 1.0, 1.0);
+        puffs.spawn(140.0, 40.0, 1.0, 1.0);
+        puffs.step(0.1); // grown in
+        let mut discs = Vec::new();
+        puffs.each_disc(|layer, x, y, r| discs.push((layer, x, y, r)));
+        // 2 puffs x 3 lobes, per layer, layers in order (so fills cover inner outlines).
+        assert_eq!(discs.len(), 18);
+        let layers: Vec<usize> = discs.iter().map(|d| d.0).collect();
+        assert!(layers.is_sorted(), "{layers:?}");
+        // The ink disc reaches past its lobe's shade disc by half an outline: that ring is
+        // the outline left showing.
+        let (ink, shade) = (discs[0], discs[6]);
+        assert_eq!((ink.1, ink.2), (shade.1, shade.2));
+        assert!(ink.3 > shade.3 && ink.3 - shade.3 <= OUTLINE / 2.0 + 1e-4);
     }
 }

@@ -27,7 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, DestroyIcon, HICON, ICONINFO, SM_CXSMICON, WM_APP, WM_CONTEXTMENU,
 };
 
-use crate::ui::dock::{PILL_FOCUSED, SPARKLE_PINCH};
+use crate::ui::dock::SPARKLE_PINCH;
 
 /// The message Windows sends our window when something happens on the icon.
 pub const CALLBACK_MSG: u32 = WM_APP + 8;
@@ -37,6 +37,9 @@ const ID: u32 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 /// The small twinkle: white on the dark flyout, deep blue on the light one (white would vanish).
+/// The big sparkle: the default theme's accent. The tray icon is Kiradock's logo, so it
+/// doesn't follow the theme (6.1).
+const ACCENT: u32 = 0x8AB4FF;
 const TWINKLE_DARK: u32 = 0xFFFFFF;
 const TWINKLE_LIGHT: u32 = 0x2F55B8;
 
@@ -244,7 +247,7 @@ fn sparkle_pixels(size: usize, dark: bool) -> Vec<u32> {
     let twinkle = if dark { TWINKLE_DARK } else { TWINKLE_LIGHT };
     // (scale, centre x, centre y, colour) — the same placement as the dock's `draw_sparkle` (ui/dock/paint.rs).
     let shapes = [
-        (r * 0.86, r - r * 0.12, r + r * 0.12, PILL_FOCUSED.0),
+        (r * 0.86, r - r * 0.12, r + r * 0.12, ACCENT),
         (r * 0.34, r + r * 0.6, r - r * 0.6, twinkle),
     ];
     let channel = |rgb: u32, shift: u32| ((rgb >> shift) & 0xFF) as f32 / 255.0;
@@ -293,7 +296,7 @@ mod tests {
         let px = sparkle_pixels(size, true);
         assert_eq!(px.len(), size * size);
         // Big sparkle's centre: (10 − 1.2, 10 + 1.2) → pixel (8, 11).
-        assert_eq!(at(&px, size, 8, 11), 0xFF00_0000 | PILL_FOCUSED.0);
+        assert_eq!(at(&px, size, 8, 11), 0xFF00_0000 | ACCENT);
         for (x, y) in [(0, 0), (19, 19), (0, 19)] {
             assert_eq!(at(&px, size, x, y) >> 24, 0, "corner ({x}, {y}) not clear");
         }

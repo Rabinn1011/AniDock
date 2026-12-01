@@ -9,10 +9,11 @@
 //!  - `Tween`: goes from A to B in a fixed time along an easing curve — good for fades and
 //!    effects with a known length.
 
+pub mod dust;
+pub mod fx;
+
 /// Largest step the spring integrator takes. Bigger frames are split into steps this small:
 /// springs integrated in large steps can gain energy and explode.
-pub mod dust;
-
 const MAX_STEP: f32 = 1.0 / 240.0;
 
 #[derive(Clone, Copy, Debug)]
@@ -60,6 +61,12 @@ impl Spring {
         self.target = target;
     }
 
+    /// Change how it pulls from here on (same meaning as in `new`), keeping value and speed.
+    pub fn retune(&mut self, stiffness: f32, damping_ratio: f32) {
+        self.stiffness = stiffness;
+        self.damping = 2.0 * damping_ratio * stiffness.sqrt();
+    }
+
     /// Jump straight to `value`, at rest (no animation).
     pub fn snap(&mut self, value: f32) {
         self.value = value;
@@ -104,12 +111,116 @@ impl Spring {
     }
 }
 
+/// Squash & stretch (6.4, PROJECT_SCOPE §8): while the button is held the thing squashes
+/// down (shorter, wider); let go and it springs back, overshooting into a stretch (taller,
+/// narrower) and wobbling once or twice before it rests. Theme-neutral motion, at the
+/// *subtle* effect level and up.
+///
+/// The amount is 0 at rest, 1 fully squashed, below 0 stretched. Pressing is quick and firm
+/// (no overshoot: it doesn't squash past "flat"); letting go is the bouncy part.
+#[derive(Clone, Copy, Debug)]
+pub struct Squash {
+    spring: Spring,
+    held: bool,
+}
+
+/// Fully squashed: 0.8× as tall, 1.12× as wide (Scope §8's effect map).
+const SQUASH_TALL: f32 = 0.2;
+const SQUASH_WIDE: f32 = 0.12;
+/// Pressing: critically damped, there in ~0.1 s.
+const PRESS_STIFFNESS: f32 = 1200.0;
+/// Letting go: overshoots ~30% of the squash into a stretch, a second smaller wobble, at
+/// rest after ~0.5 s.
+const RELEASE_STIFFNESS: f32 = 500.0;
+const RELEASE_DAMPING: f32 = 0.32;
+/// A click shorter than the squash (a touchpad tap: button down and up within milliseconds)
+/// still squashes this far before springing back, so every click is seen.
+const MIN_SQUASH: f32 = 0.6;
+
+impl Default for Squash {
+    fn default() -> Self {
+        Self {
+            spring: Spring::new(0.0, RELEASE_STIFFNESS, RELEASE_DAMPING, 0.002),
+            held: false,
+        }
+    }
+}
+
+impl Squash {
+    pub fn press(&mut self) {
+        self.held = true;
+        self.spring.retune(PRESS_STIFFNESS, 1.0);
+        self.spring.set_target(1.0);
+    }
+
+    /// Let go (nothing happens if it wasn't pressed).
+    pub fn release(&mut self) {
+        self.held = false;
+        if self.spring.value() >= MIN_SQUASH {
+            self.spring_back();
+        }
+        // Else `step` springs it back once it got that far.
+    }
+
+    /// A landing (6.5: a drop, the end of a launch bounce, a window opening): a quick squash
+    /// and the spring back — a tap, with nobody tapping.
+    pub fn land(&mut self) {
+        self.press();
+        self.release();
+    }
+
+    fn spring_back(&mut self) {
+        if self.spring.target() > 0.0 {
+            self.spring.retune(RELEASE_STIFFNESS, RELEASE_DAMPING);
+            self.spring.set_target(0.0);
+        }
+    }
+
+    /// Advance by `dt` seconds. Returns true while it still moves.
+    pub fn step(&mut self, dt: f32) -> bool {
+        let moving = self.spring.step(dt);
+        if !self.held && self.spring.value() >= MIN_SQUASH.min(self.spring.target()) {
+            self.spring_back();
+        }
+        moving || self.spring.is_moving()
+    }
+
+    pub fn is_moving(&self) -> bool {
+        self.held || self.spring.is_moving()
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.held
+    }
+
+    /// 0 at rest, 1 squashed, below 0 stretched.
+    pub fn amount(&self) -> f32 {
+        self.spring.value()
+    }
+
+    /// Width and height multipliers right now (1, 1 at rest).
+    pub fn scale(&self) -> (f32, f32) {
+        let v = self.spring.value();
+        (1.0 + SQUASH_WIDE * v, 1.0 - SQUASH_TALL * v)
+    }
+
+    /// The tallest it gets on the way back (a height multiplier): for the window region.
+    pub const MAX_STRETCH: f32 = 1.0 + SQUASH_TALL * 0.35;
+}
+
 /// An easing curve: maps progress 0..1 to eased progress 0..1.
 pub type Easing = fn(f32) -> f32;
 
 /// Starts fast, slows down at the end — the usual choice for things appearing.
 pub fn ease_out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
+}
+
+/// Overshoots slightly past 1 before settling there: things "pop" into existence.
+pub fn ease_out_back(t: f32) -> f32 {
+    let c = 1.7;
+    let u = t - 1.0;
+    1.0 + (c + 1.0) * u * u * u + c * u * u
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -200,6 +311,42 @@ mod tests {
         s.set_target(50.0);
         s.step(2.0);
         assert!(s.value().is_finite() && (s.value() - 50.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_press_squashes_and_the_release_stretches_then_rests() {
+        let mut s = Squash::default();
+        s.press();
+        for _ in 0..12 {
+            s.step(1.0 / 60.0);
+        }
+        let (w, h) = s.scale();
+        assert!(h < 0.82 && w > 1.1, "squashed: {w} × {h}");
+        assert!(s.amount() <= 1.0 + 1e-3, "no squashing past flat");
+        s.release();
+        let (mut tallest, mut frames) = (1.0f32, 0);
+        while s.step(1.0 / 60.0) {
+            tallest = tallest.max(s.scale().1);
+            frames += 1;
+            assert!(frames < 60, "never rested");
+        }
+        assert!(tallest > 1.04, "overshoots into a stretch: {tallest}");
+        assert!(tallest <= Squash::MAX_STRETCH, "{tallest}");
+        assert_eq!(s.scale(), (1.0, 1.0));
+    }
+
+    #[test]
+    fn a_tap_still_squashes() {
+        // Button down and up before a frame was drawn (a touchpad tap).
+        let mut s = Squash::default();
+        s.press();
+        s.release();
+        let mut deepest = 0.0f32;
+        while s.step(1.0 / 60.0) {
+            deepest = deepest.max(s.amount());
+        }
+        assert!(deepest >= MIN_SQUASH, "{deepest}");
+        assert_eq!(s.amount(), 0.0);
     }
 
     #[test]

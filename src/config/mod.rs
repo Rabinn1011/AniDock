@@ -44,6 +44,11 @@ pub struct Section {
     /// Folded into one tile (4.3): a mini grid of its icons; click it to open the section.
     #[serde(default, skip_serializing_if = "is_false")]
     pub collapsed: bool,
+    /// The left island (6.7b): this section sits on its own at the screen's left edge, apart
+    /// from the dock. There's at most one; the dock keeps it last in its list. Saved only
+    /// while something is in it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub left: bool,
     /// What it holds, in order: `[[section.item]]` tables. (An empty section writes nothing,
     /// not an `item = []` line.)
     #[serde(default, rename = "item", skip_serializing_if = "Vec::is_empty")]
@@ -56,8 +61,17 @@ impl Section {
         Self {
             name: "Apps".into(),
             running: true,
-            collapsed: false,
             items: pins.into_iter().map(Item::App).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// The left island's section, empty (6.7b).
+    pub fn left_island() -> Self {
+        Self {
+            name: "Left".into(),
+            left: true,
+            ..Default::default()
         }
     }
 
@@ -193,6 +207,12 @@ pub struct DockSettings {
     /// How the bar is filled (3.7): acrylic / mica / tinted / clear / opaque.
     #[serde(default)]
     pub look: crate::render::look::Look,
+    /// The theme (6.1): a built-in one or a file in the themes folder, by name.
+    #[serde(default = "default_theme")]
+    pub theme: String,
+    /// Effect level (6.3): none / subtle / anime / manga. Left out = the theme's preset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effects: Option<crate::theme::Preset>,
     /// Looks per state (3.7b), `[dock.look_when]`: a state left out keeps `look`.
     #[serde(default)]
     pub look_when: crate::render::look::Overrides,
@@ -207,6 +227,10 @@ fn yes() -> bool {
     true
 }
 
+fn default_theme() -> String {
+    "default".into()
+}
+
 // `Default` written out by hand (instead of `#[derive(Default)]`, which would give 0.0) so
 // "no [dock] section" and "empty [dock] section" both mean the same defaults.
 impl Default for DockSettings {
@@ -215,6 +239,8 @@ impl Default for DockSettings {
             magnification: default_magnification(),
             hover_trail: yes(),
             look: Default::default(),
+            theme: default_theme(),
+            effects: None,
             look_when: Default::default(),
         }
     }
@@ -272,6 +298,11 @@ const HEADER: &str = "\
 #        hover_trail = dust clouds behind the mouse when sweeping across the dock (true/false).
 #        look = 'acrylic' (blur behind), 'mica' (blurred wallpaper), 'tinted', 'clear' or
 #        'opaque' — also in the Kiradock menu → Appearance.
+#        theme = 'default' or the name of a file in the themes folder next to this file
+#        (colours, roundness, font, effects; see themes\\example.toml) — also in the
+#        Kiradock menu → Theme.
+#        effects = 'none', 'subtle' (dust trail, poof), 'anime' (plus the anime effects) or
+#        'manga' (plus sound-effect lettering); left out = the theme's choice — also in the Kiradock menu → Effects.
 # [dock.look_when] a different look while: window_open, maximized, start_search, task_view,
 #        energy_saver (e.g. maximized = 'opaque'). Left out = same as `look`.
 #
@@ -401,12 +432,24 @@ fn with_sections(mut config: Config) -> Config {
 /// be halfway through fixing. (Comments the user added are lost: the file is rewritten from
 /// the parsed values.)
 pub fn save_sections(sections: &[Section]) {
-    modify(|config| config.sections = sections.to_vec());
+    // An empty left island (6.7b) isn't written: the dock makes one up when it needs it.
+    let keep = |s: &&Section| !(s.left && s.items.is_empty());
+    modify(|config| config.sections = sections.iter().filter(keep).cloned().collect());
 }
 
 /// Save the dock's look (picked in the Kiradock menu).
 pub fn save_look(look: crate::render::look::Look) {
     modify(|config| config.dock.look = look);
+}
+
+/// Save the theme (picked in the Kiradock menu).
+pub fn save_theme(name: &str) {
+    modify(|config| config.dock.theme = name.to_owned());
+}
+
+/// Save the effect level (`None` = the theme's; picked in the Kiradock menu).
+pub fn save_effects(effects: Option<crate::theme::Preset>) {
+    modify(|config| config.dock.effects = effects);
 }
 
 /// Save the per-state looks.

@@ -43,6 +43,9 @@ impl Dock {
         if g.pulse.is_none() {
             g.pulse = Some(0.0);
         }
+        // "!" over it (6.7, anime level): once per flashing spell, like the pulse.
+        let anchor = super::effects::anchor_of(&g.app_id);
+        self.fx_events.push((anchor, DockFx::Attention));
         self.attention.push(hwnd);
         self.set_targets();
         true
