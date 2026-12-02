@@ -356,6 +356,7 @@ pub(super) extern "system" fn wndproc(
             }
             WM_LBUTTONDOWN => {
                 preview::hide(); // a click on the dock closes the preview, as on the taskbar
+                crate::ui::switcher::close(); // and the app switcher (8.0f)
                 // The click that just closed this icon's menu (see `show_menu`): not a click.
                 if SWALLOW_PRESS
                     .take()
@@ -640,6 +641,7 @@ pub(super) extern "system" fn wndproc(
             // On the Start button: Windows' own Win+X menu (Power User menu), as on the taskbar.
             WM_RBUTTONUP => {
                 preview::hide();
+                crate::ui::switcher::close();
                 if on_start(hwnd, lparam) {
                     winops::press_keys(&[VK_LWIN, VK_X]);
                 } else if !DRAGGING.get() {

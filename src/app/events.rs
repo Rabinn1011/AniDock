@@ -203,6 +203,7 @@ pub(super) fn check_fullscreen(hwnd: HWND) {
     top_fullscreen(now); // the top bar steps aside too (8.0a)
     if now {
         preview::hide();
+        crate::ui::switcher::close();
     }
     unsafe {
         if now {

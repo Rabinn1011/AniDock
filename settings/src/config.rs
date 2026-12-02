@@ -104,8 +104,12 @@ impl Dock {
                 .unwrap_or("hide")
                 .to_owned(),
             top_bar: get("top_bar").and_then(|v| v.as_bool()).unwrap_or(false),
-            top_bar_trail: get("top_bar_trail").and_then(|v| v.as_bool()).unwrap_or(false),
-            top_bar_effects: get("top_bar_effects").and_then(|v| v.as_bool()).unwrap_or(false),
+            top_bar_trail: get("top_bar_trail")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            top_bar_effects: get("top_bar_effects")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             top_bar_clock: get("top_bar_clock")
                 .and_then(|v| v.as_str())
                 .filter(|c| CLOCK.contains(c))

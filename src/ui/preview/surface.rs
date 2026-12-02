@@ -4,7 +4,7 @@
 use super::*;
 
 impl Surface {
-    pub(super) fn new(width: i32, height: i32, dpi: u32) -> Result<Self> {
+    pub(crate) fn new(width: i32, height: i32, dpi: u32) -> Result<Self> {
         unsafe {
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {

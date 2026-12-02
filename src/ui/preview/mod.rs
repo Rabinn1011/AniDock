@@ -32,6 +32,10 @@ mod tests;
 use layout::*;
 use paint::*;
 
+// Shared with the app switcher (8.0f), which is built the same way.
+pub(crate) use layout::{monitor_span, source_size, visible_part};
+pub(crate) use paint::font;
+
 use std::cell::RefCell;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
@@ -268,15 +272,16 @@ struct Popup {
     tracking: bool,
 }
 
-/// The bitmap we draw into and hand to Windows (see ghost.rs for the technique).
-struct Surface {
-    dc: HDC,
+/// The bitmap we draw into and hand to Windows (see ghost.rs for the technique). The app
+/// switcher (8.0f) draws on one too.
+pub(crate) struct Surface {
+    pub(crate) dc: HDC,
     dib: HBITMAP,
     old: HGDIOBJ,
-    target: ID2D1DCRenderTarget,
-    brush: ID2D1SolidColorBrush,
+    pub(crate) target: ID2D1DCRenderTarget,
+    pub(crate) brush: ID2D1SolidColorBrush,
     icon: Option<ID2D1Bitmap>,
     /// Physical px.
-    width: i32,
-    height: i32,
+    pub(crate) width: i32,
+    pub(crate) height: i32,
 }

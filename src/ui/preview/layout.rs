@@ -58,7 +58,7 @@ pub(super) fn layout(
 /// showed as extra padding around the picture (user, 3.8). The visible frame is what
 /// `DWMWA_EXTENDED_FRAME_BOUNDS` reports. Minimized windows: their rects say nothing useful,
 /// so all of it.
-pub(super) fn visible_part(hwnd: HWND, thumb: isize) -> Option<RECT> {
+pub(crate) fn visible_part(hwnd: HWND, thumb: isize) -> Option<RECT> {
     unsafe {
         if thumb == 0 || IsIconic(hwnd).as_bool() {
             return None;
@@ -89,7 +89,7 @@ pub(super) fn crop(window: &RECT, frame: &RECT) -> Option<RECT> {
 }
 
 /// The window's size as DWM sees it (None: no picture).
-pub(super) fn source_size(thumb: isize) -> Option<(f32, f32)> {
+pub(crate) fn source_size(thumb: isize) -> Option<(f32, f32)> {
     if thumb == 0 {
         return None;
     }
@@ -107,7 +107,7 @@ pub(super) fn unregister(cards: &mut [Card]) {
 }
 
 /// Left and right edge of the monitor at this point (physical px).
-pub(super) fn monitor_span(x: i32, y: i32) -> (i32, i32) {
+pub(crate) fn monitor_span(x: i32, y: i32) -> (i32, i32) {
     unsafe {
         let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO {

@@ -232,8 +232,9 @@ Repo stays **private** until this milestone is done.
   - ✅ 8.0d Settings: a Top bar group on General (switch, clock place, trail, click effects), Top bar look on Theme,
     a Top bar card on Sections (add / remove / drag, widgets to and from sections; ones without room marked) (user)
   - ✅ 8.0e Budget check of the whole bar (polish left for later: user found no obvious issues in daily use)
-  - ☐ 8.0f App switcher (user, 2026-12-02): click the app name → the running apps, click one to switch to it;
-    exists only while open. A list (icon + name) or cards with live previews — decide with clickable mockups
+  - ✅ 8.0f App switcher (user, 2026-12-02): click the app name → the running apps, click one to switch to it;
+    exists only while open. User picked "C" from clickable mockups (list / cards / list + preview): a list with
+    each app's windows under it and a live picture of the row under the mouse
 - ☐ 8.1 Multi-monitor: dock per monitor or primary only (setting)
 - ☐ 8.2 Mixed-DPI and resolution-change handling
 - ☐ 8.3 Top-edge position support
@@ -1241,3 +1242,13 @@ Repo stays **private** until this milestone is done.
   0.064% / 19.5 MB / 32 threads / GPU 0.05% ✅. Hover sweeps along the bar (one pass a second, 3 × 8 s) 1.70–1.78%
   (< 3% ✅); 4 clicks on the clock with effects peak 23.0 MB ✅. Settings with the 8.0d additions, per page: General
   53 / Sections 59 / Pin apps 67 / Theme 54 MB (Phase 7: 52 / 58 / 66 / 55 — noise), nothing left after closing.
+- 2026-12-02 — 8.0f done (`ui/switcher/`): the app switcher, the user's pick "C" from three clickable mockups (A list,
+  B cards with live previews, C list + a preview of the hovered row). Click the top bar's app name (now a button: a
+  plate + ⌄ under the mouse or while open) → apps in Windows' stacking order (read on open — close to most recently
+  used, nothing tracked while closed), each app's windows listed under it when it has several (they collapse to "3
+  windows" if the list wouldn't fit the screen), the window in front marked with an accent bar. The row under the
+  mouse / the keys gets ONE DWM thumbnail on the right (minimized: its icon + "Minimized"). Click / Enter switches
+  (restores minimized), Esc goes back, ↑↓ Tab Home End move; it takes the focus while open and closes when it loses
+  it, on a click on the bar or dock, a fullscreen app, or the name again. Built like the previews: layered window
+  drawn on the CPU (`preview::Surface` shared), bitmap freed on close. Idle unchanged (release, user's config:
+  0.054% CPU / 19.3 MB vs 8.0e's 0.064% / 19.5 MB); exe 2.0 MB. 231 tests.

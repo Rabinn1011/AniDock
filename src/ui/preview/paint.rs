@@ -232,7 +232,7 @@ pub(super) fn close_rect(card: &D2D_RECT_F) -> D2D_RECT_F {
     }
 }
 
-pub(super) fn font(dwrite: &IDWriteFactory, size: f32) -> Result<IDWriteTextFormat> {
+pub(crate) fn font(dwrite: &IDWriteFactory, size: f32) -> Result<IDWriteTextFormat> {
     unsafe {
         let font = dwrite.CreateTextFormat(
             w!("Segoe UI"),

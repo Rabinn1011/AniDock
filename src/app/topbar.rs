@@ -50,6 +50,9 @@ thread_local! {
     static APP_NAME: RefCell<crate::ui::appname::AppName> = RefCell::new(Default::default());
     /// Dark content in the bar: its wallpaper band is light (its own decision, not the dock's).
     static TOP_DARK: Cell<bool> = const { Cell::new(false) };
+    /// The app name is under the mouse / was pressed (8.0f: it opens the app switcher).
+    static NAME_HOT: Cell<bool> = const { Cell::new(false) };
+    static PRESSED_NAME: Cell<bool> = const { Cell::new(false) };
     /// The bar's widgets (8.0c), left of the status items.
     static BAR_WIDGETS: RefCell<crate::ui::barwidgets::BarWidgets> = RefCell::new(Default::default());
     /// The bar's widget under the mouse when the left button went down (a click counts only if
@@ -209,6 +212,126 @@ fn bar_form() -> status::Form {
     }
 }
 
+/// The app name on its plate: under the mouse, or its switcher open (8.0f).
+fn name_lit() -> bool {
+    NAME_HOT.get() || crate::ui::switcher::is_open()
+}
+
+/// Is (x, y) (logical px in the bar) on the app name?
+fn on_name(x: f32, y: f32) -> bool {
+    APP_NAME.with(|a| a.try_borrow().is_ok_and(|a| a.hit(x, y, HEIGHT)))
+}
+
+/// A click on the app name: open the app switcher under it (8.0f), or close it.
+fn toggle_switcher(bar: HWND) {
+    use crate::ui::switcher;
+    if switcher::is_open() {
+        switcher::close();
+        return;
+    }
+    if switcher::just_closed() {
+        return; // this very click took its focus and closed it
+    }
+    let Some((entries, current)) = switcher_entries() else {
+        return;
+    };
+    if cfg!(debug_assertions) {
+        let windows: usize = entries.iter().map(|e| e.windows.len()).sum();
+        eprintln!(
+            "{} switcher: {} apps, {windows} windows",
+            log_time(),
+            entries.len()
+        );
+    }
+    let mut r = RECT::default();
+    unsafe {
+        let _ = GetWindowRect(bar, &mut r);
+        let dpi = GetDpiForWindow(bar);
+        let k = dpi as f32 / 96.0;
+        switcher::open(switcher::Request {
+            entries,
+            current,
+            // Under the name, a little gap below the strip.
+            left: r.left + (2.0 * k) as i32,
+            top: r.top + ((HEIGHT + 4.0) * k) as i32,
+            dpi,
+        });
+    }
+    request_top_frame();
+}
+
+/// The running apps for the switcher, most recently used first, each with its windows: the
+/// dock's windows in Windows' stacking order (the window used last is on top — close to
+/// "most recently used", with no history to keep), grouped by app. And the window in front.
+fn switcher_entries() -> Option<(Vec<crate::ui::switcher::Entry>, Option<HWND>)> {
+    use crate::ui::switcher::{Entry, Window};
+    let order = stacking_order();
+    TRACKER.with(|t| {
+        let t = t.try_borrow().ok()?;
+        let tracker = t.as_ref()?;
+        let mut wins: Vec<&tracker::AppWindow> = tracker.windows.iter().collect();
+        wins.sort_by_key(|w| {
+            order
+                .get(&(w.hwnd.0 as isize))
+                .copied()
+                .unwrap_or(usize::MAX)
+        });
+        let mut apps: Vec<(&str, Entry)> = Vec::new();
+        DOCK.with(|d| {
+            let d = d.try_borrow().ok();
+            for w in wins {
+                let minimized = unsafe { IsIconic(w.hwnd).as_bool() };
+                let i = match apps.iter().position(|(id, _)| *id == w.app_id) {
+                    Some(i) => i,
+                    None => {
+                        let pinned = d.as_ref().and_then(|d| d.pinned_name(w));
+                        let name = pinned
+                            .unwrap_or_else(|| crate::apps::names::of(&w.app_id, &w.exe_path));
+                        let pixels = d.as_ref().and_then(|d| d.pixels_of(w.hwnd));
+                        apps.push((
+                            &w.app_id,
+                            Entry {
+                                name,
+                                pixels,
+                                windows: Vec::new(),
+                            },
+                        ));
+                        apps.len() - 1
+                    }
+                };
+                let title = if w.title.is_empty() {
+                    apps[i].1.name.clone()
+                } else {
+                    w.title.clone()
+                };
+                apps[i].1.windows.push(Window {
+                    hwnd: w.hwnd,
+                    title,
+                    minimized,
+                });
+            }
+        });
+        let entries = apps.into_iter().map(|(_, e)| e).collect();
+        Some((entries, tracker.foreground))
+    })
+}
+
+/// Every top-level window's place in Windows' stacking order (0 = on top), read now.
+fn stacking_order() -> std::collections::HashMap<isize, usize> {
+    let mut order = std::collections::HashMap::new();
+    unsafe {
+        let mut next = GetTopWindow(None);
+        while let Ok(h) = next {
+            if h.is_invalid() || order.len() > 20_000 {
+                break;
+            }
+            order.insert(h.0 as isize, order.len());
+            next = GetWindow(h, GW_HWNDNEXT);
+        }
+    }
+    order
+}
+
 /// The window in front changed (or may have): show its app's name at the left end — the pin's
 /// name if it's pinned (as on the dock), else Windows' (apps/names.rs). The desktop in front:
 /// "Desktop". Anything else we don't track (a menu, a dialog of the shell): the name stays.
@@ -365,6 +488,7 @@ fn create() -> Result<()> {
             })
         });
         ON_TOP.set(true);
+        crate::ui::switcher::set_on_close(request_top_frame); // the name drops its plate
         STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_form(bar_form())).ok());
         update_app_name();
         if !FULLSCREEN.get() {
@@ -387,6 +511,7 @@ fn create() -> Result<()> {
 
 /// Give the edge back, close the window, put the status items back in the island.
 fn remove() {
+    crate::ui::switcher::close();
     let bar = TOP.with(|t| t.borrow_mut().take());
     ON_TOP.set(false);
     TOP_LOOK.set(None);
@@ -675,8 +800,9 @@ fn draw_top() {
             let brush = dc.CreateSolidColorBrush(&ink, None)?;
             crate::render::surface::paint_strip(dc, &brush, strip, style);
             APP_NAME.with(|a| {
-                a.try_borrow_mut()
-                    .map_or(Ok(()), |mut a| a.paint(dc, &brush, HEIGHT / 2.0, name_room))
+                a.try_borrow_mut().map_or(Ok(()), |mut a| {
+                    a.paint(dc, &brush, HEIGHT / 2.0, name_room, name_lit())
+                })
             })?;
             STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))?;
             BAR_WIDGETS.with(|b| {
@@ -901,6 +1027,11 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 });
                 let label = label.or_else(|| widget.map(|i| format!("{WIDGET_KEY}{i}")));
                 set_pointer_or(None, label.as_deref());
+                // The app name: a plate under the mouse, it's a button (8.0f).
+                let hot = on_name(x, y);
+                if NAME_HOT.replace(hot) != hot {
+                    request_top_frame();
+                }
                 LRESULT(0)
             }
             WM_MOUSELEAVE => {
@@ -917,12 +1048,21 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 if PRESSED_STATUS.get().is_none() {
                     release_squash();
                 }
+                if NAME_HOT.replace(false) {
+                    request_top_frame();
+                }
                 set_pointer_or(None, None);
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
                 preview::hide();
                 let (x, y) = top_point(hwnd, lparam);
+                // The app name opens / closes the switcher on release; anything else closes it.
+                let name = on_name(x, y);
+                PRESSED_NAME.set(name);
+                if !name {
+                    crate::ui::switcher::close();
+                }
                 let widget = top_widget(x, y).map(|(i, _)| i);
                 PRESSED_WIDGET.set(widget);
                 if widget.is_some() {
@@ -940,6 +1080,13 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
             WM_LBUTTONUP => {
                 release_squash();
+                if PRESSED_NAME.take() {
+                    let (x, y) = top_point(hwnd, lparam);
+                    if on_name(x, y) && mouse_over(hwnd) {
+                        toggle_switcher(hwnd);
+                    }
+                    return LRESULT(0);
+                }
                 // A widget dragged to a new place: drop it there (and save the order).
                 if BAR_WIDGETS.with(|b| b.try_borrow().is_ok_and(|b| b.dragging())) {
                     PRESSED_WIDGET.set(None);
@@ -1028,6 +1175,7 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             // Right-click on the bar: Add widget / Remove (8.0c), and the Kiradock menu.
             WM_RBUTTONUP => {
                 preview::hide();
+                crate::ui::switcher::close();
                 let (x, y) = top_point(hwnd, lparam);
                 let on = top_widget(x, y).map(|(i, _)| i);
                 let mut at = POINT::default();

@@ -82,7 +82,10 @@ pub fn apply(layout: &str) -> Result<String, String> {
     let before_top = top_item(&doc).cloned();
     // `insert` on an existing key keeps its place in the file.
     doc.insert("section", Item::ArrayOfTables(new));
-    set_top(&mut doc, (!top.is_empty()).then_some(Item::ArrayOfTables(top)));
+    set_top(
+        &mut doc,
+        (!top.is_empty()).then_some(Item::ArrayOfTables(top)),
+    );
     config::write(&doc)?;
     UNDO.with(|u| *u.borrow_mut() = Some((before, before_top, rev(&doc))));
     Ok(model_of(&doc))
@@ -171,7 +174,9 @@ fn set_top(doc: &mut DocumentMut, items: Option<Item>) {
         doc["top_bar"]["item"] = items;
         return;
     }
-    let bar = doc["top_bar"].as_table_mut().expect("a table (checked above)");
+    let bar = doc["top_bar"]
+        .as_table_mut()
+        .expect("a table (checked above)");
     match items {
         Some(items) => bar["item"] = items,
         None => {
@@ -321,7 +326,11 @@ fn build(doc: &DocumentMut, want: &DocumentMut) -> Result<(ArrayOfTables, ArrayO
     for s in layout.iter() {
         let is_left = flag(s, "left");
         let mut t = match s.get("from").and_then(|v| v.as_integer()) {
-            Some(i) => old.sections.get(i as usize).map(|t| (*t).clone()).ok_or(GONE)?,
+            Some(i) => old
+                .sections
+                .get(i as usize)
+                .map(|t| (*t).clone())
+                .ok_or(GONE)?,
             None => Table::new(),
         };
         t.remove("item");
@@ -512,7 +521,10 @@ drive = "D"
         let mut doc2 = doc.clone();
         let (new, top) = build(&doc, &want)?;
         doc2.insert("section", Item::ArrayOfTables(new));
-        set_top(&mut doc2, (!top.is_empty()).then_some(Item::ArrayOfTables(top)));
+        set_top(
+            &mut doc2,
+            (!top.is_empty()).then_some(Item::ArrayOfTables(top)),
+        );
         Ok(doc2.to_string())
     }
 
@@ -564,19 +576,30 @@ drive = "D"
             items = [{ from = [0, 0] }]
         "#);
         assert!(firefox_up.is_err());
-        let file = format!("{FILE}
+        let file = format!(
+            "{FILE}
 [[top_bar.item]]
 kind = \"widget\"
 widget = \"mic\"
-");
-        let out = run_on(&file, "[[s]]
+"
+        );
+        let out = run_on(
+            &file,
+            "[[s]]
 from = 0
 name = \"Apps\"
 items = []
-").unwrap();
-        assert!(out.contains("[[top_bar.item]]
+",
+        )
+        .unwrap();
+        assert!(
+            out.contains(
+                "[[top_bar.item]]
 kind = \"widget\"
-widget = \"mic\""), "{out}");
+widget = \"mic\""
+            ),
+            "{out}"
+        );
     }
 
     #[test]
