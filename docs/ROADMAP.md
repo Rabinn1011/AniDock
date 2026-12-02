@@ -1252,3 +1252,8 @@ Repo stays **private** until this milestone is done.
   it, on a click on the bar or dock, a fullscreen app, or the name again. Built like the previews: layered window
   drawn on the CPU (`preview::Surface` shared), bitmap freed on close. Idle unchanged (release, user's config:
   0.054% CPU / 19.3 MB vs 8.0e's 0.064% / 19.5 MB); exe 2.0 MB. 231 tests.
+- 2026-12-02 — Two follow-ups to 8.0f (user): the ⌄ after the app name always shows (the plate only on hover / while
+  open). Fix: back on their dark wallpaper the top bar kept dark text. Windows 11's Settings sends one announcement
+  ("WindowsThemeElement") before the new picture is in place, so measuring at once found the old wallpaper (log:
+  0.35 at once, 0.05 a second later) and nothing came after. Now the wallpaper is read again 1 s and 3 s after any
+  setting change (top bar ink and the dock's Mica); no idle cost. Tested both ways live.

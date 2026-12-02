@@ -45,8 +45,8 @@ impl AppName {
     }
 
     /// Draw it with its left edge at `LEFT` and centred on `mid` (surface coordinates), at most
-    /// `max_w` wide. `lit` = on a plate with a ⌄ after it (under the mouse, or its app
-    /// switcher open: it's a button, 8.0f).
+    /// `max_w` wide, with a ⌄ after it (it opens the app switcher, 8.0f). `lit` = on a plate
+    /// (under the mouse, or the switcher open).
     pub fn paint(
         &mut self,
         dc: &ID2D1DeviceContext,
@@ -85,31 +85,32 @@ impl AppName {
                     radiusY: 5.0,
                 };
                 dc.FillRoundedRectangle(&plate, brush);
-                // The ⌄: "this opens something".
-                brush.SetColor(&ink(Role::Ink, 0.75));
-                let cx = LEFT + self.width + CHEVRON_ROOM / 2.0 + 1.0;
-                let (a, y) = (3.0, mid + 1.5);
-                dc.DrawLine(
-                    Vector2 {
-                        X: cx - a,
-                        Y: y - a / 1.5,
-                    },
-                    Vector2 { X: cx, Y: y },
-                    brush,
-                    1.4,
-                    None,
-                );
-                dc.DrawLine(
-                    Vector2 { X: cx, Y: y },
-                    Vector2 {
-                        X: cx + a,
-                        Y: y - a / 1.5,
-                    },
-                    brush,
-                    1.4,
-                    None,
-                );
             }
+            // The ⌄, always (user: "this opens something" should show without hovering);
+            // a little brighter on the plate.
+            brush.SetColor(&ink(Role::Ink, if lit { 0.8 } else { 0.6 }));
+            let cx = LEFT + self.width + CHEVRON_ROOM / 2.0 + 1.0;
+            let (a, y) = (3.0, mid + 1.5);
+            dc.DrawLine(
+                Vector2 {
+                    X: cx - a,
+                    Y: y - a / 1.5,
+                },
+                Vector2 { X: cx, Y: y },
+                brush,
+                1.4,
+                None,
+            );
+            dc.DrawLine(
+                Vector2 { X: cx, Y: y },
+                Vector2 {
+                    X: cx + a,
+                    Y: y - a / 1.5,
+                },
+                brush,
+                1.4,
+                None,
+            );
             brush.SetColor(&ink(Role::Ink, 0.92));
             let origin = Vector2 {
                 X: LEFT,

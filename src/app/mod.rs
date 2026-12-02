@@ -266,6 +266,17 @@ const CONFIG_TIMER: usize = 8;
 const FULLSCREEN_TIMER: usize = 9;
 const FULLSCREEN_RECHECK_MS: u32 = 250;
 const FULLSCREEN_RECHECKS: u8 = 4;
+/// Timer ID (fix after 8.0f, user: back on a dark wallpaper the top bar kept dark text): look at
+/// the wallpaper again 1 s and 3 s after a setting changed. Windows 11's Settings sends ONE
+/// announcement ("WindowsThemeElement") *before* the new picture is in place — measured at once,
+/// it still found the old one — and nothing after.
+const WALLPAPER_TIMER: usize = 14;
+const WALLPAPER_RECHECK_MS: [u32; 2] = [1000, 2000];
+
+thread_local! {
+    /// The wallpaper re-checks still to come (`WALLPAPER_TIMER`).
+    static WALLPAPER_CHECKS: Cell<usize> = const { Cell::new(0) };
+}
 
 /// Shell hook codes (wParam of the "SHELLHOOK" message) for flashing (3.10): `HSHELL_FLASH`
 /// = `HSHELL_REDRAW | HSHELL_HIGHBIT` (the `windows` crate only has the parts).

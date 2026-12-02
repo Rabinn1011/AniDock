@@ -48,6 +48,17 @@ pub(super) extern "system" fn wndproc(
             // A system setting changed — maybe "Animation effects" (Settings → Accessibility →
             // Visual effects). Cheap to re-check whatever it was.
             WM_SETTINGCHANGE => {
+                if cfg!(debug_assertions) {
+                    // Which announcement it was (the wallpaper fix found Settings' timing so).
+                    let name = if lparam.0 != 0 {
+                        windows::core::PCWSTR(lparam.0 as *const u16)
+                            .to_string()
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    eprintln!("{} settingchange: action {} {name:?}", log_time(), wparam.0);
+                }
                 menu::follow_dark_mode(); // maybe the app colour mode (light/dark) changed
                 look::set_animate(animations_enabled());
                 trayicon::refresh(hwnd); // maybe the Windows mode (light/dark) changed
@@ -58,6 +69,9 @@ pub(super) extern "system" fn wndproc(
                 crate::shell::behind::forget_wallpaper(); // (Mica's measure reads it afresh)
                 want_backdrop(); // maybe the wallpaper changed (6.2b)
                 measure_top_ink(); // the top bar judges its wallpaper band again (8.0b)
+                // ...and both again a little later: the new wallpaper may not be in place yet.
+                WALLPAPER_CHECKS.set(WALLPAPER_RECHECK_MS.len());
+                SetTimer(Some(hwnd), WALLPAPER_TIMER, WALLPAPER_RECHECK_MS[0], None);
                 apply_effect_level(); // maybe "Animation effects" went off: effects off
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
@@ -194,6 +208,23 @@ pub(super) extern "system" fn wndproc(
                 // A window moved or resized: maybe it now covers the screen (6.0).
                 check_fullscreen(hwnd);
                 update_scene();
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == WALLPAPER_TIMER => {
+                let left = WALLPAPER_CHECKS.get().saturating_sub(1);
+                WALLPAPER_CHECKS.set(left);
+                match WALLPAPER_RECHECK_MS.get(WALLPAPER_RECHECK_MS.len() - left) {
+                    Some(&ms) if left > 0 => {
+                        SetTimer(Some(hwnd), WALLPAPER_TIMER, ms, None);
+                    }
+                    _ => {
+                        let _ = KillTimer(Some(hwnd), WALLPAPER_TIMER);
+                    }
+                }
+                // The same file can hold a new picture (Windows' own copy of it): read afresh.
+                crate::shell::behind::forget_wallpaper();
+                want_backdrop();
+                measure_top_ink();
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == BEHIND_TIMER => {
