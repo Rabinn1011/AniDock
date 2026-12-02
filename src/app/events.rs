@@ -308,6 +308,7 @@ pub(super) fn resync() -> bool {
     });
     // Focus changes come through here: has a fullscreen app come to the front, or left it?
     check_fullscreen(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _));
+    update_app_name(); // the top bar's left end (8.0b)
     update_scene();
     if change != Change::None {
         preview::refresh(); // a window opened / closed / was retitled

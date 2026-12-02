@@ -225,7 +225,7 @@ Repo stays **private** until this milestone is done.
   - ✅ 8.0a The bar: reserved top strip (28 px, fixed — user: 34 was "too thick", no height setting), status island's
     items move up (one-line clock "Wed 2 Dec 17:59", date dimmer); labels and the tray flyout hang under it; own look
     (Appearance → Top bar, or the dock's), own hover-trail / click-effect switches (off by default)
-  - ☐ 8.0b Active app name at the left end
+  - ✅ 8.0b Active app name at the left end; clock at the right or in the center (user, a menu switch)
   - ☐ 8.0c Widgets in the bar: any widget, duplicates of the left island's allowed, a compact one-line form (icon +
     number; no graph, no plate, no magnification); right-click → Add widget; where they sit, media widget width
   - ☐ 8.0d Settings: top bar switch, look and effect switches on General / Theme; a top bar card on Sections
@@ -1194,3 +1194,10 @@ Repo stays **private** until this milestone is done.
   Height: user saw 34 live ("too thick is really ugly") → 28 fixed, no setting. Budget (release, Reserve space, user's
   config, same exe A/B 4 rounds): idle 0.059% → 0.061% CPU (noise), 18.6 → 19.0 MB, threads 30 = 30; sweeps over its
   items 0.69–0.83% (trail off) / 1.43–1.99% (trail on); 6 clicks with effects peak 20.0 MB. 220 tests.
+- 2026-12-02 — 8.0b done (`apps/names.rs`, `ui/appname.rs`): the app in front at the bar's left end, semibold, "…"
+  past 40% of the bar or 16 px before the status items. Name = the pin's (as on the dock, `Dock::pinned_name`), else
+  the Apps folder's (`shell:AppsFolder\<AUMID>`: Store apps — Calculator showed "Calculator"), else the exe's file
+  description, else its file name; cached per app ID. Updated from `resync` (focus changes come through there);
+  Progman / WorkerW in front = "Desktop", other untracked windows keep the last name. Clock in the center (user's ask,
+  `top_bar_clock = "center"`, Kiradock menu → Top bar): `Form::Bar { centre }` — the clock gets its own rect, hit and
+  squash in the middle, drawn outside the cached picture; the right group ends at the battery. 223 tests.

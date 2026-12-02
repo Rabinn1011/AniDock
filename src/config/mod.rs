@@ -247,6 +247,19 @@ pub struct DockSettings {
     /// same as the dock's, states included.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_bar_look: Option<crate::render::look::Look>,
+    /// Where the top bar's clock sits (user, 8.0b): with Wi-Fi / battery at the right end, or
+    /// alone in the middle.
+    #[serde(default)]
+    pub top_bar_clock: ClockPlace,
+}
+
+/// The top bar clock's place (8.0b).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClockPlace {
+    #[default]
+    Right,
+    Center,
 }
 
 fn default_overlay_size() -> f32 {
@@ -328,6 +341,7 @@ impl Default for DockSettings {
             top_bar_trail: false,
             top_bar_effects: false,
             top_bar_look: None,
+            top_bar_clock: ClockPlace::Right,
         }
     }
 }
@@ -401,7 +415,8 @@ const HEADER: &str = "\
 #        it. top_bar_trail / top_bar_effects = true: the hover trail / click effects in it too
 #        (off by default) — all three also in the Kiradock menu → Top bar. top_bar_look = one of
 #        the looks for the top bar alone (left out = the same as the dock's) — also in the
-#        Kiradock menu → Appearance → Top bar.
+#        Kiradock menu → Appearance → Top bar. top_bar_clock = 'right' (with Wi-Fi and battery)
+#        or 'center' (alone in the middle of the bar).
 # [dock.look_when] a different look while: window_open, maximized, start_search, task_view,
 #        energy_saver (e.g. maximized = 'opaque'). Left out = same as `look`.
 #
@@ -564,6 +579,11 @@ pub fn save_top_bar(on: bool) {
 /// Save the top bar's own look (`None` = the same as the dock's).
 pub fn save_top_bar_look(look: Option<crate::render::look::Look>) {
     modify(|config| config.dock.top_bar_look = look);
+}
+
+/// Save where the top bar's clock sits.
+pub fn save_top_bar_clock(place: ClockPlace) {
+    modify(|config| config.dock.top_bar_clock = place);
 }
 
 /// Save the top bar's effect switches (hover trail, click effects).

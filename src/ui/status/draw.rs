@@ -23,11 +23,11 @@ impl Status {
             // Hover highlights, one per part, inset from the island's edge (in the top bar:
             // from its top and its bottom line).
             let (tray_end, split) = (self.tray_end(), self.split());
-            let parts = [
-                (r.left + 5.0, tray_end),
-                (tray_end, split),
-                (split, r.right - 5.0),
-            ];
+            let clock = match self.clock_rect() {
+                Some(c) => (c.left, c.right), // centred in the top bar (8.0b)
+                None => (split, r.right - 5.0),
+            };
+            let parts = [(r.left + 5.0, tray_end), (tray_end, split), clock];
             let (inset_top, inset_bottom) = if on_top { (3.0, 4.0) } else { (6.0, 6.0) };
             let radius = if on_top {
                 ((r.bottom - r.top - 7.0) / 2.0)
@@ -65,6 +65,8 @@ impl Status {
                 (r.right - r.left),
                 self.height(),
             );
+            // The centred clock (8.0b) isn't in that picture: drawn on its own, at its place.
+            self.paint_centred_clock(dc, &brush)?;
             let mut content = self.content.borrow_mut();
             if self.squash.iter().all(|s| s.amount() == 0.0) {
                 content.draw(dc, r, key, |dc, r| self.paint_content(dc, &brush, r))?;
@@ -101,6 +103,53 @@ impl Status {
             }
         }
         Ok(())
+    }
+
+    /// The clock alone in the middle of the top bar (8.0b), squashed while pressed like the
+    /// other parts. Nothing to do when it's in the group at the right.
+    fn paint_centred_clock(
+        &self,
+        dc: &ID2D1DeviceContext,
+        brush: &ID2D1SolidColorBrush,
+    ) -> Result<()> {
+        let Some(c) = self.clock_rect() else {
+            return Ok(());
+        };
+        let mid = c.top + self.height() / 2.0;
+        let squash = &self.squash[Part::Clock as usize];
+        unsafe {
+            if squash.amount() != 0.0 {
+                let (sx, sy) = squash.scale();
+                let cx = (c.left + c.right) / 2.0;
+                dc.SetTransform(&crate::render::scale_about(sx, sy, cx, mid + ICON / 2.0));
+            }
+            self.draw_clock_line(dc, brush, c.left + PAD, mid);
+            dc.SetTransform(&windows_numerics::Matrix3x2::identity());
+        }
+        Ok(())
+    }
+
+    /// The top bar's one-line clock from `x` (its left edge), centred on `mid`: the date a little
+    /// dimmer, then the time.
+    fn draw_clock_line(
+        &self,
+        dc: &ID2D1DeviceContext,
+        brush: &ID2D1SolidColorBrush,
+        mut x: f32,
+        mid: f32,
+    ) {
+        for (i, (layout, width)) in self.lines.iter().enumerate() {
+            let dimmer = i == 0 && self.lines.len() > 1;
+            unsafe {
+                brush.SetColor(&ink(INK.0, if dimmer { 0.62 } else { INK.1 }));
+                let origin = Vector2 {
+                    X: x,
+                    Y: mid - LINE / 2.0,
+                };
+                dc.DrawTextLayout(origin, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+            }
+            x += width + DATE_GAP;
+        }
     }
 
     /// The island's chevron, quick icons and clock, laid out in `r` (the island's rect, or
@@ -167,19 +216,11 @@ impl Status {
                 }
             }
 
-            if let Form::Bar { .. } = self.form {
-                // Top bar (8.0a): one line, right-aligned — the date a little dimmer, then the
-                // time.
-                let mut x = r.right - PAD - self.clock_w;
-                for (i, (layout, width)) in self.lines.iter().enumerate() {
-                    let dimmer = i == 0 && self.lines.len() > 1;
-                    brush.SetColor(&ink(INK.0, if dimmer { 0.62 } else { INK.1 }));
-                    let origin = Vector2 {
-                        X: x,
-                        Y: mid - LINE / 2.0,
-                    };
-                    dc.DrawTextLayout(origin, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
-                    x += width + DATE_GAP;
+            if let Form::Bar { centre, .. } = self.form {
+                // Top bar (8.0a): one line at the right end (unless it's centred, 8.0b: then
+                // `paint_centred_clock` draws it).
+                if !centre {
+                    self.draw_clock_line(dc, brush, r.right - PAD - self.clock_w, mid);
                 }
                 return Ok(());
             }

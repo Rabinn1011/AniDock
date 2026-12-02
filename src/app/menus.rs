@@ -25,6 +25,7 @@ pub(super) const CMD_MODE: u32 = 800;
 pub(super) const CMD_TOP_BAR: u32 = 104;
 pub(super) const CMD_TOP_TRAIL: u32 = 105;
 pub(super) const CMD_TOP_FX: u32 = 106;
+pub(super) const CMD_TOP_CLOCK: u32 = 107;
 /// Appearance → Top bar → Same as the dock (+ 0), or look i of `Look::ALL` (+ 1 + i).
 pub(super) const CMD_TOP_LOOK: u32 = 110;
 /// Theme → theme number i of `theme::names()` (6.1).
@@ -118,6 +119,9 @@ pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
     let (trail, effects) = top_bar_fx();
     top.check_item(CMD_TOP_BAR, "Show top bar", top_bar_wanted());
     top.separator();
+    let centred = top_bar_clock() == config::ClockPlace::Center;
+    top.check_item(CMD_TOP_CLOCK, "Clock in the center", centred);
+    top.separator();
     top.check_item(CMD_TOP_TRAIL, "Hover trail", trail);
     top.check_item(CMD_TOP_FX, "Click effects", effects);
     m.submenu("Top bar", top);
@@ -160,6 +164,14 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
                 .map(|i| look::Look::ALL[i as usize]);
             want_top_bar_look(own);
             config::save_top_bar_look(own);
+        }
+        Some(CMD_TOP_CLOCK) => {
+            let place = match top_bar_clock() {
+                config::ClockPlace::Right => config::ClockPlace::Center,
+                config::ClockPlace::Center => config::ClockPlace::Right,
+            };
+            want_top_bar_clock(place);
+            config::save_top_bar_clock(place);
         }
         Some(cmd @ (CMD_TOP_TRAIL | CMD_TOP_FX)) => {
             let (mut trail, mut effects) = top_bar_fx();

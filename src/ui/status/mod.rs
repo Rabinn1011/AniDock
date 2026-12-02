@@ -87,9 +87,9 @@ pub enum Form {
     /// lines (time over date).
     Island,
     /// The right end of the top bar, `height` logical px tall; no surface of its own (the bar
-    /// paints the strip), the clock on one line ("Wed 2 Dec  17:59", the date dimmer), no
-    /// hover trail.
-    Bar { height: f32 },
+    /// paints the strip), the clock on one line ("Wed 2 Dec  17:59", the date dimmer). With
+    /// `centre` (user, 8.0b) the clock sits alone in the middle of the bar instead.
+    Bar { height: f32, centre: bool },
 }
 
 /// Gap between the top bar's status items and the screen's right edge, and between its date and
@@ -228,8 +228,36 @@ impl Status {
     fn height(&self) -> f32 {
         match self.form {
             Form::Island => BAR_HEIGHT,
-            Form::Bar { height } => height,
+            Form::Bar { height, .. } => height,
         }
+    }
+
+    /// Is the clock on its own in the middle of the top bar?
+    fn clock_centred(&self) -> bool {
+        matches!(self.form, Form::Bar { centre: true, .. })
+    }
+
+    /// The centred clock's own rectangle (surface coordinates), or `None` when it's part of the
+    /// group at the right.
+    fn clock_rect(&self) -> Option<D2D_RECT_F> {
+        if !self.clock_centred() {
+            return None;
+        }
+        let cx = (self.surface.0 / 2.0).round();
+        let half = self.clock_w / 2.0 + PAD;
+        Some(D2D_RECT_F {
+            left: cx - half,
+            top: 0.0,
+            right: cx + half,
+            bottom: self.height(),
+        })
+    }
+
+    /// The leftmost edge of anything the status items draw (the top bar's app name stops short
+    /// of it).
+    pub fn leftmost(&self) -> f32 {
+        let r = self.rect().left;
+        self.clock_rect().map_or(r, |c| c.left.min(r))
     }
 
     /// Text size: Windows 11's clock size in the island; in the top bar it grows a little with
@@ -237,7 +265,7 @@ impl Status {
     fn font_size(&self) -> f32 {
         match self.form {
             Form::Island => FONT_SIZE,
-            Form::Bar { height } => (height * 0.38).clamp(12.0, 15.0),
+            Form::Bar { height, .. } => (height * 0.38).clamp(12.0, 15.0),
         }
     }
 
@@ -290,7 +318,12 @@ impl Status {
     }
 
     fn width(&self) -> f32 {
-        PAD + CHEVRON_W + ICON_GAP + self.quick_w + GROUP_GAP + self.clock_w + PAD
+        let clock = if self.clock_centred() {
+            0.0 // it has its own place in the middle
+        } else {
+            GROUP_GAP + self.clock_w
+        };
+        PAD + CHEVRON_W + ICON_GAP + self.quick_w + clock + PAD
     }
 
     /// Where the island is (surface coordinates, logical px): bottom-right, level with the
@@ -307,7 +340,7 @@ impl Status {
                     bottom: h,
                 }
             }
-            Form::Bar { height } => {
+            Form::Bar { height, .. } => {
                 let right = w - BAR_RIGHT_GAP;
                 D2D_RECT_F {
                     left: right - self.width(),
@@ -359,13 +392,25 @@ impl Status {
         self.rect().left + PAD + CHEVRON_W + ICON_GAP / 2.0
     }
 
-    /// Where the quick group ends and the clock begins (surface x).
+    /// Where the quick group ends and the clock begins (surface x). With the clock centred,
+    /// the quick group runs to the right end.
     fn split(&self) -> f32 {
+        if self.clock_centred() {
+            return self.rect().right;
+        }
         self.rect().left + PAD + CHEVRON_W + ICON_GAP + self.quick_w + GROUP_GAP / 2.0
     }
 
     /// Which part of the island is at (`x`, `y`) (window coordinates), if any.
     pub fn hit(&self, x: f32, y: f32) -> Option<Part> {
+        if let Some(c) = self.clock_rect()
+            && x >= c.left
+            && x < c.right
+            && y >= c.top
+            && y < c.bottom
+        {
+            return Some(Part::Clock);
+        }
         let r = self.rect();
         if x < r.left || x >= r.right || y < r.top || y >= r.bottom {
             return None;
@@ -422,7 +467,10 @@ impl Status {
         let left = r.left + PAD;
         let cx = match part {
             Part::Tray => left + CHEVRON_W / 2.0,
-            Part::Clock => (self.split() + r.right - PAD) / 2.0,
+            Part::Clock => match self.clock_rect() {
+                Some(c) => (c.left + c.right) / 2.0,
+                None => (self.split() + r.right - PAD) / 2.0,
+            },
             Part::Quick => {
                 let network = self.net_left() + ICON / 2.0;
                 let speaker = self.speaker_span().map(|(l, r)| (l + r) / 2.0);
@@ -566,7 +614,7 @@ impl Status {
         // line (the puffs rise ~20 px: they stay inside the 28 px bar).
         let floor = match self.form {
             Form::Island => dust::TRAIL_Y,
-            Form::Bar { height } => height - 5.0,
+            Form::Bar { height, .. } => height - 5.0,
         };
         let y = self.rect().top + floor;
         let pointer = self.pointer.filter(|_| self.trail_here());

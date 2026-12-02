@@ -1,6 +1,7 @@
 //! What's on screen: the dock bar, the status island (clock, quick buttons, tray), the window
 //! previews, the drag ghost, menus, the name box, the show-desktop corner, and the debug overlay.
 
+pub mod appname;
 pub mod corner;
 pub mod debug_overlay;
 pub mod dock;

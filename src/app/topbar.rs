@@ -42,6 +42,10 @@ thread_local! {
     static FX_SWITCHES: Cell<(bool, bool)> = const { Cell::new((false, false)) };
     /// The bar's own look; `None` = the dock's (with its per-state looks and fades).
     static OWN_LOOK: Cell<Option<look::Look>> = const { Cell::new(None) };
+    /// The clock alone in the middle of the bar (8.0b) instead of at the right end.
+    static CLOCK_CENTRE: Cell<bool> = const { Cell::new(false) };
+    /// The name of the app in front, at the left end (8.0b).
+    static APP_NAME: RefCell<crate::ui::appname::AppName> = RefCell::new(Default::default());
     /// The bar's click effects (its own player: they draw on its surface, not the dock's).
     static TOP_FX: RefCell<crate::anim::fx::Fx> = RefCell::new(Default::default());
     /// The window region last set: the strip, and the effects' box (physical px).
@@ -106,6 +110,71 @@ pub(super) fn want_top_bar_fx(trail: bool, effects: bool) {
 pub(super) fn want_top_bar_look(own: Option<look::Look>) {
     if OWN_LOOK.replace(own) != own {
         request_top_frame();
+    }
+}
+
+/// The `[dock] top_bar_clock` setting (startup, reload, menu).
+pub(super) fn want_top_bar_clock(place: config::ClockPlace) {
+    let centre = place == config::ClockPlace::Center;
+    if CLOCK_CENTRE.replace(centre) != centre && status_on_top() {
+        STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_form(bar_form())).ok());
+        request_top_frame();
+    }
+}
+
+/// Where the clock sits, for the menu's checkmark.
+pub(super) fn top_bar_clock() -> config::ClockPlace {
+    if CLOCK_CENTRE.get() {
+        config::ClockPlace::Center
+    } else {
+        config::ClockPlace::Right
+    }
+}
+
+/// The status items' form in the bar.
+fn bar_form() -> status::Form {
+    status::Form::Bar {
+        height: HEIGHT,
+        centre: CLOCK_CENTRE.get(),
+    }
+}
+
+/// The window in front changed (or may have): show its app's name at the left end — the pin's
+/// name if it's pinned (as on the dock), else Windows' (apps/names.rs). The desktop in front:
+/// "Desktop". Anything else we don't track (a menu, a dialog of the shell): the name stays.
+pub(super) fn update_app_name() {
+    if !status_on_top() {
+        return;
+    }
+    let name = TRACKER.with(|t| {
+        let t = t.try_borrow().ok()?;
+        let tracker = t.as_ref()?;
+        let front = tracker.foreground?;
+        let win = tracker.windows.iter().find(|w| w.hwnd == front)?;
+        let pinned = DOCK.with(|d| d.try_borrow().ok()?.pinned_name(win));
+        Some(pinned.unwrap_or_else(|| crate::apps::names::of(&win.app_id, &win.exe_path)))
+    });
+    let name = name.or_else(|| desktop_in_front().then(|| "Desktop".to_owned()));
+    let Some(name) = name else {
+        return;
+    };
+    let changed = APP_NAME.with(|a| a.try_borrow_mut().is_ok_and(|mut a| a.set(&name)));
+    if changed {
+        request_top_frame();
+    }
+}
+
+/// Is the desktop itself in front (or nothing at all)?
+fn desktop_in_front() -> bool {
+    unsafe {
+        let front = GetForegroundWindow();
+        if front.is_invalid() {
+            return true;
+        }
+        let mut class = [0u16; 32];
+        let n = GetClassNameW(front, &mut class) as usize;
+        let class = String::from_utf16_lossy(&class[..n]);
+        class == "Progman" || class == "WorkerW"
     }
 }
 
@@ -226,11 +295,8 @@ fn create() -> Result<()> {
             })
         });
         ON_TOP.set(true);
-        STATUS.with(|s| {
-            s.try_borrow_mut()
-                .map(|mut s| s.set_form(status::Form::Bar { height: HEIGHT }))
-                .ok()
-        });
+        STATUS.with(|s| s.try_borrow_mut().map(|mut s| s.set_form(bar_form())).ok());
+        update_app_name();
         if !FULLSCREEN.get() {
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
@@ -429,10 +495,12 @@ pub(super) fn render_top() {
             };
             let style = top_style();
             TOP_LOOK.set(Some((style, crate::theme::stamp())));
-            Some((strip, style, moving))
+            // The app name's room: up to the status items (or the centred clock).
+            let name_room = crate::ui::appname::room(size.width, status.leftmost());
+            Some((strip, style, moving, name_room))
         })
     });
-    let Some((strip, style, moving)) = drawn else {
+    let Some((strip, style, moving, name_room)) = drawn else {
         request_top_frame(); // busy (re-entered): next time
         return;
     };
@@ -464,6 +532,10 @@ pub(super) fn render_top() {
             let ink = crate::render::ink::ink(crate::theme::Role::Ink, 1.0);
             let brush = dc.CreateSolidColorBrush(&ink, None)?;
             crate::render::surface::paint_strip(dc, &brush, strip, style);
+            APP_NAME.with(|a| {
+                a.try_borrow_mut()
+                    .map_or(Ok(()), |mut a| a.paint(dc, &brush, HEIGHT / 2.0, name_room))
+            })?;
             STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))?;
             TOP_FX.with(|f| f.try_borrow().map(|f| f.paint(dc)).ok());
             Ok(())

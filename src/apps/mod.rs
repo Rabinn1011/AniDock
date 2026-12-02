@@ -3,6 +3,7 @@
 
 pub mod icons;
 pub mod jumplist;
+pub mod names;
 pub mod pins;
 pub mod tracker;
 pub mod winops;
