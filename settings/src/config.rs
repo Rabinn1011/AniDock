@@ -100,35 +100,89 @@ impl Dock {
 }
 
 /// Change one `[dock]` setting, by the name the page uses. Only known keys with sensible values
-/// get through: the page is ours, but the file is the user's.
+/// get through: the page is ours, but the file is the user's. An empty value removes the key
+/// (the dock's default: "Theme's choice" for `effects`, "Same as desktop" for a state's look).
 pub fn set(key: &str, text: &str) -> Result<(), String> {
+    use crate::themes::{BLURRED, LOOKS, PRESETS, STATES};
+    // `look_when.<state>`: a look of its own while that state applies (3.7b, the Theme page).
+    if let Some(state) = key.strip_prefix("look_when.") {
+        // Energy saver turns blur off, so it offers only the looks without (as the dock's menu).
+        let ok = STATES.contains(&state)
+            && (text.is_empty()
+                || LOOKS.contains(&text) && !(state == "energy_saver" && BLURRED.contains(&text)));
+        if !ok {
+            return Err(format!("Unknown look for {state}: {text}"));
+        }
+        let mut doc = read()?;
+        set_look_when(&mut doc, state, (!text.is_empty()).then(|| value(text)));
+        return write(&doc);
+    }
     let new = match key {
         "magnification" => {
             let x: f64 = text.parse().map_err(|_| format!("Not a number: {text}"))?;
             // Two decimals, within the range the dock accepts (it clamps to 1.0–2.5 too).
-            value((x.clamp(1.0, 2.5) * 100.0).round() / 100.0)
+            Some(value((x.clamp(1.0, 2.5) * 100.0).round() / 100.0))
         }
         "overlay_size" | "reserve_size" => {
             let x: f64 = text.parse().map_err(|_| format!("Not a number: {text}"))?;
-            value((x.clamp(1.0, 1.5) * 100.0).round() / 100.0)
+            Some(value((x.clamp(1.0, 1.5) * 100.0).round() / 100.0))
         }
-        "hover_trail" => value(text == "true"),
-        "mode" if MODES.contains(&text) => value(text),
-        "taskbar" if TASKBAR.contains(&text) => value(text),
-        _ => return Err(format!("Unknown setting: {key}")),
+        "hover_trail" => Some(value(text == "true")),
+        "mode" if MODES.contains(&text) => Some(value(text)),
+        "taskbar" if TASKBAR.contains(&text) => Some(value(text)),
+        // The Theme page (7.4).
+        "theme" if crate::themes::names().iter().any(|n| n == text) => Some(value(text)),
+        "effects" if text.is_empty() => None,
+        "effects" if PRESETS.contains(&text) => Some(value(text)),
+        "look" if LOOKS.contains(&text) => Some(value(text)),
+        _ => return Err(format!("Unknown setting: {key} = {text}")),
     };
     let mut doc = read()?;
     set_in(&mut doc, key, new);
     write(&doc)
 }
 
-/// `[dock] key = new`, making a `[dock]` table if the file has none yet (left to itself,
-/// toml_edit would write an inline `dock = { ... }`, which reads fine but looks odd).
-fn set_in(doc: &mut DocumentMut, key: &str, new: toml_edit::Item) {
+/// `[dock] key = new` (`None` = remove it), making a `[dock]` table if the file has none yet
+/// (left to itself, toml_edit would write an inline `dock = { ... }`, which reads fine but
+/// looks odd).
+fn set_in(doc: &mut DocumentMut, key: &str, new: Option<toml_edit::Item>) {
     if !doc.contains_table("dock") {
         doc["dock"] = toml_edit::table();
     }
-    doc["dock"][key] = new;
+    match new {
+        Some(item) => doc["dock"][key] = item,
+        None => {
+            if let Some(dock) = doc["dock"].as_table_mut() {
+                dock.remove(key);
+            }
+        }
+    }
+}
+
+/// `[dock.look_when] state = new` (`None` = remove it; an emptied table goes too).
+fn set_look_when(doc: &mut DocumentMut, state: &str, new: Option<toml_edit::Item>) {
+    if !doc.contains_table("dock") {
+        doc["dock"] = toml_edit::table();
+    }
+    let dock = doc["dock"].as_table_mut().expect("made a table above");
+    if !dock.get("look_when").is_some_and(|w| w.is_table()) {
+        if new.is_none() {
+            return; // nothing to remove
+        }
+        dock.insert("look_when", toml_edit::table());
+    }
+    let when = dock["look_when"]
+        .as_table_mut()
+        .expect("a table (checked above)");
+    match new {
+        Some(item) => when[state] = item,
+        None => {
+            when.remove(state);
+        }
+    }
+    if when.is_empty() {
+        dock.remove("look_when");
+    }
 }
 
 #[cfg(test)]
@@ -140,7 +194,7 @@ mod tests {
         let text = "# my comment\n[dock]\nmagnification = 1.75\ntheme = \"default\"\n\n\
                     [[section]]\nname = \"Apps\"\n";
         let mut doc: DocumentMut = text.parse().unwrap();
-        set_in(&mut doc, "magnification", value(2.0));
+        set_in(&mut doc, "magnification", Some(value(2.0)));
         let out = doc.to_string();
         assert!(out.contains("# my comment"));
         assert!(out.contains("magnification = 2.0"));
@@ -151,8 +205,58 @@ mod tests {
     #[test]
     fn a_missing_dock_table_is_created() {
         let mut doc = DocumentMut::new();
-        set_in(&mut doc, "hover_trail", value(false));
+        set_in(&mut doc, "hover_trail", Some(value(false)));
         let out = doc.to_string();
         assert!(out.contains("[dock]\nhover_trail = false"), "{out:?}");
+    }
+
+    #[test]
+    fn removing_a_key_leaves_the_rest() {
+        let mut doc: DocumentMut = "[dock]
+effects = \"manga\"
+look = \"mica\"
+"
+        .parse()
+        .unwrap();
+        set_in(&mut doc, "effects", None);
+        assert_eq!(
+            doc.to_string(),
+            "[dock]
+look = \"mica\"
+"
+        );
+    }
+
+    #[test]
+    fn looks_per_state_go_in_their_own_table() {
+        let mut doc: DocumentMut = "[dock]
+look = \"mica\"
+"
+        .parse()
+        .unwrap();
+        set_look_when(&mut doc, "maximized", Some(value("opaque")));
+        assert!(
+            doc.to_string().contains(
+                "[dock.look_when]
+maximized = \"opaque\""
+            ),
+            "{doc}"
+        );
+        // Back to "Same as desktop": the emptied table goes too.
+        set_look_when(&mut doc, "maximized", None);
+        assert_eq!(
+            doc.to_string(),
+            "[dock]
+look = \"mica\"
+"
+        );
+        // Removing from a file without the table changes nothing.
+        set_look_when(&mut doc, "task_view", None);
+        assert_eq!(
+            doc.to_string(),
+            "[dock]
+look = \"mica\"
+"
+        );
     }
 }

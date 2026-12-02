@@ -135,8 +135,8 @@
   .switch input:checked + span::after { left: 23px; background: #fff; }
   .switch input:focus-visible + span { outline: 2px solid var(--text); outline-offset: 2px; }
 
-  #status { font-size: 12px; color: var(--dim); margin-top: 14px; min-height: 16px; }
-  #status.bad { color: var(--error); }
+  .saved-line { font-size: 12px; color: var(--dim); margin-top: 14px; min-height: 16px; }
+  .saved-line.bad { color: var(--error); }
 
   /* ===== Sections & widgets (7.3): the little dock on top (sticky), a card per section below ===== */
   .sticky { position: sticky; top: -8px; z-index: 5; background: var(--bg); padding: 8px 0 12px; margin-top: -8px; }
@@ -289,6 +289,75 @@
   .arow select { min-width: 0; max-width: 170px; }
   .alist .none { padding: 14px; color: var(--dim); }
   .count { font-size: 12px; color: var(--dim); margin: 10px 2px 6px; }
+
+  /* ===== Theme (7.4): a preview on top (sticky), then theme list, effect levels, looks ===== */
+  .th-scene {
+    position: relative; overflow: hidden; border-radius: 6px; height: 150px;
+    background: radial-gradient(120% 90% at 20% 10%, #f4a7c4 0%, transparent 55%),
+                radial-gradient(90% 90% at 85% 30%, #7d6cf0 0%, transparent 60%),
+                linear-gradient(160deg, #3d2f7a, #1b1840 70%);
+  }
+  .th-scene .wnd { position: absolute; background: #f7f7fa; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+  .th-scene .wnd::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 14px; background: #e6e5ee; border-radius: inherit; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+  .th-scene .wnd i { position: absolute; left: 10%; right: 30%; height: 5px; border-radius: 3px; background: #d6d4e2; }
+  .th-scene .startmenu { position: absolute; left: 50%; transform: translateX(-50%); width: 46%; top: 10%; bottom: 64px; background: rgba(40,36,58,.92); border-radius: 8px; }
+  .th-scene .startmenu::before { content: ""; position: absolute; left: 8%; right: 8%; top: 10px; height: 12px; border-radius: 6px; background: rgba(255,255,255,.14); }
+  .th-scene .tv { position: absolute; inset: 0; background: rgba(10,8,20,.45); }
+  .th-scene .tv i { position: absolute; top: 14%; width: 26%; height: 40%; border-radius: 5px; background: #f1f0f6; box-shadow: 0 4px 12px rgba(0,0,0,.4); }
+  .th-scene .cap { position: absolute; left: 8px; top: 6px; font-size: 11px; line-height: 16px; color: #fff; background: rgba(0,0,0,.35); padding: 1px 8px; border-radius: 9px; }
+  .th-scene .tip { left: auto; right: 8px; }
+  .th-row { position: absolute; left: 0; right: 0; bottom: 10px; display: flex; justify-content: center; gap: 10px; align-items: flex-end; }
+  .th-bar { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 10px; height: 48px; }
+  .th-bar .bg { position: absolute; inset: 0; border-radius: inherit; overflow: hidden; }
+  .th-bar .bg > * { position: absolute; left: 0; right: 0; bottom: 0; }
+  .th-tile { position: relative; width: 34px; height: 34px; display: grid; place-items: center; z-index: 1; cursor: pointer; transition: transform .12s; }
+  .th-tile:hover { transform: translateY(-3px) scale(1.18); }
+  .th-tile .ic { width: 24px; height: 24px; border-radius: 6px; position: relative; }
+  .th-tile .ic::after { content: ""; position: absolute; inset: 6px; border-radius: 3px; background: rgba(255,255,255,.75); }
+  .th-tile .run { position: absolute; bottom: -6px; left: 50%; transform: translateX(-50%); height: 3px; border-radius: 2px; }
+  .th-div { width: 1px; height: 24px; z-index: 1; }
+  .th-text { z-index: 1; padding: 0 4px; font-size: 10px; line-height: 12px; text-align: center; }
+  .th-text b { display: block; font-size: 13px; line-height: 15px; }
+  .th-clock { text-align: right; font-size: 12px; line-height: 14px; }
+  .th-under { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+  .th-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--chip-line); border-radius: 6px; overflow: hidden; background: var(--chip); }
+  .th-seg button { font: 12px/18px var(--font); border: 0; border-right: 1px solid var(--chip-line); background: none; color: var(--text); padding: 4px 10px; cursor: pointer; }
+  .th-seg button:last-child { border-right: 0; }
+  .th-seg button:hover:not(:disabled) { background: var(--nav-on); }
+  .th-seg button.on { background: var(--accent); color: #fff; }
+  .th-seg button:disabled { color: var(--dim); opacity: .45; cursor: default; }
+  .th-pick { cursor: pointer; min-height: 56px; }
+  .th-pick.on, .th-state.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .th-radio { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--track); flex: none; }
+  .th-pick.on .th-radio { border: 5px solid var(--accent); }
+  .th-sw { display: inline-flex; width: 22px; height: 22px; border-radius: 50%; overflow: hidden; flex: none; border: 1px solid rgba(0,0,0,.25); }
+  .th-sw i { flex: 1; }
+  .th-bad { color: var(--error); }
+  .th-fx { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 6px; }
+  .th-fxcard { border-radius: 6px; border: 1px solid var(--card-line); background: var(--card); padding: 10px; color: var(--text);
+    font: 14px/20px var(--font); text-align: left; cursor: pointer; }
+  .th-fxcard:hover { border-color: var(--chip-line); }
+  .th-fxcard.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .th-fxcard b { display: block; font-weight: 600; }
+  .th-note { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; line-height: 16px; color: var(--dim);
+    padding: 8px 12px; margin-bottom: 6px; border-radius: 6px; background: var(--nav-on); }
+  .th-note.strong { color: var(--text); background: var(--accent-soft); }
+  .th-state { cursor: pointer; flex-wrap: wrap; min-height: 56px; }
+  .th-looks.off .th-state { opacity: .45; cursor: default; }
+  /* The effect stand-ins: rough sketches of the dock's real effects, only to show the level. */
+  .th-fx-at { position: absolute; pointer-events: none; z-index: 5; }
+  .th-puff { position: absolute; border-radius: 50%; animation: th-puff .9s ease-out forwards; }
+  @keyframes th-puff { from { transform: translate(0,0) scale(.4); opacity: 1 } to { transform: translate(var(--dx), var(--dy)) scale(1.2); opacity: 0 } }
+  .th-ring { position: absolute; border-radius: 50%; animation: th-ring .55s ease-out forwards; }
+  @keyframes th-ring { from { transform: scale(.2); opacity: 1 } to { transform: scale(1.6); opacity: 0 } }
+  .th-bolt { position: absolute; animation: th-fade .45s steps(3) forwards; }
+  @keyframes th-fade { to { opacity: 0 } }
+  .th-word { position: absolute; font: 900 22px/1 "Yu Gothic", "Meiryo", sans-serif; color: #fff; white-space: nowrap;
+    -webkit-text-stroke: 4px #121016; paint-order: stroke fill; text-shadow: 3px 3px 0 #6b3fd6;
+    animation: th-slam .8s cubic-bezier(.2,1.6,.4,1) forwards; }
+  @keyframes th-slam { 0% { transform: scale(1.6) skewX(-14deg) rotate(-8deg); opacity: 0 } 20% { opacity: 1 }
+    70% { transform: scale(1) skewX(-14deg) rotate(-8deg); opacity: 1 } 100% { transform: scale(1) skewX(-14deg) rotate(-8deg) translateY(-6px); opacity: 0 } }
+  @media (prefers-reduced-motion: reduce) { .th-tile { transition: none; } }
 </style>
 </head>
 <body>
@@ -297,6 +366,7 @@
   <a href="#" class="on" data-page="general">General</a>
   <a href="#" data-page="sections">Sections &amp; widgets</a>
   <a href="#" data-page="apps">Pin apps</a>
+  <a href="#" data-page="theme">Theme</a>
 </nav>
 <main>
 <section id="general">
@@ -370,10 +440,11 @@
     </select>
   </div>
 
-  <div id="status">Changes apply to the dock right away.</div>
+  <div id="status" class="saved-line">Changes apply to the dock right away.</div>
 </section>
 <section id="sections" hidden></section>
 <section id="apps" hidden></section>
+<section id="theme" hidden></section>
 </main>
 <script>
   const kd = window.kd || {
@@ -382,11 +453,14 @@
   };
   const send = (key, value) => window.ipc.postMessage(`set ${key} ${value}`);
 
-  const status = document.getElementById("status");
-  // The exe's answer to every change: null = saved, otherwise what went wrong.
+  // The exe's answer to every change: null = saved, otherwise what went wrong. (Shown on the
+  // General and Theme pages; a refused change makes the Theme page re-read what's saved.)
   window.kdSaved = (error) => {
-    status.textContent = error || "Saved — the dock follows right away.";
-    status.classList.toggle("bad", !!error);
+    for (const line of document.querySelectorAll(".saved-line")) {
+      line.textContent = error || "Saved — the dock follows right away.";
+      line.classList.toggle("bad", !!error);
+    }
+    if (error) window.kdThemeResync?.();
   };
 
   // A slider the dock follows while you drag, but at most every `ms` (each step is a file save
@@ -464,6 +538,7 @@
       document.querySelector("main").scrollTop = 0;
       if (link.dataset.page === "sections") window.kdShowSections?.();
       if (link.dataset.page === "apps") window.kdShowApps?.();
+      if (link.dataset.page === "theme") window.kdShowTheme?.();
     });
   }
   // Started as `kiradock-settings --page sections`: that page first.
@@ -1120,6 +1195,260 @@
     if (kd.sections) load(kd.sections);
     if (!root.hidden) window.kdShowSections(); // started with --page sections
     if (!appsRoot.hidden) window.kdShowApps(); // … or --page apps
+  })();
+</script>
+<script>
+  // ===== Theme (7.4) =====
+  // The exe sends the themes (with what each looks like) and the current theme / effects /
+  // looks each time the page is opened: kdTheme(...) (settings/src/themes.rs). Every pick is
+  // saved at once ("set <key> <value>"; an empty value = the dock's default) and the real dock
+  // follows; the preview on top is only drawn here, in HTML and CSS — nothing moves unless
+  // you click an icon in it.
+  (() => {
+    const root = document.getElementById("theme");
+    const LOOKS = [["acrylic", "Acrylic"], ["mica", "Mica"], ["tinted", "Tinted"], ["clear", "Clear"], ["opaque", "Opaque"]];
+    const BLURRED = ["acrylic", "mica"];
+    // id, name, what it means, short name for the preview's buttons.
+    const STATES = [
+      ["desktop", "Desktop", "Nothing open: the base look", "Desktop"],
+      ["window_open", "Window open", "An app window is open on this screen", "Window open"],
+      ["maximized", "Maximized window", "A window fills the screen", "Maximized"],
+      ["start_search", "Start / Search open", "The Start menu or Search is showing", "Start"],
+      ["task_view", "Task View", "Win+Tab", "Task View"],
+      ["energy_saver", "Energy saver", "Windows turns blur off to save battery", "Energy saver"],
+    ];
+    const PRESETS = [
+      ["none", "None", "No effects"],
+      ["subtle", "Subtle", "Dust trail on hover, a poof when you unpin"],
+      ["anime", "Anime", "Plus an impact on every click, auras when windows open and close, emote marks"],
+      ["manga", "Manga", "Plus sound-effect lettering over the icon"],
+    ];
+    const WORDS = ["バン！", "シュッ", "ポン", "ズシャ", "ヒュン"];
+    const ICONS = ["#3b82f6", "#f97316", "#10b981", "#e11d48", "#a855f7", "#0ea5e9"];
+    // A theme whose bar fill covers this much of the backdrop looks the same in every look
+    // (Anime Paper: 0.96), so the looks are greyed out for it.
+    const SOLID = 0.9;
+    // How much of the bar's colour each look shows in the preview (the dock: render/look.rs;
+    // Acrylic and Mica are the blur plus Windows' own tint, so a bit of colour here).
+    const FILL = { acrylic: 0.42, mica: 0.62, tinted: 0.8, clear: 0, opaque: 1 };
+
+    let data = null;          // kdTheme(...)
+    let showing = "desktop";  // the situation the preview shows
+
+    const esc = (t) => String(t).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    const send = (key, value) => window.ipc.postMessage(`set ${key} ${value}`);
+    const rgba = (hex, a) => {
+      const n = parseInt(hex.slice(1), 16);
+      return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+    };
+    const current = () => data.themes.find((t) => t.name === data.theme) || data.themes[0];
+    const label = (pairs, id) => (pairs.find((p) => p[0] === id) || [id, id])[1];
+    const lookOf = (state) => state === "desktop" ? data.look : (data.lookWhen[state] || data.look);
+    // What the dock really draws: no blur in energy saver (it takes Tinted instead).
+    const drawn = (state) => {
+      const look = lookOf(state);
+      return state === "energy_saver" && BLURRED.includes(look) ? "tinted" : look;
+    };
+
+    // ----- the preview -----
+    function backdrop(state) {
+      switch (state) {
+        case "window_open": return `<div class="wnd" style="left:22%;top:12%;width:44%;height:50%"><i style="top:28px"></i><i style="top:40px;right:45%"></i></div>`;
+        case "maximized": return `<div class="wnd" style="left:0;top:0;right:0;bottom:64px;border-radius:0"><i style="top:30px"></i><i style="top:44px;right:50%"></i></div>`;
+        case "start_search": return `<div class="startmenu"></div>`;
+        case "task_view": return `<div class="tv"><i style="left:12%"></i><i style="left:40%"></i><i style="left:68%"></i></div>`;
+        default: return "";
+      }
+    }
+    function barStyle(t, look) {
+      const a = Math.max(t.fill, FILL[look]);
+      let bg = rgba(t.bar, a);
+      // Mica = the wallpaper blurred: a wash of its colours under the tint.
+      if (look === "mica" && a < 1) bg = `linear-gradient(${rgba(t.bar, a)}, ${rgba(t.bar, a)}), linear-gradient(90deg, #4a3d86, #6a4f9e)`;
+      const blur = look === "acrylic" ? "backdrop-filter: blur(14px) saturate(1.3);" : "";
+      const edge = t.edgeW ? `${t.edgeW}px solid ${t.edge}` : `1px solid ${rgba(t.ink, look === "clear" ? 0.1 : 0.16)}`;
+      return `border-radius:${t.r}px;background:${bg};${blur}border:${edge};`;
+    }
+    function surface(t) {
+      let s = "";
+      // Screentone: dots in the ink colour, fading in towards the bottom.
+      if (t.tone > 0) s += `<div style="top:35%;background-image:radial-gradient(${rgba(t.ink, Math.min(1, t.tone * 3.2))} 30%, transparent 34%);
+        background-size:${t.toneSp}px ${t.toneSp}px;-webkit-mask-image:linear-gradient(transparent, #000)"></div>`;
+      // Cel shading: a hard darker band at the bottom.
+      if (t.shade > 0) s += `<div style="height:30%;background:rgba(0,0,0,${t.shade})"></div>`;
+      return `<div class="bg">${s}</div>`;
+    }
+    function tile(t, i, running, focused) {
+      const plate = t.plate ? `background:rgba(0,0,0,${t.plate});box-shadow:inset 0 0 0 1px ${rgba(t.ink, 0.08)};` : "";
+      const edge = t.iconEdge ? `box-shadow:0 0 0 ${t.iconEdge}px ${t.ink};` : "";
+      const run = running ? `<span class="run" style="width:${focused ? 14 : 5}px;background:${focused ? t.accent : rgba(t.ink, 0.6)}"></span>` : "";
+      return `<span class="th-tile" data-tile style="border-radius:${t.tr}px;${plate}"><span class="ic" style="background:${ICONS[i]};${edge}"></span>${run}</span>`;
+    }
+    function preview() {
+      const theme = current(), t = theme.look, look = drawn(showing);
+      const font = `font-family:'${String(t.font).replace(/[^\w \-]/g, "")}', 'Segoe UI', sans-serif;color:${t.ink}`;
+      const div = `<span class="th-div" style="background:${rgba(t.ink, 0.25)}"></span>`;
+      // Six app icons: the first four running, the second one focused.
+      const tiles = (from, to) => [...Array(to - from).keys()].map((k) => tile(t, from + k, from + k < 4, from + k === 1)).join("");
+      const state = STATES.find((s) => s[0] === showing);
+      const caption = current().look.fill >= SOLID ? `${state[1]} · solid, looks make no difference` : `${state[1]} · ${label(LOOKS, look)}`;
+      const tip = data.animations ? `<span class="cap tip">Click an icon to try the effect level</span>` : "";
+      return `<div class="th-scene" data-scene>${backdrop(showing)}<span class="cap">${esc(caption)}</span>${tip}
+        <div class="th-row">
+          <div class="th-bar" style="${barStyle(t, look)}">${surface(t)}${tiles(0, 3)}${div}${tiles(3, 6)}${div}
+            <span class="th-text" style="${font}">CPU<b>12%</b></span></div>
+          <div class="th-bar" style="${barStyle(t, look)}">${surface(t)}<span class="th-text th-clock" style="${font}">14:32<br><span style="opacity:.7">Wed 2 Dec</span></span></div>
+        </div></div>`;
+    }
+
+    // A rough stand-in for the effect level, on the clicked icon (the real ones are the dock's).
+    function play(tileEl) {
+      if (!data.animations) return;
+      const scene = tileEl.closest("[data-scene]");
+      const t = current().look;
+      const level = data.effects || t.preset;
+      if (level === "none") {
+        tileEl.animate([{ transform: "scale(.9)" }, { transform: "scale(1)" }], 160);
+        return;
+      }
+      const sr = scene.getBoundingClientRect(), tr = tileEl.getBoundingClientRect();
+      const at = document.createElement("div");
+      at.className = "th-fx-at";
+      at.style.left = `${tr.left - sr.left + tr.width / 2}px`;
+      at.style.top = `${tr.top - sr.top + tr.height / 2}px`;
+      let html = "";
+      for (let i = 0; i < 6; i++) {
+        const angle = Math.PI * (1.1 + i * 0.16), d = 26 + (i % 3) * 8, size = 9 + (i % 3) * 4;
+        html += `<span class="th-puff" style="left:${-size / 2}px;top:${-size / 2}px;width:${size}px;height:${size}px;
+          --dx:${Math.cos(angle) * d}px;--dy:${Math.sin(angle) * d}px;animation-delay:${i * 25}ms;
+          background:radial-gradient(circle at 40% 35%, ${t.dust[0]} 45%, ${t.dust[1]});box-shadow:0 0 0 1.5px ${t.dust[2]}"></span>`;
+      }
+      if (level === "anime" || level === "manga") {
+        html += `<span class="th-ring" style="left:-26px;top:-26px;width:52px;height:52px;border:4px solid ${t.aura[0]};
+          box-shadow:0 0 12px ${t.aura[0]}, inset 0 0 8px ${t.aura[1]}"></span>
+          <svg class="th-bolt" width="80" height="80" style="left:-40px;top:-40px" viewBox="-40 -40 80 80" fill="none">
+            <polyline points="-6,-14 -16,-24 -12,-26 -24,-36" stroke="${t.aura[0]}" stroke-width="3" stroke-linejoin="round"/>
+            <polyline points="10,-12 22,-18 19,-23 33,-30" stroke="${t.aura[0]}" stroke-width="3" stroke-linejoin="round"/></svg>`;
+      }
+      if (level === "manga") html += `<span class="th-word" style="left:-4px;top:-50px">${WORDS[Math.floor(Math.random() * WORDS.length)]}</span>`;
+      at.innerHTML = html;
+      scene.appendChild(at);
+      setTimeout(() => at.remove(), 1000);
+    }
+
+    // ----- the page -----
+    function swatch(t) {
+      return `<span class="th-sw"><i style="background:${t.bar}"></i><i style="background:${t.accent}"></i><i style="background:${t.ink}"></i></span>`;
+    }
+    function lookButtons(state, solid) {
+      const own = state === "desktop" ? data.look : data.lookWhen[state];
+      let s = `<div class="th-seg" role="group" aria-label="Look: ${esc(label(STATES, state))}">`;
+      if (state !== "desktop") s += `<button data-state="${state}" data-look="" data-key="look:${state}:" class="${own ? "" : "on"}" ${solid ? "disabled" : ""}>Same as desktop</button>`;
+      for (const [id, name] of LOOKS) {
+        const noBlur = state === "energy_saver" && BLURRED.includes(id);
+        s += `<button data-state="${state}" data-look="${id}" data-key="look:${state}:${id}" class="${own === id ? "on" : ""}"
+          ${solid || noBlur ? "disabled" : ""} ${noBlur ? `title="No blur in energy saver"` : ""}>${name}</button>`;
+      }
+      return s + "</div>";
+    }
+    function html() {
+      const theme = current();
+      const solid = theme.look.fill >= SOLID;
+      const preset = label(PRESETS, theme.look.preset);
+      const themes = data.themes.map((t) => `
+        <div class="card th-pick ${t.name === data.theme ? "on" : ""}" role="radio" tabindex="0" aria-checked="${t.name === data.theme}"
+             data-theme-name="${esc(t.name)}" data-key="theme:${esc(t.name)}">
+          <span class="th-radio"></span>${swatch(t.look)}
+          <div class="what">${esc(t.label)}<div class="hint">${esc(t.about)} · effects: ${esc(label(PRESETS, t.look.preset))}</div>
+            ${t.problem ? `<div class="hint th-bad">This file has a problem: ${esc(t.problem)}</div>` : ""}</div>
+        </div>`).join("");
+      const levels = [["", "Theme's choice", `${theme.label} picks ${preset}`], ...PRESETS].map(([id, name, hint]) => `
+        <button class="th-fxcard ${(data.effects || "") === id ? "on" : ""}" data-fx="${id}" data-key="fx:${id}"><b>${name}</b><span class="hint">${esc(hint)}</span></button>`).join("");
+      const note = solid
+        ? `<div class="th-note strong">${esc(theme.label)} covers the backdrop with ${theme.name === "anime-paper" ? "solid paper" : "a solid fill"},
+             so the look makes no difference and these are greyed out. Your picks are kept for when you switch theme.</div>`
+        : `<div class="th-note">Looks show best with Default and Anime Night. Anime Paper is solid paper, so looks are greyed out with it.</div>`;
+      const states = STATES.map(([id, name, hint]) => `
+        <div class="card th-state ${showing === id ? "on" : ""}" data-show="${id}">
+          <div class="what">${name}<div class="hint">${hint}</div></div>${lookButtons(id, solid)}</div>`).join("");
+      return `<h1>Theme</h1>
+        <div class="sticky">${preview()}
+          <div class="th-under"><div class="th-seg" role="group" aria-label="Preview while">
+            ${STATES.map(([id, , , short]) => `<button data-show="${id}" data-key="show:${id}" class="${showing === id ? "on" : ""}">${short}</button>`).join("")}</div></div>
+        </div>
+        <h2>Theme</h2>
+        ${themes}
+        <div class="card" style="min-height:48px"><div class="what hint">Your own themes are .toml files in the themes folder
+          (copy example.toml there to start one). They show up here the next time you open this page.</div>
+          <button class="btn" data-open-folder data-key="folder">Open themes folder</button></div>
+        <h2>Effects</h2>
+        ${data.animations ? "" : `<div class="th-note strong">Windows' animation effects are off (Settings → Accessibility → Visual effects), so the dock plays no effects whatever you pick here.</div>`}
+        <div class="th-fx">${levels}</div>
+        <h2>Appearance</h2>
+        ${note}
+        <div class="th-looks ${solid ? "off" : ""}">${states}</div>
+        <div class="saved-line">Changes apply to the dock right away.</div>`;
+    }
+    function render() {
+      // Redrawn whole on every pick (a small page); keep the scroll position and the focus.
+      const main = document.querySelector("main");
+      const top = main.scrollTop;
+      const key = document.activeElement?.dataset?.key;
+      root.innerHTML = html();
+      main.scrollTop = top;
+      if (key) root.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
+    }
+
+    root.addEventListener("click", (e) => {
+      if (!data) return;
+      const el = (sel) => e.target.closest(sel);
+      let hit;
+      if ((hit = el("[data-tile]"))) return play(hit);
+      if ((hit = el("[data-open-folder]"))) return window.ipc.postMessage("open themes");
+      if ((hit = el("[data-theme-name]"))) {
+        if (hit.dataset.themeName === data.theme) return;
+        data.theme = hit.dataset.themeName;
+        send("theme", data.theme);
+        return render();
+      }
+      if ((hit = el("[data-fx]"))) {
+        data.effects = hit.dataset.fx || null;
+        send("effects", hit.dataset.fx);
+        return render();
+      }
+      if ((hit = el("button[data-look]"))) {
+        const { state, look } = hit.dataset;
+        if (state === "desktop") data.look = look;
+        else data.lookWhen[state] = look || null;
+        send(state === "desktop" ? "look" : `look_when.${state}`, look);
+        showing = state;
+        return render();
+      }
+      if ((hit = el("[data-show]"))) {
+        if (showing === hit.dataset.show) return;
+        showing = hit.dataset.show;
+        return render();
+      }
+    });
+    // The theme cards act as radio buttons for the keyboard too.
+    root.addEventListener("keydown", (e) => {
+      if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-theme-name]")) {
+        e.preventDefault();
+        e.target.click();
+      }
+    });
+
+    window.kdTheme = (fresh) => {
+      data = fresh;
+      render();
+    };
+    // A refused change (kdSaved with an error): show what's really saved.
+    window.kdThemeResync = () => {
+      if (data) window.ipc.postMessage("theme");
+    };
+    // Opened (every time: the dock's menu may have changed things, a theme file may be new).
+    window.kdShowTheme = () => window.ipc.postMessage("theme");
+    if (!root.hidden) window.kdShowTheme(); // started with --page theme
   })();
 </script>
 </body>

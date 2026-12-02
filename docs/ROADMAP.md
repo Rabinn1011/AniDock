@@ -203,7 +203,12 @@ Repo stays **private** until this milestone is done.
   and a card per section below; drag on either
 - ✅ 7.3b "Pin apps" page (user, 4.1): installed apps (Start menu) with a pin toggle + section picker —
   pin apps without opening them first. Its own page (user's pick over a "+ App" button on the section cards)
-- ☐ 7.4 Theme picker + live preview; effect intensity slider; Appearance (look + looks per state, now only in the menu)
+- ✅ 7.4 Theme picker + live preview; effect intensity slider; Appearance (look + looks per state, now only in the menu).
+  Layout (user, 2026-12-02, after clickable mockups of three): **B** — a preview that stays on top (pick the situation:
+  desktop / window open / maximized / Start / Task View / energy saver; click an icon to try the effect level), with
+  **C's** theme list (radio cards) and effect-level cards; looks per state as button rows. Appearance is **greyed out**
+  for a solid theme (Anime Paper: its paper covers the backdrop, so looks change nothing) with a note saying why;
+  the note also says looks show best with Default and Anime Night
 - Budget check: —
 
 ## Phase 8 — Polish & ship (→ v1.0)
@@ -1144,3 +1149,14 @@ Repo stays **private** until this milestone is done.
   move it, unpin + undo, Pinned only, shown on the Sections page. RAM (release, all processes; ±3 MB run to run): Pin apps
   ~64–67 MB while open, Sections ~57–62, General ~48–51. 226 tests.
 - 2026-12-02 — User tested 7.3b live: an app pinned from Pin apps launches from the dock and its window lands on that pin.
+- 2026-12-02 — 7.4 done (`settings/src/themes.rs`; config.rs, page.html). Settings → Theme: a preview that stays on top
+  (a wallpaper with a mini dock drawn in HTML/CSS from the theme's own values: colours, roundness, ink edge, screentone,
+  cel band, icon outlines, plates; buttons for the situation — desktop / window open / maximized / Start / Task View /
+  energy saver — show that state's look; clicking an icon plays a rough CSS stand-in of the effect level), the themes as
+  radio cards (built-in + the themes folder's files, read fresh each time the page opens, `based_on` merged like the
+  dock does; a file that doesn't parse says why), "Open themes folder", effect-level cards (Theme's choice = key removed),
+  and a row of look buttons per state ("Same as desktop" = key removed, an emptied `[dock.look_when]` goes too; energy
+  saver offers no blur, like the menu). A solid theme (surface fill ≥ 0.9: Anime Paper) greys the looks out with a note;
+  a note also says looks show best with Default and Anime Night (user). Windows' animation effects off → a note that the
+  dock plays none. Tested over DevTools on a scratch config (cdp74.mjs: 15 checks incl. an own theme and a broken
+  file). RAM (release, all processes): Theme page 52.0–52.3 MB vs General 51.4–54.2 — no extra cost. 13 settings tests.

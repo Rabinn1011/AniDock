@@ -14,6 +14,7 @@ mod autostart;
 mod config;
 mod icons;
 mod sections;
+mod themes;
 
 use std::cell::RefCell;
 use std::num::NonZeroIsize;
@@ -327,6 +328,16 @@ fn on_message(text: &str) {
         // The Sections page was opened for the first time.
         ICONS_WANTED.set(true);
         return load_icons();
+    }
+    if text == "theme" {
+        // The Theme page was opened (every time: a theme file saved meanwhile shows up).
+        return run_script(&format!("kdTheme({})", themes::page_json()));
+    }
+    if text == "open themes" {
+        if let Err(e) = themes::open_folder() {
+            run_script(&format!("kdSaved({})", js_string(&e)));
+        }
+        return;
     }
     if text == "apps" {
         // The Pin apps page was opened for the first time: the Start menu's apps.
