@@ -231,7 +231,7 @@ Repo stays **private** until this milestone is done.
     (user); right-click → Add / Remove, greyed out when it wouldn't fit; drag to reorder (user)
   - ✅ 8.0d Settings: a Top bar group on General (switch, clock place, trail, click effects), Top bar look on Theme,
     a Top bar card on Sections (add / remove / drag, widgets to and from sections; ones without room marked) (user)
-  - ☐ 8.0e Polish + budget check of the whole bar
+  - ✅ 8.0e Budget check of the whole bar (polish left for later: user found no obvious issues in daily use)
   - ☐ 8.0f App switcher (user, 2026-12-02): click the app name → the running apps, click one to switch to it;
     exists only while open. A list (icon + name) or cards with live previews — decide with clickable mockups
 - ☐ 8.1 Multi-monitor: dock per monitor or primary only (setting)
@@ -1235,3 +1235,9 @@ Repo stays **private** until this milestone is done.
   sections, apps are refused. The settings exe asks the bar (`TOP_FIT_MSG`, SendMessageTimeout 300 ms) how many
   widgets it had no room for; the card marks the leftmost ones. Tested on a scratch config via DevTools (add past the
   room → 7 of 12 marked, screenshot showed exactly the other 5; drags; refusals; undo; switches live). 229 tests.
+- 2026-12-02 — 8.0e done: budget check of the whole top bar; the user skipped a polish pass (used it all day, nothing
+  obvious — polish later). Release, user's config (Dodge, bar on, clock centre, trail + effects, 6 widgets), same exe
+  A/B on config copies, 4 alternating rounds × 30 s: bar off 0.028% CPU / 18.6 MB / 29 threads / GPU ~0% vs bar on
+  0.064% / 19.5 MB / 32 threads / GPU 0.05% ✅. Hover sweeps along the bar (one pass a second, 3 × 8 s) 1.70–1.78%
+  (< 3% ✅); 4 clicks on the clock with effects peak 23.0 MB ✅. Settings with the 8.0d additions, per page: General
+  53 / Sections 59 / Pin apps 67 / Theme 54 MB (Phase 7: 52 / 58 / 66 / 55 — noise), nothing left after closing.
