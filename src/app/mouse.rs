@@ -139,8 +139,12 @@ pub(super) fn update_ghost(dock: &Dock) {
     });
 }
 
-/// Which part of the status island is at (`x`, `y`) (window coordinates, logical px)?
+/// Which part of the status island is at (`x`, `y`) (the dock window's coordinates, logical
+/// px)? None while the status items are in the top bar (8.0a: its own window handles them).
 pub(super) fn status_part(x: f32, y: f32) -> Option<status::Part> {
+    if status_on_top() {
+        return None;
+    }
     STATUS.with(|s| s.try_borrow().ok()?.hit(x, y))
 }
 
@@ -267,11 +271,20 @@ pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
     } else {
         DOCK.with(|d| Some(d.try_borrow().ok()?.preview_facts(app_id)))?
     };
-    let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
-    let dpi = dock_dpi(unsafe { GetDpiForWindow(main) });
+    // A status item's label while they're in the top bar (8.0a): measured from the bar's
+    // window, at the screen's own scale, hanging below it.
+    let status_key = app_id.starts_with("status:");
+    let top = TOP_HWND.load(Ordering::SeqCst);
+    let (window, dpi, below) = if status_key && status_on_top() && top != 0 {
+        let top = HWND(top as *mut _);
+        (top, unsafe { GetDpiForWindow(top) }, true)
+    } else {
+        let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+        (main, dock_dpi(unsafe { GetDpiForWindow(main) }), false)
+    };
     let scale = dpi as f32 / 96.0;
     let mut r = RECT::default();
-    unsafe { GetWindowRect(main, &mut r).ok()? };
+    unsafe { GetWindowRect(window, &mut r).ok()? };
     Some(facts.map(|f| preview::Facts {
         app_id: app_id.to_owned(),
         name: f.name,
@@ -280,5 +293,6 @@ pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
         x: r.left + (f.x * scale).round() as i32,
         bottom: r.top + (f.bottom * scale).round() as i32,
         dpi,
+        below,
     }))
 }

@@ -21,6 +21,12 @@ pub(super) const CMD_THEMES_FOLDER: u32 = 102;
 pub(super) const CMD_SETTINGS: u32 = 103;
 /// Dock mode → mode i of `DockMode::ALL` (7.1b).
 pub(super) const CMD_MODE: u32 = 800;
+/// Top bar → Show top bar / Hover trail / Click effects (8.0a).
+pub(super) const CMD_TOP_BAR: u32 = 104;
+pub(super) const CMD_TOP_TRAIL: u32 = 105;
+pub(super) const CMD_TOP_FX: u32 = 106;
+/// Appearance → Top bar → Same as the dock (+ 0), or look i of `Look::ALL` (+ 1 + i).
+pub(super) const CMD_TOP_LOOK: u32 = 110;
 /// Theme → theme number i of `theme::names()` (6.1).
 pub(super) const CMD_THEME: u32 = 600;
 /// At most this many themes in the menu.
@@ -63,6 +69,16 @@ pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
         }
         appearance.submenu(state.label(), sub);
     }
+    // The top bar's own look (8.0a, user: just the looks, no states).
+    appearance.separator();
+    let top = menu::Menu::new()?;
+    let own = top_bar_look();
+    top.check_item(CMD_TOP_LOOK, "Same as the dock", own.is_none());
+    top.separator();
+    for (i, look) in look::Look::ALL.into_iter().enumerate() {
+        top.check_item(CMD_TOP_LOOK + 1 + i as u32, look.label(), own == Some(look));
+    }
+    appearance.submenu("Top bar", top);
     m.submenu("Appearance", appearance);
     // Themes (6.1): the built-in ones, then the files in the themes folder.
     let themes = menu::Menu::new()?;
@@ -97,6 +113,14 @@ pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
         modes.check_item(CMD_MODE + i as u32, each.label(), each == mode());
     }
     m.submenu("Dock mode", modes);
+    // Top bar (8.0a): on / off, and its own effect switches.
+    let top = menu::Menu::new()?;
+    let (trail, effects) = top_bar_fx();
+    top.check_item(CMD_TOP_BAR, "Show top bar", top_bar_wanted());
+    top.separator();
+    top.check_item(CMD_TOP_TRAIL, "Hover trail", trail);
+    top.check_item(CMD_TOP_FX, "Click effects", effects);
+    m.submenu("Top bar", top);
     m.check_item(CMD_BOOT, "Open at boot", autostart::enabled());
     m.separator();
     m.item(CMD_EXIT, "Exit");
@@ -122,6 +146,30 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
             let picked = config::DockMode::ALL[(cmd - CMD_MODE) as usize];
             want_mode(picked);
             config::save_mode(picked);
+        }
+        Some(CMD_TOP_BAR) => {
+            let on = !top_bar_wanted();
+            want_top_bar(on);
+            config::save_top_bar(on);
+        }
+        Some(cmd)
+            if (CMD_TOP_LOOK..=CMD_TOP_LOOK + look::Look::ALL.len() as u32).contains(&cmd) =>
+        {
+            let own = (cmd - CMD_TOP_LOOK)
+                .checked_sub(1) // 0 = the same as the dock
+                .map(|i| look::Look::ALL[i as usize]);
+            want_top_bar_look(own);
+            config::save_top_bar_look(own);
+        }
+        Some(cmd @ (CMD_TOP_TRAIL | CMD_TOP_FX)) => {
+            let (mut trail, mut effects) = top_bar_fx();
+            if cmd == CMD_TOP_TRAIL {
+                trail = !trail;
+            } else {
+                effects = !effects;
+            }
+            want_top_bar_fx(trail, effects);
+            config::save_top_bar_fx(trail, effects);
         }
         Some(CMD_BOOT) => autostart::set(!autostart::enabled()),
         Some(CMD_THEMES_FOLDER) => {
@@ -427,7 +475,7 @@ pub(super) fn settle_for_menu(hwnd: HWND) {
             .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
     });
     if changed {
-        request_frame();
+        request_status_frame();
     }
     // About once per screen refresh; Present waits for the refresh anyway.
     unsafe { SetTimer(Some(hwnd), MENU_FRAME_TIMER, 15, None) };

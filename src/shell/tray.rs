@@ -59,11 +59,19 @@ fn class_of(hwnd: HWND) -> String {
     String::from_utf16_lossy(&class[..n])
 }
 
+/// Where the flyout goes once open (screen px). Windows opens it where the hidden taskbar's `^`
+/// would be — right over our island (and our `^`) — so we move it.
+#[derive(Clone, Copy, Debug)]
+pub enum Place {
+    /// Lifted so its bottom edge is at most this y (the bottom-right status island).
+    Above(i32),
+    /// Its top-right corner at (`right`, `top`): under the top bar's `^` (8.0a).
+    Below { top: i32, right: i32 },
+}
+
 /// Open the flyout, or close it if it's open (`was_open`: checked when the button went down,
-/// before our click could change anything). `max_bottom`: the screen y (physical px) the
-/// flyout must stay above — Windows opens it where the hidden taskbar's `^` would be, right
-/// over our island (and our `^`), so we lift it.
-pub fn toggle(was_open: bool, max_bottom: i32) {
+/// before our click could change anything), then move it to `place`.
+pub fn toggle(was_open: bool, place: Place) {
     if was_open {
         if flyout_open() {
             press_keys(&[VK_ESCAPE]);
@@ -78,7 +86,7 @@ pub fn toggle(was_open: bool, max_bottom: i32) {
         .spawn(move || {
             let opened = open_flyout();
             if opened {
-                lift_flyout(max_bottom);
+                move_flyout(place);
             }
             if cfg!(debug_assertions) {
                 eprintln!("{} tray flyout opened: {opened}", crate::app::log_time());
@@ -90,20 +98,29 @@ pub fn toggle(was_open: bool, max_bottom: i32) {
     }
 }
 
-/// Once the flyout has the focus, move it up so its bottom edge is at `max_bottom`.
-fn lift_flyout(max_bottom: i32) {
+/// Once the flyout has the focus, move it to `place`.
+fn move_flyout(place: Place) {
     for _ in 0..20 {
         if flyout_open() {
             let flyout = unsafe { GetForegroundWindow() };
             let mut r = RECT::default();
             unsafe {
-                if GetWindowRect(flyout, &mut r).is_ok() && r.bottom > max_bottom {
-                    let top = max_bottom - (r.bottom - r.top);
+                if GetWindowRect(flyout, &mut r).is_err() {
+                    return;
+                }
+                let to = match place {
+                    Place::Above(max_bottom) if r.bottom > max_bottom => {
+                        Some((r.left, max_bottom - (r.bottom - r.top)))
+                    }
+                    Place::Above(_) => None,
+                    Place::Below { top, right } => Some((right - (r.right - r.left), top)),
+                };
+                if let Some((x, y)) = to {
                     let _ = SetWindowPos(
                         flyout,
                         None,
-                        r.left,
-                        top,
+                        x,
+                        y,
                         0,
                         0,
                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,

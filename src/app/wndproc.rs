@@ -19,6 +19,12 @@ pub(super) extern "system" fn wndproc(
                 appbar::register(hwnd);
                 trayicon::add(hwnd); // the new Explorer has an empty tray
                 relayout(hwnd, GetDpiForWindow(hwnd));
+                reclaim_top_bar(); // the top bar's edge too (8.0a)
+                LRESULT(0)
+            }
+            // The top bar setting changed (8.0a): make / remove / re-place it.
+            TOP_MSG => {
+                sync_top_bar();
                 LRESULT(0)
             }
             // The shell says something changed on our edge (e.g. the taskbar moved/resized).
@@ -287,21 +293,24 @@ pub(super) extern "system" fn wndproc(
                     start_drag(hwnd, i, lparam);
                     return LRESULT(0);
                 }
-                // Over the status island: highlight it, and the dock isn't hovered.
+                // Over the status island: highlight it, and the dock isn't hovered. (Not while
+                // the status items are in the top bar, 8.0a: then the top bar handles them.)
                 let (x, y) = (mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
                 let part = status_part(x, y);
-                let changed = STATUS.with(|s| {
-                    s.try_borrow_mut().is_ok_and(|mut s| {
-                        // `|` (not `||`): do both.
-                        s.set_hover(part) | s.set_pointer(Some((x, y)))
-                    })
-                });
+                let island_here = !status_on_top();
+                let changed = island_here
+                    && STATUS.with(|s| {
+                        s.try_borrow_mut().is_ok_and(|mut s| {
+                            // `|` (not `||`): do both.
+                            s.set_hover(part) | s.set_pointer(Some((x, y)))
+                        })
+                    });
                 if changed {
                     request_frame();
                 }
                 // On the battery or the speaker: its hover label (5.4, 5.7).
                 let label = STATUS.with(|s| {
-                    let s = s.try_borrow().ok()?;
+                    let s = s.try_borrow().ok().filter(|_| island_here)?;
                     if s.on_battery(x, y) {
                         Some(BATTERY_KEY)
                     } else if s.on_speaker(x, y) {
@@ -332,10 +341,11 @@ pub(super) extern "system" fn wndproc(
                 release_squash();
                 set_pointer(None);
                 backdrop_if_due(); // waited for the pointer to leave (6.2b)
-                let changed = STATUS.with(|s| {
-                    s.try_borrow_mut()
-                        .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
-                });
+                let changed = !status_on_top()
+                    && STATUS.with(|s| {
+                        s.try_borrow_mut()
+                            .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
+                    });
                 if changed {
                     request_frame();
                 }
@@ -428,7 +438,8 @@ pub(super) extern "system" fn wndproc(
                                 let (_, window_top, ..) = LAST_PLACEMENT.get();
                                 let scale = dock_scale(hwnd);
                                 let bar_top = window_top + (dock::HEADROOM * scale) as i32;
-                                tray::toggle(TRAY_WAS_OPEN.get(), bar_top - (8.0 * scale) as i32)
+                                let place = tray::Place::Above(bar_top - (8.0 * scale) as i32);
+                                tray::toggle(TRAY_WAS_OPEN.get(), place)
                             }
                             status::Part::Clock => winops::press_keys(&[VK_LWIN, VK_N]),
                             status::Part::Quick => winops::press_keys(&[VK_LWIN, VK_A]),
@@ -636,6 +647,7 @@ pub(super) extern "system" fn wndproc(
             WM_ENDSESSION => {
                 if wparam.0 != 0 {
                     appbar::unregister(hwnd);
+                    release_top_bar();
                     trayicon::remove(hwnd);
                     taskbar::restore();
                 }
@@ -643,6 +655,7 @@ pub(super) extern "system" fn wndproc(
             }
             WM_DESTROY => {
                 appbar::unregister(hwnd); // give the screen edge back first
+                release_top_bar(); // and the top bar's (8.0a)
                 trayicon::remove(hwnd);
                 taskbar::restore(); // then the user's own taskbar setting
                 // Then release GPU objects (if busy, they're freed when the thread ends).

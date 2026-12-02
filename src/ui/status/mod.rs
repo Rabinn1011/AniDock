@@ -34,7 +34,8 @@ use std::cell::RefCell;
 
 use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Globalization::{
-    DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
+    DATE_SHORTDATE, GetDateFormatEx, GetLocaleInfoEx, GetTimeFormatEx, LOCALE_SSHORTDATE,
+    TIME_NOSECONDS,
 };
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -79,6 +80,23 @@ const RED: Tone = (Role::Bad, 1.0);
 const AMBER: Tone = (Role::Warn, 1.0);
 const GREEN: Tone = (Role::Good, 1.0);
 
+/// Where the status items live (8.0a).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Form {
+    /// The island in the dock's bottom-right corner, on its own bar surface; the clock on two
+    /// lines (time over date).
+    Island,
+    /// The right end of the top bar, `height` logical px tall; no surface of its own (the bar
+    /// paints the strip), the clock on one line ("Wed 2 Dec  17:59", the date dimmer), no
+    /// hover trail.
+    Bar { height: f32 },
+}
+
+/// Gap between the top bar's status items and the screen's right edge, and between its date and
+/// time (logical px).
+const BAR_RIGHT_GAP: f32 = 6.0;
+const DATE_GAP: f32 = 6.0;
+
 /// The buttons in the island, left to right.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Part {
@@ -93,9 +111,11 @@ pub enum Part {
 pub struct Status {
     dwrite: Option<IDWriteFactory>,
     font: Option<IDWriteTextFormat>,
+    form: Form,
     time: String,
     date: String,
-    /// The clock's two lines, laid out (measured) for drawing, and their widths.
+    /// The clock's two pieces, laid out (measured) for drawing, and their widths: time and
+    /// date (island, two lines), or date and time (bar, side by side).
     lines: Vec<(IDWriteTextLayout, f32)>,
     clock_w: f32,
     quick: quick::State,
@@ -110,22 +130,28 @@ pub struct Status {
     /// Hover trail, like the dock's (3.7): on/off, the mouse's x while over the island, and
     /// the island's own dust.
     trail: bool,
+    /// The hover trail in the top bar too (its own switch, user: off unless asked).
+    bar_trail: bool,
     pointer: Option<f32>,
     sweep: dust::Sweep,
     puffs: dust::Puffs,
-    /// The island's content, drawn once per change (6.0a). Key: (time, date, quick state,
-    /// width). A `RefCell` because painting only borrows the island.
-    content: RefCell<Cached<(String, String, quick::State, f32)>>,
+    /// The island's content, drawn once per change (6.0a). A `RefCell` because painting only
+    /// borrows the island.
+    content: RefCell<Cached<ContentKey>>,
 }
+
+/// What the cached content was drawn for: time, date, quick state, width, height.
+type ContentKey = (String, String, quick::State, f32, f32);
 
 impl Default for Status {
     fn default() -> Self {
         let dwrite: Option<IDWriteFactory> =
             unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok() };
-        let font = dwrite.as_ref().and_then(|d| clock_font(d).ok());
+        let font = dwrite.as_ref().and_then(|d| clock_font(d, FONT_SIZE).ok());
         let mut status = Self {
             dwrite,
             font,
+            form: Form::Island,
             time: String::new(),
             date: String::new(),
             lines: Vec::new(),
@@ -137,6 +163,7 @@ impl Default for Status {
             hover: [Tween::new(0.0, HOVER_FADE, ease_out_cubic); 3],
             squash: [Squash::default(); 3],
             trail: false,
+            bar_trail: false,
             pointer: None,
             sweep: dust::Sweep::default(),
             puffs: dust::Puffs::default(),
@@ -151,24 +178,67 @@ impl Status {
     /// Re-read the clock. Returns true if the text changed (needs a frame).
     pub fn refresh(&mut self) -> bool {
         let now = unsafe { GetLocalTime() };
-        let (time, date) = (format_time(&now), format_date(&now));
+        let time = format_time(&now);
+        let date = match self.form {
+            Form::Island => format_date(&now),
+            Form::Bar { .. } => format_bar_date(&now),
+        };
         if time == self.time && date == self.date {
             return false;
         }
         self.time = time;
         self.date = date;
-        let lines: Vec<_> = [&self.time, &self.date]
+        let order = match self.form {
+            Form::Island => [&self.time, &self.date],
+            Form::Bar { .. } => [&self.date, &self.time],
+        };
+        let lines: Vec<_> = order
             .into_iter()
             .filter_map(|text| self.layout(text))
             .collect();
         self.lines = lines;
-        self.clock_w = self
-            .lines
-            .iter()
-            .map(|(_, w)| *w)
-            .fold(0.0, f32::max)
-            .ceil();
+        let widths = self.lines.iter().map(|(_, w)| *w);
+        self.clock_w = match self.form {
+            Form::Island => widths.fold(0.0, f32::max),
+            Form::Bar { .. } => widths.sum::<f32>() + DATE_GAP,
+        }
+        .ceil();
         true
+    }
+
+    /// Move the status items to the island or the top bar (8.0a). Returns true if that changed
+    /// anything (redraw wherever they are now).
+    pub fn set_form(&mut self, form: Form) -> bool {
+        if form == self.form {
+            return false;
+        }
+        self.form = form;
+        self.pointer = None;
+        self.puffs.clear();
+        self.theme_changed(); // another font size: lay everything out again
+        true
+    }
+
+    /// Is it in the top bar?
+    pub fn on_top(&self) -> bool {
+        matches!(self.form, Form::Bar { .. })
+    }
+
+    /// The height the items are laid out in: the dock's bar, or the top bar.
+    fn height(&self) -> f32 {
+        match self.form {
+            Form::Island => BAR_HEIGHT,
+            Form::Bar { height } => height,
+        }
+    }
+
+    /// Text size: Windows 11's clock size in the island; in the top bar it grows a little with
+    /// the bar (12 at the slimmest, 15 at the roomiest).
+    fn font_size(&self) -> f32 {
+        match self.form {
+            Form::Island => FONT_SIZE,
+            Form::Bar { height } => (height * 0.38).clamp(12.0, 15.0),
+        }
     }
 
     /// New network / volume / battery state. Returns true if anything drawn changed.
@@ -224,15 +294,28 @@ impl Status {
     }
 
     /// Where the island is (surface coordinates, logical px): bottom-right, level with the
-    /// dock's bar.
+    /// dock's bar — or the top bar's right end.
     pub fn rect(&self) -> D2D_RECT_F {
         let (w, h) = self.surface;
-        let right = w - RIGHT_GAP;
-        D2D_RECT_F {
-            left: right - self.width(),
-            top: h - BAR_HEIGHT,
-            right,
-            bottom: h,
+        match self.form {
+            Form::Island => {
+                let right = w - RIGHT_GAP;
+                D2D_RECT_F {
+                    left: right - self.width(),
+                    top: h - BAR_HEIGHT,
+                    right,
+                    bottom: h,
+                }
+            }
+            Form::Bar { height } => {
+                let right = w - BAR_RIGHT_GAP;
+                D2D_RECT_F {
+                    left: right - self.width(),
+                    top: 0.0,
+                    right,
+                    bottom: height,
+                }
+            }
         }
     }
 
@@ -268,7 +351,7 @@ impl Status {
     /// Where a privacy icon's hover label goes (like the battery's).
     pub fn privacy_label_spot(&self, sensor: privacy::Sensor) -> Option<(f32, f32)> {
         let (_, left) = self.privacy_icons().find(|&(s, _)| s == sensor)?;
-        Self::label_spot((left, left + ICON), self.rect())
+        self.label_spot((left, left + ICON))
     }
 
     /// Where the `^` button ends and the quick group begins (surface x).
@@ -335,7 +418,7 @@ impl Status {
     /// (surface coordinates).
     pub fn fx_spot(&self, part: Part, x: f32) -> (f32, f32) {
         let r = self.rect();
-        let y = r.top + BAR_HEIGHT / 2.0;
+        let y = r.top + self.height() / 2.0;
         let left = r.left + PAD;
         let cx = match part {
             Part::Tray => left + CHEVRON_W / 2.0,
@@ -367,18 +450,24 @@ impl Status {
     }
 
     /// Where the battery's hover label goes: its centre x and the label's bottom edge, 8 px
-    /// above the island (window coordinates).
+    /// above the island — or, in the top bar, its top edge 8 px below the bar (window
+    /// coordinates).
     pub fn battery_label_spot(&self) -> Option<(f32, f32)> {
-        Self::label_spot(self.battery_span()?, self.rect())
+        self.label_spot(self.battery_span()?)
     }
 
     /// Where the speaker's hover label goes (like the battery's).
     pub fn speaker_label_spot(&self) -> Option<(f32, f32)> {
-        Self::label_spot(self.speaker_span()?, self.rect())
+        self.label_spot(self.speaker_span()?)
     }
 
-    fn label_spot((left, right): (f32, f32), island: D2D_RECT_F) -> Option<(f32, f32)> {
-        Some(((left + right) / 2.0, island.top - 8.0))
+    fn label_spot(&self, (left, right): (f32, f32)) -> Option<(f32, f32)> {
+        let r = self.rect();
+        let y = match self.form {
+            Form::Island => r.top - 8.0,
+            Form::Bar { .. } => r.bottom + 8.0,
+        };
+        Some(((left + right) / 2.0, y))
     }
 
     /// The mouse is over `part` (or not over the island). Returns true if that needs a redraw.
@@ -418,7 +507,8 @@ impl Status {
     /// The theme changed (6.1): re-make the font with the theme's and lay the text out again
     /// (another font = other widths).
     pub fn theme_changed(&mut self) {
-        self.font = self.dwrite.as_ref().and_then(|d| clock_font(d).ok());
+        let size = self.font_size();
+        self.font = self.dwrite.as_ref().and_then(|d| clock_font(d, size).ok());
         self.time.clear(); // so `refresh` lays the clock out again
         self.refresh();
         self.battery_text = self
@@ -436,6 +526,19 @@ impl Status {
         }
     }
 
+    /// The top bar's own trail switch (it also needs the dock's, which carries the effect level).
+    pub fn set_bar_trail(&mut self, on: bool) {
+        self.bar_trail = on;
+        if !on && self.on_top() {
+            self.puffs.clear();
+        }
+    }
+
+    /// Does the trail play where the items are now?
+    fn trail_here(&self) -> bool {
+        self.trail && (!self.on_top() || self.bar_trail)
+    }
+
     /// The mouse is at (`x`, `y`) (window coordinates, logical px), or gone (`None`). Returns
     /// true if that needs a frame (the trail follows every move over the island).
     pub fn set_pointer(&mut self, at: Option<(f32, f32)>) -> bool {
@@ -443,7 +546,7 @@ impl Status {
         let x = at
             .filter(|&(x, y)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
             .map(|(x, _)| x);
-        let changed = self.trail && x != self.pointer;
+        let changed = self.trail_here() && x != self.pointer;
         self.pointer = x;
         changed
     }
@@ -459,8 +562,14 @@ impl Status {
             moving |= s.step(dt);
         }
         moving |= self.puffs.step(dt);
-        let y = self.rect().top + dust::TRAIL_Y;
-        let pointer = self.pointer.filter(|_| self.trail);
+        // Along the floor: the island's (as on the dock), or just above the top bar's bottom
+        // line (the puffs rise ~20 px: they stay inside the 28 px bar).
+        let floor = match self.form {
+            Form::Island => dust::TRAIL_Y,
+            Form::Bar { height } => height - 5.0,
+        };
+        let y = self.rect().top + floor;
+        let pointer = self.pointer.filter(|_| self.trail_here());
         moving |= self.sweep.kick(pointer, dt, y, &mut self.puffs);
         moving
     }

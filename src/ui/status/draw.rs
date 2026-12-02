@@ -8,21 +8,35 @@ impl Status {
             return Ok(());
         }
         let r = self.rect();
+        let on_top = self.on_top();
         unsafe {
             let brush = dc.CreateSolidColorBrush(&ink(Role::Ink, 1.0), None)?;
-            // Same surface as the dock's bar (render/surface.rs).
-            crate::render::surface::paint(dc, &brush, r);
+            // Same surface as the dock's bar (render/surface.rs). In the top bar, the bar's
+            // strip is already behind it.
+            if !on_top {
+                crate::render::surface::paint(dc, &brush, r);
+            }
 
             // Hover-trail dust: on the island, behind the highlights and icons (as on the dock).
             self.puffs.paint_gpu(dc, &brush);
 
-            // Hover highlights, one per part, inset from the island's edge.
+            // Hover highlights, one per part, inset from the island's edge (in the top bar:
+            // from its top and its bottom line).
             let (tray_end, split) = (self.tray_end(), self.split());
             let parts = [
                 (r.left + 5.0, tray_end),
                 (tray_end, split),
                 (split, r.right - 5.0),
             ];
+            let (inset_top, inset_bottom) = if on_top { (3.0, 4.0) } else { (6.0, 6.0) };
+            let radius = if on_top {
+                ((r.bottom - r.top - 7.0) / 2.0)
+                    .min(theme::bar_radius())
+                    .min(8.0)
+            } else {
+                theme::bar_radius() - 5.0
+            }
+            .max(0.0);
             for ((left, right), tween) in parts.into_iter().zip(&self.hover) {
                 let hover = tween.value();
                 if hover > 0.0 {
@@ -30,12 +44,12 @@ impl Status {
                     let highlight = D2D1_ROUNDED_RECT {
                         rect: D2D_RECT_F {
                             left,
-                            top: r.top + 6.0,
+                            top: r.top + inset_top,
                             right,
-                            bottom: r.bottom - 6.0,
+                            bottom: r.bottom - inset_bottom,
                         },
-                        radiusX: (theme::bar_radius() - 5.0).max(0.0),
-                        radiusY: (theme::bar_radius() - 5.0).max(0.0),
+                        radiusX: radius,
+                        radiusY: radius,
                     };
                     dc.FillRoundedRectangle(&highlight, &brush);
                 }
@@ -49,6 +63,7 @@ impl Status {
                 self.date.clone(),
                 self.quick,
                 (r.right - r.left),
+                self.height(),
             );
             let mut content = self.content.borrow_mut();
             if self.squash.iter().all(|s| s.amount() == 0.0) {
@@ -57,7 +72,7 @@ impl Status {
             }
             // A part is squashed (6.4): the picture three times, each clipped to its part and
             // squashed (or not) about the middle of that part's icons' bottom edge.
-            let floor = r.top + BAR_HEIGHT / 2.0 + ICON / 2.0;
+            let floor = r.top + self.height() / 2.0 + ICON / 2.0;
             let spans = [(r.left, tray_end), (tray_end, split), (split, r.right)];
             let middles = [
                 r.left + PAD + CHEVRON_W / 2.0,
@@ -96,7 +111,7 @@ impl Status {
         brush: &ID2D1SolidColorBrush,
         r: D2D_RECT_F,
     ) -> Result<()> {
-        let mid = r.top + BAR_HEIGHT / 2.0;
+        let mid = r.top + self.height() / 2.0;
         unsafe {
             // The tray's `^`.
             brush.SetColor(&ink(INK.0, INK.1));
@@ -152,6 +167,22 @@ impl Status {
                 }
             }
 
+            if let Form::Bar { .. } = self.form {
+                // Top bar (8.0a): one line, right-aligned — the date a little dimmer, then the
+                // time.
+                let mut x = r.right - PAD - self.clock_w;
+                for (i, (layout, width)) in self.lines.iter().enumerate() {
+                    let dimmer = i == 0 && self.lines.len() > 1;
+                    brush.SetColor(&ink(INK.0, if dimmer { 0.62 } else { INK.1 }));
+                    let origin = Vector2 {
+                        X: x,
+                        Y: mid - LINE / 2.0,
+                    };
+                    dc.DrawTextLayout(origin, layout, brush, D2D1_DRAW_TEXT_OPTIONS_NONE);
+                    x += width + DATE_GAP;
+                }
+                return Ok(());
+            }
             // Clock: two lines, right-aligned like Windows 11's, centred vertically.
             brush.SetColor(&ink(INK.0, INK.1));
             let top = r.top + (BAR_HEIGHT - LINE * self.lines.len() as f32) / 2.0;

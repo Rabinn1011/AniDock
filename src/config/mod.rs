@@ -232,6 +232,21 @@ pub struct DockSettings {
     /// `--auto-hide-taskbar` flag, which still wins).
     #[serde(default)]
     pub taskbar: TaskbarSetting,
+    /// A thin bar along the top of the screen with the status items (8.0a, user's idea): the
+    /// clock, Wi-Fi, volume and battery stay in sight while the dock is away. Works with every
+    /// dock mode.
+    #[serde(default)]
+    pub top_bar: bool,
+    /// The hover trail and the click effects in the top bar (user: their own switches, off by
+    /// default — the bar stays calm unless asked). Both still follow the effect level.
+    #[serde(default)]
+    pub top_bar_trail: bool,
+    #[serde(default)]
+    pub top_bar_effects: bool,
+    /// The top bar's own look (user: just the five looks, no per-state ones); left out = the
+    /// same as the dock's, states included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_bar_look: Option<crate::render::look::Look>,
 }
 
 fn default_overlay_size() -> f32 {
@@ -309,6 +324,10 @@ impl Default for DockSettings {
             overlay_size: default_overlay_size(),
             reserve_size: default_reserve_size(),
             taskbar: TaskbarSetting::Hide,
+            top_bar: false,
+            top_bar_trail: false,
+            top_bar_effects: false,
+            top_bar_look: None,
         }
     }
 }
@@ -377,6 +396,12 @@ const HEADER: &str = "\
 #        'reserve', up to 1.5); reserve_size = the same for 'reserve' (1.0 = Windows' taskbar
 #        height). taskbar = 'hide' (Windows' taskbar is hidden while Kiradock runs) or
 #        'auto-hide' (only auto-hidden: it can slide up at the screen edge).
+#        top_bar = true puts a thin bar along the top of the screen with the clock, Wi-Fi,
+#        volume and battery (they leave the bottom-right island); maximized windows stop under
+#        it. top_bar_trail / top_bar_effects = true: the hover trail / click effects in it too
+#        (off by default) — all three also in the Kiradock menu → Top bar. top_bar_look = one of
+#        the looks for the top bar alone (left out = the same as the dock's) — also in the
+#        Kiradock menu → Appearance → Top bar.
 # [dock.look_when] a different look while: window_open, maximized, start_search, task_view,
 #        energy_saver (e.g. maximized = 'opaque'). Left out = same as `look`.
 #
@@ -529,6 +554,24 @@ pub fn save_effects(effects: Option<crate::theme::Preset>) {
 /// Save the dock mode (picked in the Kiradock menu, 7.1b).
 pub fn save_mode(mode: DockMode) {
     modify(|config| config.dock.mode = mode);
+}
+
+/// Save the top bar switch (Kiradock menu, 8.0a).
+pub fn save_top_bar(on: bool) {
+    modify(|config| config.dock.top_bar = on);
+}
+
+/// Save the top bar's own look (`None` = the same as the dock's).
+pub fn save_top_bar_look(look: Option<crate::render::look::Look>) {
+    modify(|config| config.dock.top_bar_look = look);
+}
+
+/// Save the top bar's effect switches (hover trail, click effects).
+pub fn save_top_bar_fx(trail: bool, effects: bool) {
+    modify(|config| {
+        config.dock.top_bar_trail = trail;
+        config.dock.top_bar_effects = effects;
+    });
 }
 
 /// Save the per-state looks.

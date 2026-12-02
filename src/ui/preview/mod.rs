@@ -100,10 +100,13 @@ pub struct Facts {
     /// Open windows and their titles (empty = not running).
     pub windows: Vec<(HWND, String)>,
     pub pixels: Option<Pixels>,
-    /// Screen px: the icon's centre x, and where the popup's bottom edge goes.
+    /// Screen px: the icon's centre x, and where the popup's bottom edge goes (or its top
+    /// edge, when `below`).
     pub x: i32,
     pub bottom: i32,
     pub dpi: u32,
+    /// Hang the popup *below* `bottom` instead of above it: labels of the top bar (8.0a).
+    pub below: bool,
 }
 
 /// The app's answer to "what's at icon `app_id` now?": `None` = it's busy (ask later),

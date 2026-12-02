@@ -9,6 +9,48 @@ fn next_minute_is_within_a_minute() {
     assert!((50..=60_050).contains(&ms), "{ms}");
 }
 
+#[test]
+fn day_or_month_first() {
+    assert!(!day_first("M/d/yyyy")); // US
+    assert!(day_first("dd.MM.yyyy")); // Turkish, German
+    assert!(day_first("dd/MM/yyyy")); // UK
+    assert!(!day_first("yyyy-MM-dd")); // ISO: month before day
+    assert!(day_first("'d'yyyy d MMMM")); // quoted text doesn't count... the first real one does
+    assert!(day_first("yyyy")); // neither: day first
+}
+
+#[test]
+fn top_bar_form() {
+    let mut s = island();
+    let island_rect = s.rect();
+    assert!(s.set_form(Form::Bar { height: 34.0 }));
+    assert!(
+        !s.set_form(Form::Bar { height: 34.0 }),
+        "no change, no redraw"
+    );
+    s.set_surface(D2D_SIZE_F {
+        width: 1536.0,
+        height: 34.0,
+    });
+    let r = s.rect();
+    // The right end of the bar, its full height.
+    assert_eq!((r.top, r.bottom), (0.0, 34.0));
+    assert_eq!(r.right, 1536.0 - BAR_RIGHT_GAP);
+    // The clock is one line: date and time side by side, so the items are wider than the island.
+    assert!(r.right - r.left > island_rect.right - island_rect.left);
+    // Clicks: the clock at the right end, the `^` at the left.
+    assert_eq!(s.hit(r.right - 10.0, 17.0), Some(Part::Clock));
+    assert_eq!(s.hit(r.left + 12.0, 17.0), Some(Part::Tray));
+    assert_eq!(s.hit(r.right - 10.0, 40.0), None, "below the bar");
+    // Labels hang below the bar.
+    if let Some((_, y)) = s.speaker_label_spot() {
+        assert_eq!(y, 34.0 + 8.0);
+    }
+    // And back.
+    assert!(s.set_form(Form::Island));
+    assert!(!s.on_top());
+}
+
 fn island() -> Status {
     let mut s = Status::default();
     assert!(s.refresh(), "first read changes the text");

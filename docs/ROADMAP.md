@@ -219,6 +219,17 @@ Repo stays **private** until this milestone is done.
   accepted in Phase 6). target/ cleaned 3.38 → 0.79 GB
 
 ## Phase 8 — Polish & ship (→ v1.0)
+- 8.0 **Top bar** (user's idea, 2026-12-02, after clickable mockups; they picked "Bar + left island" and then made
+  it flexible): a thin strip along the top of the screen with the status items, so the clock and battery stay in
+  sight while the dock is away. Its own switch, works with every dock mode
+  - ✅ 8.0a The bar: reserved top strip (28 px, fixed — user: 34 was "too thick", no height setting), status island's
+    items move up (one-line clock "Wed 2 Dec 17:59", date dimmer); labels and the tray flyout hang under it; own look
+    (Appearance → Top bar, or the dock's), own hover-trail / click-effect switches (off by default)
+  - ☐ 8.0b Active app name at the left end
+  - ☐ 8.0c Widgets in the bar: any widget, duplicates of the left island's allowed, a compact one-line form (icon +
+    number; no graph, no plate, no magnification); right-click → Add widget; where they sit, media widget width
+  - ☐ 8.0d Settings: top bar switch, look and effect switches on General / Theme; a top bar card on Sections
+  - ☐ 8.0e Polish + budget check of the whole bar
 - ☐ 8.1 Multi-monitor: dock per monitor or primary only (setting)
 - ☐ 8.2 Mixed-DPI and resolution-change handling
 - ☐ 8.3 Top-edge position support
@@ -1171,3 +1182,15 @@ Repo stays **private** until this milestone is done.
   modes run force-killed the copied test docks *with their watchdog*, so nothing put Windows' taskbar back until the
   user's dock was started again (its taskbar-state file kept the original setting). Test docks are now only ever closed
   with WM_CLOSE; the restore paths themselves were fine.
+- 2026-12-02 — 8.0a done (`app/topbar.rs`, `status::Form`): `[dock] top_bar` (+ `top_bar_trail`, `top_bar_effects`,
+  `top_bar_look`; Kiradock menu → Top bar, Appearance → Top bar). A second window of ours, an appbar on the top edge
+  (only the strip is reserved; the window reaches 56 px lower, click-through by window region, so click effects can
+  draw there for their half second). Drawn by a sibling renderer: the dock's GPU device, **Direct2D device** and
+  compositor — found live: with its own Direct2D factory every dock frame failed ("objects must be created from the
+  same factory": shared caches), the dock's ends showed stale frames and hover died. Its frames come through the same
+  loop, waiting on its own swap chain. The status island's code draws and hit-tests it in `Form::Bar`; the bottom-right
+  island is gone meanwhile and the dock has its room. Date = "ddd d MMM" or "ddd MMM d" by the user's short-date order
+  (locale names). Fullscreen hides it; Explorer restart re-claims it; exit / panic / end of session give the edge back.
+  Height: user saw 34 live ("too thick is really ugly") → 28 fixed, no setting. Budget (release, Reserve space, user's
+  config, same exe A/B 4 rounds): idle 0.059% → 0.061% CPU (noise), 18.6 → 19.0 MB, threads 30 = 30; sweeps over its
+  items 0.69–0.83% (trail off) / 1.43–1.99% (trail on); 6 clicks with effects peak 20.0 MB. 220 tests.

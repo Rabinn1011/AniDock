@@ -8,6 +8,7 @@
 //!   reload.rs   live config reload (4.5)
 //!   events.rs   window events, flashing, desktop state, fullscreen, re-sync
 //!   hiding.rs   dock modes: reserve the edge, or slide away over windows (7.1b)
+//!   topbar.rs   the top bar: the status items in a strip along the top of the screen (8.0a)
 
 mod behind;
 mod events;
@@ -19,6 +20,7 @@ mod mouse;
 pub(crate) mod profile;
 mod reload;
 mod sections;
+mod topbar;
 mod wndproc;
 
 // The app's files call each other's functions; these make them all visible in every
@@ -32,6 +34,7 @@ use menus::*;
 use mouse::*;
 use reload::*;
 use sections::*;
+use topbar::*;
 use wndproc::*;
 
 use crate::apps::{jumplist, tracker, winops};
@@ -307,6 +310,10 @@ pub fn run(args: &[String]) -> Result<()> {
             appbar::unregister(HWND(raw as *mut _));
             trayicon::remove(HWND(raw as *mut _));
         }
+        let top = TOP_HWND.load(Ordering::SeqCst);
+        if top != 0 {
+            appbar::unregister(HWND(top as *mut _)); // the top bar's strip too (8.0a)
+        }
         default_hook(info);
         unsafe {
             let _ = TerminateProcess(GetCurrentProcess(), 101);
@@ -468,17 +475,32 @@ pub fn run(args: &[String]) -> Result<()> {
                 RENDERER.with(|r| r.try_borrow().ok()?.as_ref().map(Renderer::frame_waitable));
             let mut handles: Vec<HANDLE> = waitable.filter(|_| want_frame).into_iter().collect();
             let frame = !handles.is_empty();
-            // The config folder's change handle (4.5) is always waited on, after the frame's.
+            // The top bar's frames (8.0a), on its own swap chain's signal, after the dock's.
+            let top = top_waitable();
+            handles.extend(top);
+            // The config folder's change handle (4.5) is always waited on, after the frames'.
             let watch = CONFIG_WATCH.with(|w| w.borrow().as_ref().map(config::Watch::handle));
             handles.extend(watch);
+            let timeout = if frame || top.is_some() {
+                FRAME_WAIT_MS
+            } else {
+                INFINITE
+            };
             let woke = MsgWaitForMultipleObjectsEx(
                 Some(&handles),
-                if frame { FRAME_WAIT_MS } else { INFINITE },
+                timeout,
                 QS_ALLINPUT,
                 MWMO_INPUTAVAILABLE,
             );
-            if watch.is_some() && woke.0 == WAIT_OBJECT_0.0 + frame as u32 {
+            let top_index = WAIT_OBJECT_0.0 + frame as u32;
+            let watch_index = top_index + top.is_some() as u32;
+            if watch.is_some() && woke.0 == watch_index {
                 config_folder_changed(hwnd);
+                continue;
+            }
+            // The top bar is ready for its frame (or it didn't signal in time: draw anyway).
+            if top.is_some() && (woke.0 == top_index || (woke == WAIT_TIMEOUT && !frame)) {
+                render_top();
                 continue;
             }
             // Safety net (found in 2.4): now and then the swap chain's "ready" signal never

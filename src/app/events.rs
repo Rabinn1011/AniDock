@@ -200,6 +200,7 @@ pub(super) fn check_fullscreen(hwnd: HWND) {
     }
     // Slid away (7.1b): stays hidden after the app; only its edge strip comes back.
     corner::step_aside(now || is_gone());
+    top_fullscreen(now); // the top bar steps aside too (8.0a)
     if now {
         preview::hide();
     }

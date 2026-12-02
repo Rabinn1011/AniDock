@@ -22,8 +22,11 @@ pub(super) fn press_squash(dock: Option<dock::Press>, island: Option<status::Par
         dock.is_some_and(|p| DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.press(p))));
     let island =
         island.is_some_and(|p| STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.press(p))));
-    if dock || island {
+    if dock {
         request_frame();
+    }
+    if island {
+        request_status_frame(); // the island or the top bar (8.0a)
     }
 }
 
@@ -31,8 +34,11 @@ pub(super) fn press_squash(dock: Option<dock::Press>, island: Option<status::Par
 pub(super) fn release_squash() {
     let dock = DOCK.with(|d| d.try_borrow_mut().is_ok_and(|mut d| d.release()));
     let island = STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.release()));
-    if dock | island {
+    if dock {
         request_frame();
+    }
+    if island {
+        request_status_frame();
     }
 }
 
@@ -132,4 +138,5 @@ pub(super) fn paint_fx(dc: &ID2D1DeviceContext) {
 /// The effect level changed: stop what it no longer allows.
 pub(super) fn fx_level_changed() {
     FX.with(|f| f.try_borrow_mut().map(|mut f| f.level_changed()).ok());
+    top_fx_level_changed(); // the top bar's own player (8.0a)
 }

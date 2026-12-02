@@ -181,31 +181,38 @@ pub(super) fn render_frame() {
                 height: size.height - below_bar() as f32 / dock_scale(main),
             };
             dock.set_surface(surface);
+            // The status items are in the top bar (8.0a): no island down here, the top bar's
+            // frames draw them. A plain flag, read once for the whole frame.
+            let island_here = !status_on_top();
             // The dock slides left rather than run into the status island (6.0). The island's
             // width changes rarely (clock text, battery), so reading it per frame is plenty.
-            let island = STATUS.with(|s| {
-                let mut status = s.try_borrow_mut().ok()?;
-                status.set_surface(surface);
-                Some(status.rect().left)
-            });
+            let island = island_here
+                .then(|| {
+                    STATUS.with(|s| {
+                        let mut status = s.try_borrow_mut().ok()?;
+                        status.set_surface(surface);
+                        Some(status.rect().left)
+                    })
+                })
+                .flatten();
             dock.set_island_left(island);
             let mut moving = profile::timed("tick", || dock.tick(dt));
             moving |= look::tick(dt); // fading from one look to another
+            top_follow_look(); // the top bar wears the same look
             play_dock_fx(&mut dock); // windows opened / closed, drops landed (6.5)
             moving |= step_fx(dt, &dock); // anime effects (6.3+), before the region below
             STATUS.with(|s| {
                 let mut status = s.try_borrow_mut().ok()?;
-                status.set_surface(surface);
-                moving |= profile::timed("tick", || status.tick(dt));
+                if island_here {
+                    status.set_surface(surface);
+                    moving |= profile::timed("tick", || status.tick(dt));
+                }
                 // The region clips drawing too, so set it *before* this frame goes on screen:
                 // otherwise a growing icon would be cut off for one frame.
-                profile::timed("region", || update_region(&dock, &status));
+                let island = island_here.then(|| status.rect());
+                profile::timed("region", || update_region(&dock, island));
                 // The blur under the bar and the island (Acrylic / Mica), in step with them.
-                let shapes = [
-                    Some(dock.bar_rect()),
-                    Some(status.rect()),
-                    dock.left_bar_rect(),
-                ];
+                let shapes = [Some(dock.bar_rect()), island, dock.left_bar_rect()];
                 let style = look::style();
                 let (blur, opacity) = (style.blur, style.blur_opacity);
                 let placed = profile::timed("backdrops", || {
@@ -221,7 +228,9 @@ pub(super) fn render_frame() {
                 renderer.draw_with(|dc, _| {
                     profile::timed("paint", || {
                         dock.paint(dc)?;
-                        STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))?;
+                        if island_here {
+                            STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))?;
+                        }
                         paint_fx(dc); // over both
                         Ok(())
                     })
@@ -277,7 +286,7 @@ pub(super) fn count_frame(was_animating: bool, animating: bool, now: Instant) {
 /// DirectComposition shows of us. Regions are in physical pixels relative to the window. Once
 /// set, Windows owns the region object (we must not delete it). Setting one costs ~1.3 ms, so
 /// we skip it when nothing changed (most frames).
-pub(super) fn update_region(dock: &Dock, status: &status::Status) {
+pub(super) fn update_region(dock: &Dock, island: Option<D2D_RECT_F>) {
     let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
     let scale = dock_scale(hwnd);
     // Round outwards, so the region never clips the antialiased edge of what we draw.
@@ -291,9 +300,10 @@ pub(super) fn update_region(dock: &Dock, status: &status::Status) {
     // effect plays (6.3+), the box it draws in, so it isn't clipped. That box blocks clicks
     // to what's behind it for the effect's half second; it's set when the effect starts and
     // ends, not per frame.
+    // (No island while the status items are in the top bar: an empty rectangle.)
     let rects = (
         physical(dock.hot_rect()),
-        physical(status.rect()),
+        island.map(physical).unwrap_or_default(),
         fx_rect().map(physical),
         dock.left_hot_rect().map(physical), // the left island (6.7b)
     );
@@ -330,7 +340,7 @@ pub(super) fn refresh_quick() {
         eprintln!("{} quick: {state:?} changed {changed}", log_time());
     }
     if changed {
-        request_frame();
+        request_status_frame(); // the island or the top bar
     }
 }
 
@@ -384,7 +394,7 @@ pub(super) fn tick_widgets(hwnd: HWND) {
 pub(super) fn tick_clock(hwnd: HWND) {
     let changed = STATUS.with(|s| s.try_borrow_mut().is_ok_and(|mut s| s.refresh()));
     if changed {
-        request_frame();
+        request_status_frame();
     }
     unsafe {
         SetTimer(Some(hwnd), CLOCK_TIMER, status::ms_to_next_minute(), None);

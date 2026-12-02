@@ -6,13 +6,13 @@
 //! Rule: every `register` must be matched by `unregister` before the window dies, otherwise the
 //! reserved strip can stay stuck until Explorer notices.
 
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromWindow,
+    GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
 use windows::Win32::UI::Shell::{
-    ABE_BOTTOM, ABM_ACTIVATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABM_WINDOWPOSCHANGED,
-    APPBARDATA, SHAppBarMessage,
+    ABE_BOTTOM, ABE_TOP, ABM_ACTIVATE, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS,
+    ABM_WINDOWPOSCHANGED, APPBARDATA, SHAppBarMessage,
 };
 use windows::Win32::UI::WindowsAndMessaging::WM_APP;
 
@@ -74,6 +74,38 @@ pub fn reserve_bottom(hwnd: HWND, height: i32) -> RECT {
         SHAppBarMessage(ABM_SETPOS, &mut abd);
     }
     abd.rc
+}
+
+/// The top bar (8.0a): reserve a strip `height` physical pixels tall along the top of the
+/// primary monitor (the dock's; per-monitor bars are 8.1). Returns the strip Windows granted.
+pub fn reserve_top(hwnd: HWND, height: i32) -> RECT {
+    let monitor = primary_rect();
+    let mut abd = data(hwnd);
+    abd.uEdge = ABE_TOP;
+    abd.rc = RECT {
+        bottom: monitor.top + height,
+        ..monitor
+    };
+    unsafe {
+        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+        // Keep our height under whatever top edge we were given, then claim it.
+        abd.rc.bottom = abd.rc.top + height;
+        SHAppBarMessage(ABM_SETPOS, &mut abd);
+    }
+    abd.rc
+}
+
+/// The primary monitor's bounds (the top bar's monitor, before it has a place of its own).
+fn primary_rect() -> RECT {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let monitor = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
+        let _ = GetMonitorInfoW(monitor, &mut info);
+    }
+    info.rcMonitor
 }
 
 /// Keep being an appbar (for the fullscreen and edge notifications) but reserve nothing, so

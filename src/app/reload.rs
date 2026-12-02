@@ -35,6 +35,9 @@ pub(super) fn apply_settings(dock: &mut Dock, settings: config::DockSettings) {
     want_sizes(settings.reserve_size, settings.overlay_size);
     want_taskbar(settings.taskbar);
     want_mode(settings.mode); // (both applied from the message loop)
+    want_top_bar(settings.top_bar); // (this one too, 8.0a)
+    want_top_bar_fx(settings.top_bar_trail, settings.top_bar_effects);
+    want_top_bar_look(settings.top_bar_look);
 }
 
 /// The effect level (anim/fx): the user's pick in the Kiradock menu, else the theme's preset —

@@ -151,7 +151,14 @@ impl Popup {
         let margin = (SCREEN_MARGIN * scale) as i32;
         let left =
             (facts.x - w / 2).clamp(left_edge + margin, (right_edge - margin - w).max(left_edge));
-        self.at = (left, facts.bottom - h);
+        self.at = (
+            left,
+            if facts.below {
+                facts.bottom
+            } else {
+                facts.bottom - h
+            },
+        );
         self.size = size;
         let rescale = scale != self.scale;
         self.scale = scale;
