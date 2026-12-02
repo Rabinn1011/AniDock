@@ -78,7 +78,7 @@ pub(super) fn start_drag(hwnd: HWND, index: usize, lparam: LPARAM) {
         eprintln!("{} drag icon {index}", log_time());
     }
     // Made after the dock borrow ends: creating a window sends messages.
-    match ghost::Ghost::new(pixels.as_ref(), dock_dpi(unsafe { GetDpiForWindow(hwnd) })) {
+    match ghost::Ghost::new(pixels.as_ref(), dock_dpi(screen_dpi(hwnd))) {
         Ok(g) => GHOST.with(|cell| *cell.borrow_mut() = Some(g)),
         Err(e) => eprintln!("drag window failed: {e}"), // the drag still works, unseen
     }
@@ -290,7 +290,7 @@ pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
         (top, unsafe { GetDpiForWindow(top) }, true)
     } else {
         let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
-        (main, dock_dpi(unsafe { GetDpiForWindow(main) }), false)
+        (main, dock_dpi(screen_dpi(main)), false)
     };
     let scale = dpi as f32 / 96.0;
     let mut r = RECT::default();

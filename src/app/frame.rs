@@ -92,7 +92,7 @@ pub(super) fn take_over_taskbar(hwnd: HWND) {
     {
         eprintln!("edge guard failed ({e}); taskbar may pop up at the screen edge");
     }
-    relayout(hwnd, unsafe { GetDpiForWindow(hwnd) });
+    relayout(hwnd, screen_dpi(hwnd));
     reconsider(hwnd); // Dodge / Auto-hide: maybe slide away already (7.1b)
 }
 

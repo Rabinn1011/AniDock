@@ -337,7 +337,7 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
         .filter(|f| f.app && !tracker::is_path_id(&f.app_id))
         .map(|f| {
             let started = Instant::now();
-            let dpi = unsafe { GetDpiForWindow(hwnd) };
+            let dpi = screen_dpi(hwnd);
             let jump = jumplist::load(&f.app_id, menu::icon_size(dpi));
             if cfg!(debug_assertions) {
                 let n = jump.entries().count();

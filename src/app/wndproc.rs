@@ -18,7 +18,7 @@ pub(super) extern "system" fn wndproc(
                 taskbar::apply();
                 appbar::register(hwnd);
                 trayicon::add(hwnd); // the new Explorer has an empty tray
-                relayout(hwnd, GetDpiForWindow(hwnd));
+                relayout(hwnd, screen_dpi(hwnd));
                 reclaim_top_bar(); // the top bar's edge too (8.0a)
                 LRESULT(0)
             }
@@ -31,7 +31,7 @@ pub(super) extern "system" fn wndproc(
             appbar::CALLBACK_MSG => {
                 match wparam.0 as u32 {
                     ABN_POSCHANGED => {
-                        relayout(hwnd, GetDpiForWindow(hwnd));
+                        relayout(hwnd, screen_dpi(hwnd));
                     }
                     // A fullscreen app opened or closed (lparam = which). Only a nudge: we
                     // check for ourselves (see fullscreen.rs).
@@ -66,6 +66,11 @@ pub(super) extern "system" fn wndproc(
                     request_frame(); // transparency effects switched: blur on/off
                 }
                 tick_clock(hwnd); // maybe the time/date format changed
+                if wparam.0 == SPI_SETLOGICALDPIOVERRIDE.0 as usize {
+                    // The display scale changed (8.2): the dock window may never get
+                    // WM_DPICHANGED (see `screen_dpi`), so lay it out at the screen's DPI now.
+                    relayout(hwnd, screen_dpi(hwnd));
+                }
                 crate::shell::behind::forget_wallpaper(); // (Mica's measure reads it afresh)
                 want_backdrop(); // maybe the wallpaper changed (6.2b)
                 measure_top_ink(); // the top bar judges its wallpaper band again (8.0b)
@@ -77,7 +82,7 @@ pub(super) extern "system" fn wndproc(
             }
             // Screen resolution changed.
             WM_DISPLAYCHANGE => {
-                relayout(hwnd, GetDpiForWindow(hwnd));
+                relayout(hwnd, screen_dpi(hwnd));
                 LRESULT(0)
             }
             // Scaling changed (Settings → Display → Scale). New DPI = low 16 bits of wparam.
@@ -659,7 +664,7 @@ pub(super) extern "system" fn wndproc(
                 LRESULT(0)
             }
             RELAYOUT_LATER_MSG => {
-                relayout(hwnd, GetDpiForWindow(hwnd));
+                relayout(hwnd, screen_dpi(hwnd));
                 LRESULT(0)
             }
             LAUNCH_FAILED_MSG => {

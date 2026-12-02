@@ -152,7 +152,7 @@ pub(super) fn dock_dpi(screen_dpi: u32) -> u32 {
 
 /// Physical px per logical px of the dock right now.
 pub(super) fn dock_scale(hwnd: HWND) -> f32 {
-    dock_dpi(unsafe { GetDpiForWindow(hwnd) }) as f32 / 96.0
+    dock_dpi(screen_dpi(hwnd)) as f32 / 96.0
 }
 
 /// How far above the screen's bottom edge the bar sits (physical px), for a screen at
@@ -210,7 +210,7 @@ pub(super) fn mode_changed(hwnd: HWND) {
     }
     stop_watching(hwnd); // a new mode decides afresh
     switch_taskbar(hwnd); // (or the taskbar setting changed: same message)
-    relayout(hwnd, unsafe { GetDpiForWindow(hwnd) });
+    relayout(hwnd, screen_dpi(hwnd));
     watch_locations();
     reconsider(hwnd);
 }

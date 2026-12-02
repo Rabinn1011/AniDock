@@ -235,8 +235,9 @@ Repo stays **private** until this milestone is done.
   - ✅ 8.0f App switcher (user, 2026-12-02): click the app name → the running apps, click one to switch to it;
     exists only while open. User picked "C" from clickable mockups (list / cards / list + preview): a list with
     each app's windows under it and a live picture of the row under the mouse
-- ☐ 8.1 Multi-monitor: dock per monitor or primary only (setting)
-- ☐ 8.2 Mixed-DPI and resolution-change handling
+- ✗ 8.1 Multi-monitor — moved after v1.0 (user, 2026-12-02: v1 ships on the main monitor only) → A.6
+- ✅ 8.2 Scale and resolution changes on the main monitor (v1 = main monitor only; a second monitor or the main one
+  changing can't be tested here — no second screen)
 - ☐ 8.3 Top-edge position support
 - ☐ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
 - ☐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar
@@ -261,6 +262,8 @@ Repo stays **private** until this milestone is done.
 - ☐ A.5 Dock size setting (user, 2026-11-29): one scale for the whole dock and island — bar height, icons,
   widgets, text, island all grow together (and the reserved strip / window with them). Why: widget labels
   ("CPU", "RAM") and small glyphs like the Bluetooth icon are hard to read at today's size
+- ☐ A.6 Multi-monitor (was 8.1; user: not for v1): dock per monitor or primary only (setting); whether the top bar
+  goes on every screen; each dock showing its own screen's windows or all
 
 ---
 
@@ -1257,3 +1260,13 @@ Repo stays **private** until this milestone is done.
   ("WindowsThemeElement") before the new picture is in place, so measuring at once found the old wallpaper (log:
   0.35 at once, 0.05 a second later) and nothing came after. Now the wallpaper is read again 1 s and 3 s after any
   setting change (top bar ink and the dock's Mica); no idle cost. Tested both ways live.
+- 2026-12-02 — 8.1 multi-monitor moved after v1.0 (user: v1 ships for the main monitor only) → A.6.
+- 2026-12-02 — 8.2 done (user: "most monitors are 125%, no?" — no: 100% on most desktop 1080p screens, so we
+  checked). Scale switched live (the Settings → Scale call, `DisplayConfigSetDeviceInfo`) to 100 / 150 / 175% and the
+  resolution to 1366×768. Found: the top bar and the corner followed, the **dock didn't** — Windows never sent its
+  window WM_DPICHANGED (only WM_DISPLAYCHANGE) and `GetDpiForWindow` kept 120, so it stayed at the old size and
+  reserved the old strip. Fix: `app::screen_dpi` reads the monitor's own DPI (`GetDpiForMonitor`) for the dock, and a
+  scale change (`SPI_SETLOGICALDPIOVERRIDE`) lays it out at once. After: dock reserves 50 / 62 / 76 / 88 px at
+  100 / 125 / 150 / 175% (50 logical), top bar 28 / 35 / 42 / 49; screenshots of the bar, a hover label, the switcher
+  and the revealed Dodge dock all right at each scale; 1366×768 (Windows picked 100%) and back fine. Not tested: a
+  second monitor plugged in / the main monitor changing (no second screen).

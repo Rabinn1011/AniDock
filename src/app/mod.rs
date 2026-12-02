@@ -60,8 +60,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, DeleteObject, MONITOR_DEFAULTTONULL, MonitorFromRect, RGN_OR,
-    ScreenToClient, SetWindowRgn,
+    CombineRgn, CreateRectRgn, DeleteObject, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
+    MonitorFromRect, MonitorFromWindow, RGN_OR, ScreenToClient, SetWindowRgn,
 };
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
@@ -73,7 +73,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, GetDpiForWindow,
+    MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
@@ -278,6 +279,22 @@ thread_local! {
     static WALLPAPER_CHECKS: Cell<usize> = const { Cell::new(0) };
 }
 
+/// The DPI of the screen `hwnd` is on, read from the monitor (8.2). Windows doesn't reliably
+/// tell the dock window its DPI changed: after Settings → Display → Scale the top bar and the
+/// corner got WM_DPICHANGED, the dock window never did (only WM_DISPLAYCHANGE), and
+/// `GetDpiForWindow` kept the old value — the dock stayed at the old size and reserved the old
+/// strip. The monitor's own DPI is always current.
+pub(crate) fn screen_dpi(hwnd: HWND) -> u32 {
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+        let (mut x, mut y) = (0, 0);
+        match GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) {
+            Ok(()) if x > 0 => x,
+            _ => GetDpiForWindow(hwnd),
+        }
+    }
+}
+
 /// Shell hook codes (wParam of the "SHELLHOOK" message) for flashing (3.10): `HSHELL_FLASH`
 /// = `HSHELL_REDRAW | HSHELL_HIGHBIT` (the `windows` crate only has the parts).
 const HSHELL_FLASH: usize = (HSHELL_REDRAW | HSHELL_HIGHBIT) as usize;
@@ -425,7 +442,7 @@ pub fn run(args: &[String]) -> Result<()> {
 
         // Place the bar where its strip will be (reserved once the taskbar is out of the way),
         // then the renderer (its GPU device should be ready by now), and draw once.
-        let dpi = GetDpiForWindow(hwnd);
+        let dpi = screen_dpi(hwnd);
         let (width, height, _) = place_bar(hwnd, dpi, false)?;
         let renderer = Renderer::new(
             hwnd,

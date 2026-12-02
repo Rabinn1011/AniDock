@@ -17,7 +17,7 @@ use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
     DeleteObject,
 };
-use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE,
     NIM_MODIFY, NIM_SETVERSION, NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
@@ -151,7 +151,7 @@ pub fn menu_at(wparam: WPARAM, lparam: LPARAM) -> Option<POINT> {
 /// The size Windows uses for small icons at our DPI (16 px at 100 %, 20 at 125 %...), and the
 /// Windows light/dark mode.
 fn wanted(hwnd: HWND) -> (i32, bool) {
-    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(hwnd)) };
+    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, crate::app::screen_dpi(hwnd)) };
     (size.clamp(16, 64), crate::ui::menu::system_uses_dark_mode())
 }
 
