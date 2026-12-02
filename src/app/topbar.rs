@@ -83,6 +83,10 @@ pub(super) const TOP_MSG: u32 = WM_APP + 16;
 const TOP_FOCUS_MSG: u32 = WM_APP + 17;
 /// Posted to the bar: the wallpaper's top band was judged (see `measure_top_ink`).
 const TOP_INK_MSG: u32 = WM_APP + 18;
+/// Sent to the bar by the Settings window (8.0d; its `settings/src/main.rs` has the same
+/// number): how many of the bar's widgets got no room? Answers that count + 1 (0 = no answer:
+/// the bar is off, or something else got the message).
+const TOP_FIT_MSG: u32 = WM_APP + 19;
 
 struct TopBar {
     hwnd: HWND,
@@ -824,6 +828,10 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             TOP_INK_MSG => {
                 top_ink_measured(wparam);
                 LRESULT(0)
+            }
+            TOP_FIT_MSG => {
+                let hidden = BAR_WIDGETS.with(|b| b.try_borrow().map(|b| b.hidden()).unwrap_or(0));
+                LRESULT(hidden as isize + 1)
             }
             // The capture was taken away mid-drag (a window popped up, Alt+Tab): drop it where
             // it is.

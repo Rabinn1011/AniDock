@@ -62,12 +62,20 @@ pub struct Dock {
     pub reserve_size: f64,
     /// Windows' taskbar: "hide" or "auto-hide" (7.2).
     pub taskbar: String,
+    /// The top bar (8.0a) and its switches: hover trail, click effects, the clock's place
+    /// ("right" or "center", 8.0b). Its look is on the Theme page (themes.rs).
+    pub top_bar: bool,
+    pub top_bar_trail: bool,
+    pub top_bar_effects: bool,
+    pub top_bar_clock: String,
 }
 
 /// The dock modes the page offers, as the file spells them (the dock's `DockMode`).
 const MODES: [&str; 3] = ["reserve", "dodge", "auto-hide"];
 /// What can happen to Windows' taskbar (the dock's `TaskbarSetting`).
 const TASKBAR: [&str; 2] = ["hide", "auto-hide"];
+/// Where the top bar's clock can sit (the dock's `ClockPlace`).
+const CLOCK: [&str; 2] = ["right", "center"];
 
 /// A number in the file: `1` and `1.5` are both fine (an integer or a float).
 fn number(v: &toml_edit::Item) -> Option<f64> {
@@ -94,6 +102,14 @@ impl Dock {
                 .and_then(|v| v.as_str())
                 .filter(|t| TASKBAR.contains(t))
                 .unwrap_or("hide")
+                .to_owned(),
+            top_bar: get("top_bar").and_then(|v| v.as_bool()).unwrap_or(false),
+            top_bar_trail: get("top_bar_trail").and_then(|v| v.as_bool()).unwrap_or(false),
+            top_bar_effects: get("top_bar_effects").and_then(|v| v.as_bool()).unwrap_or(false),
+            top_bar_clock: get("top_bar_clock")
+                .and_then(|v| v.as_str())
+                .filter(|c| CLOCK.contains(c))
+                .unwrap_or("right")
                 .to_owned(),
         }
     }
@@ -127,7 +143,13 @@ pub fn set(key: &str, text: &str) -> Result<(), String> {
             let x: f64 = text.parse().map_err(|_| format!("Not a number: {text}"))?;
             Some(value((x.clamp(1.0, 1.5) * 100.0).round() / 100.0))
         }
-        "hover_trail" => Some(value(text == "true")),
+        "hover_trail" | "top_bar" | "top_bar_trail" | "top_bar_effects" => {
+            Some(value(text == "true"))
+        }
+        "top_bar_clock" if CLOCK.contains(&text) => Some(value(text)),
+        // The top bar's own look (Theme page); empty = the same as the dock's.
+        "top_bar_look" if text.is_empty() => None,
+        "top_bar_look" if LOOKS.contains(&text) => Some(value(text)),
         "mode" if MODES.contains(&text) => Some(value(text)),
         "taskbar" if TASKBAR.contains(&text) => Some(value(text)),
         // The Theme page (7.4).

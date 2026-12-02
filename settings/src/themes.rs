@@ -245,8 +245,15 @@ pub fn page_json() -> String {
         })
         .collect();
     let themes: Vec<String> = names.iter().map(|n| entry(n)).collect();
+    // The top bar's own look (8.0d; left out = the dock's), and whether the bar is on at all.
+    let top_look = pick("top_bar_look", &LOOKS).unwrap_or_else(|| "null".into());
+    let top_bar = dock
+        .and_then(|d| d.get("top_bar"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     format!(
-        "{{themes:[{}],theme:{theme},effects:{effects},look:{look},lookWhen:{{{}}},animations:{}}}",
+        "{{themes:[{}],theme:{theme},effects:{effects},look:{look},lookWhen:{{{}}},animations:{},\
+         topLook:{top_look},topBar:{top_bar}}}",
         themes.join(","),
         look_when.join(","),
         animations_on(),

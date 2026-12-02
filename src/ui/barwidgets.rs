@@ -143,6 +143,12 @@ impl BarWidgets {
         }
     }
 
+    /// How many widgets the last `place` had no room for (the leftmost ones). The Settings
+    /// window asks (8.0d), to mark them "no room" on its top bar card.
+    pub fn hidden(&self) -> usize {
+        self.entries.iter().filter(|e| e.span.is_none()).count()
+    }
+
     /// Would the widget `name` still fit, next to all the others, in the room the last `place`
     /// had? (User, 8.0c: adding past the room pushed the oldest ones out — now "Add widget"
     /// greys out what doesn't fit, as on the dock.) Measured on a throwaway copy, which touches

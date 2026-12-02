@@ -229,7 +229,8 @@ Repo stays **private** until this milestone is done.
   - ✅ 8.0c Widgets in the bar: any widget, duplicates of the left island's allowed, a compact one-line form (icon +
     number; no graph, no plate, no magnification), right of the clock before `^` (user); media = play/pause + title
     (user); right-click → Add / Remove, greyed out when it wouldn't fit; drag to reorder (user)
-  - ☐ 8.0d Settings: top bar switch, look and effect switches on General / Theme; a top bar card on Sections
+  - ✅ 8.0d Settings: a Top bar group on General (switch, clock place, trail, click effects), Top bar look on Theme,
+    a Top bar card on Sections (add / remove / drag, widgets to and from sections; ones without room marked) (user)
   - ☐ 8.0e Polish + budget check of the whole bar
   - ☐ 8.0f App switcher (user, 2026-12-02): click the app name → the running apps, click one to switch to it;
     exists only while open. A list (icon + name) or cards with live previews — decide with clickable mockups
@@ -1227,3 +1228,10 @@ Repo stays **private** until this milestone is done.
   over the whole bar, click effects on widgets (both behind the bar's switches). Budget (release, user's config,
   Dodge with the dock away, A/B 4 rounds): bar without widgets 0.022% CPU / 19.3 MB vs the user's 6 (media, mic, CPU,
   Bluetooth, volume, keep awake) 0.057% / 19.7 MB, +1 thread, GPU ~0.1% — the CPU widget's 2 s redraw. 227 tests.
+- 2026-12-02 — 8.0d done: Settings for the top bar (user's picks: a group on General, a simple card on Sections, adding
+  allowed with a "no room" mark). General: Top bar switch + clock place / trail / click effects (dimmed while off).
+  Theme: Top bar look (Same as dock + the five). Sections: a Top bar card above the left island, in the same model /
+  undo / "changed meanwhile" as the sections (`[top]` in the layout, `from = [-1, n]`); widgets drag between it and
+  sections, apps are refused. The settings exe asks the bar (`TOP_FIT_MSG`, SendMessageTimeout 300 ms) how many
+  widgets it had no room for; the card marks the leftmost ones. Tested on a scratch config via DevTools (add past the
+  room → 7 of 12 marked, screenshot showed exactly the other 5; drags; refusals; undo; switches live). 229 tests.

@@ -4,6 +4,7 @@
 // Windows 11) never touches the dock's process, and the whole thing exits when the window closes —
 // it costs nothing while you aren't changing settings. The page edits config.toml; the dock already
 // watches that file and applies changes live, so the two never need to talk to each other directly.
+// (One exception, `top_fit`: the top bar card asks the running bar which widgets got no room.)
 //
 // Started by the dock (Kiradock menu → Settings) as `kiradock-settings.exe` from the dock's folder.
 // A second start just brings the open window to the front.
@@ -58,6 +59,9 @@ const WATCH_MS: u32 = 800;
 /// From a second start with `--page sections` (the dock's "Edit sections…"): show that page.
 /// (`--page apps` opens Pin apps first, on a fresh start.)
 const PAGE_MSG: u32 = WM_APP + 2;
+/// Sent to the dock's top bar (8.0d; the dock's `TOP_FIT_MSG` in src/app/topbar.rs): how many of
+/// its widgets got no room? It answers that count + 1.
+const TOP_FIT_MSG: u32 = WM_APP + 19;
 
 /// `--page <name>` on the command line, if any.
 fn page_arg() -> String {
@@ -269,7 +273,8 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
     // The page reads its starting values from `window.kd` (set before any of its own script runs).
     let init = format!(
         "window.kd = {{ magnification: {}, hover_trail: {}, mode: \"{}\", overlay_size: {}, \
-         reserve_size: {}, taskbar: \"{}\", start_with_windows: {}, sections: {sections}, \
+         reserve_size: {}, taskbar: \"{}\", start_with_windows: {}, top_bar: {}, \
+         top_bar_trail: {}, top_bar_effects: {}, top_bar_clock: \"{}\", sections: {sections}, \
          sections_problem: {problem}, drives: {}, system_drive: {}, page: {} }};",
         dock.magnification,
         dock.hover_trail,
@@ -278,6 +283,10 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
         dock.reserve_size,
         dock.taskbar,
         autostart::enabled(),
+        dock.top_bar,
+        dock.top_bar_trail,
+        dock.top_bar_effects,
+        dock.top_bar_clock,
         sections::drives(),
         js_string(&std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())),
         // `--page sections` opens that page first.
@@ -333,6 +342,9 @@ fn on_message(text: &str) {
         // The Theme page was opened (every time: a theme file saved meanwhile shows up).
         return run_script(&format!("kdTheme({})", themes::page_json()));
     }
+    if text == "topfit" {
+        return run_script(&format!("kdTopFit({})", top_fit()));
+    }
     if text == "open themes" {
         if let Err(e) = themes::open_folder() {
             run_script(&format!("kdSaved({})", js_string(&e)));
@@ -375,6 +387,31 @@ fn on_message(text: &str) {
         Ok(()) => "kdSaved(null)".to_owned(),
         Err(e) => format!("kdSaved({})", js_string(&e)),
     });
+}
+
+/// How many of the top bar's widgets the dock had no room for, or -1 when there's no bar to ask
+/// (it's off, or the dock isn't running). The bar answers from what it last laid out; a
+/// timeout keeps a busy dock from freezing this window.
+fn top_fit() -> i64 {
+    unsafe {
+        let Ok(bar) = FindWindowW(w!("KiradockTopBar"), PCWSTR::null()) else {
+            return -1;
+        };
+        let mut answer = 0usize;
+        let sent = SendMessageTimeoutW(
+            bar,
+            TOP_FIT_MSG,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            300,
+            Some(&mut answer),
+        );
+        if sent.0 == 0 || answer == 0 {
+            return -1;
+        }
+        answer as i64 - 1
+    }
 }
 
 /// Hand the Sections page its model after a save: the new one, or on a problem the file's

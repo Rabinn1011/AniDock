@@ -15,6 +15,10 @@
 //!
 //! One step of undo (`undo`): the sections as they were before the page's last save — if
 //! nothing else changed them since.
+//!
+//! **The top bar's widgets** (`[[top_bar.item]]`, 8.0d) travel along: the model's `top` list,
+//! the layout's `[top]`, and items in it are named `from = [-1, item]`. Widgets may move
+//! between a section and the top bar; apps can't go up there (the bar shows none).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -46,10 +50,14 @@ thread_local! {
     static SENT_REV: Cell<u64> = const { Cell::new(0) };
     /// config.toml's last-modified time when `changed_outside` last looked.
     static SEEN_TIME: Cell<Option<SystemTime>> = const { Cell::new(None) };
-    /// Before the last save: the sections (`None` = the file had none), and the `rev` that save
-    /// left. Undo only applies while the file still has that `rev`.
-    static UNDO: RefCell<Option<(Option<Item>, u64)>> = const { RefCell::new(None) };
+    /// Before the last save (see `Before`). Undo only applies while the file still has that
+    /// save's `rev`.
+    static UNDO: RefCell<Option<Before>> = const { RefCell::new(None) };
 }
+
+/// What the last save replaced: the sections and the top bar's items (`None` = the file had
+/// none), and the `rev` that save left.
+type Before = (Option<Item>, Option<Item>, u64);
 
 /// The model of the sections in config.toml now, as JSON for the page.
 pub fn model() -> Result<String, String> {
@@ -69,18 +77,20 @@ pub fn apply(layout: &str) -> Result<String, String> {
                 .into(),
         );
     }
-    let new = build(&doc, &want)?;
+    let (new, top) = build(&doc, &want)?;
     let before = doc.get("section").cloned();
+    let before_top = top_item(&doc).cloned();
     // `insert` on an existing key keeps its place in the file.
     doc.insert("section", Item::ArrayOfTables(new));
+    set_top(&mut doc, (!top.is_empty()).then_some(Item::ArrayOfTables(top)));
     config::write(&doc)?;
-    UNDO.with(|u| *u.borrow_mut() = Some((before, rev(&doc))));
+    UNDO.with(|u| *u.borrow_mut() = Some((before, before_top, rev(&doc))));
     Ok(model_of(&doc))
 }
 
 /// Put the sections back as they were before the last save.
 pub fn undo() -> Result<String, String> {
-    let (before, after) = UNDO
+    let (before, before_top, after) = UNDO
         .with(|u| u.borrow_mut().take())
         .ok_or("Nothing to undo.")?;
     let mut doc = config::read()?;
@@ -91,6 +101,7 @@ pub fn undo() -> Result<String, String> {
         Some(sections) => doc.insert("section", sections),
         None => doc.remove("section"),
     };
+    set_top(&mut doc, before_top);
     config::write(&doc)?;
     Ok(model_of(&doc))
 }
@@ -138,6 +149,40 @@ fn items(section: &Table) -> Vec<&Table> {
     }
 }
 
+/// `top_bar.item`, as it is in the file.
+fn top_item(doc: &DocumentMut) -> Option<&Item> {
+    doc.get("top_bar")?.as_table()?.get("item")
+}
+
+/// The top bar's `[[top_bar.item]]` tables, in order.
+fn top_items(doc: &DocumentMut) -> Vec<&Table> {
+    match top_item(doc) {
+        Some(Item::ArrayOfTables(a)) => a.iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Set (or with `None` remove) `top_bar.item`. A `[top_bar]` table is made only when there's
+/// something to put in it, and goes again once it's empty (as the dock writes it).
+fn set_top(doc: &mut DocumentMut, items: Option<Item>) {
+    if !doc.get("top_bar").is_some_and(Item::is_table) {
+        let Some(items) = items else { return };
+        doc.insert("top_bar", toml_edit::table());
+        doc["top_bar"]["item"] = items;
+        return;
+    }
+    let bar = doc["top_bar"].as_table_mut().expect("a table (checked above)");
+    match items {
+        Some(items) => bar["item"] = items,
+        None => {
+            bar.remove("item");
+        }
+    }
+    if bar.is_empty() {
+        doc.remove("top_bar");
+    }
+}
+
 fn text<'a>(t: &'a Table, key: &str) -> &'a str {
     t.get(key).and_then(|v| v.as_str()).unwrap_or("")
 }
@@ -171,6 +216,8 @@ fn rev(doc: &DocumentMut) -> u64 {
     }
     let mut h = DefaultHasher::new();
     sections(doc).into_iter().for_each(|t| table(t, &mut h));
+    "top".hash(&mut h);
+    top_items(doc).into_iter().for_each(|t| table(t, &mut h));
     h.finish()
 }
 
@@ -223,14 +270,7 @@ fn model_of(doc: &DocumentMut) -> String {
                         exe: text(it, "exe").to_owned(),
                     });
                 }
-                "widget" => {
-                    out += &format!(
-                        "{{\"kind\":\"widget\",\"widget\":{},\"graph\":{},\"drive\":{}}}",
-                        js_string(text(it, "widget")),
-                        flag(it, "graph"),
-                        js_string(text(it, "drive"))
-                    );
-                }
+                "widget" => out += &widget_json(it),
                 other => {
                     out += &format!("{{\"kind\":\"other\",\"name\":{}}}", js_string(other));
                 }
@@ -238,15 +278,39 @@ fn model_of(doc: &DocumentMut) -> String {
         }
         out += "]}";
     }
+    // The top bar: widgets, and anything else written there (the dock skips it) as "other".
+    out += "],\"top\":[";
+    for (ii, it) in top_items(doc).into_iter().enumerate() {
+        if ii > 0 {
+            out.push(',');
+        }
+        out += &match text(it, "kind") {
+            "widget" => widget_json(it),
+            other => format!("{{\"kind\":\"other\",\"name\":{}}}", js_string(other)),
+        };
+    }
     out += "]}";
     icons::want(wanted);
     out
 }
 
-/// The new `[[section]]` array from the page's layout, made of the file's own tables.
-fn build(doc: &DocumentMut, want: &DocumentMut) -> Result<ArrayOfTables, String> {
-    const GONE: &str = "The page named something that isn't in config.toml any more.";
-    let old = sections(doc);
+/// A widget item for the model.
+fn widget_json(it: &Table) -> String {
+    format!(
+        "{{\"kind\":\"widget\",\"widget\":{},\"graph\":{},\"drive\":{}}}",
+        js_string(text(it, "widget")),
+        flag(it, "graph"),
+        js_string(text(it, "drive"))
+    )
+}
+
+/// The new `[[section]]` array and `top_bar.item` array from the page's layout, made of the
+/// file's own tables.
+fn build(doc: &DocumentMut, want: &DocumentMut) -> Result<(ArrayOfTables, ArrayOfTables), String> {
+    let old = Old {
+        sections: sections(doc),
+        top: top_items(doc),
+    };
     let Some(Item::ArrayOfTables(layout)) = want.get("s") else {
         return Err("The page sent no sections.".into());
     };
@@ -257,7 +321,7 @@ fn build(doc: &DocumentMut, want: &DocumentMut) -> Result<ArrayOfTables, String>
     for s in layout.iter() {
         let is_left = flag(s, "left");
         let mut t = match s.get("from").and_then(|v| v.as_integer()) {
-            Some(i) => old.get(i as usize).map(|t| (*t).clone()).ok_or(GONE)?,
+            Some(i) => old.sections.get(i as usize).map(|t| (*t).clone()).ok_or(GONE)?,
             None => Table::new(),
         };
         t.remove("item");
@@ -271,75 +335,7 @@ fn build(doc: &DocumentMut, want: &DocumentMut) -> Result<ArrayOfTables, String>
         set_flag(&mut t, "collapsed", !is_left && flag(s, "collapsed"));
         set_flag(&mut t, "left", is_left);
 
-        let mut list = ArrayOfTables::new();
-        let wanted = s.get("items").and_then(|v| v.as_array());
-        for it in wanted.into_iter().flat_map(|a| a.iter()) {
-            let Some(it) = it.as_inline_table() else {
-                continue;
-            };
-            let mut item = if let Some(from) = it.get("from").and_then(Value::as_array) {
-                let at = (
-                    from.get(0).and_then(Value::as_integer),
-                    from.get(1).and_then(Value::as_integer),
-                );
-                let (Some(si), Some(ii)) = at else {
-                    return Err(GONE.into());
-                };
-                if !used.insert((si, ii)) {
-                    return Err("The page sent an item twice; nothing was saved.".into());
-                }
-                old.get(si as usize)
-                    .and_then(|t| items(t).get(ii as usize).map(|t| (*t).clone()))
-                    .ok_or(GONE)?
-            } else if let Some(app) = it.get("app").and_then(|v| v.as_inline_table()) {
-                // A new pin from the Pin apps page (7.3b): what the dock writes for a running
-                // app dragged in — name, app_id and / or exe, no shortcut.
-                let get = |k: &str| app.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
-                let (name, app_id, exe) = (get("name"), get("app_id"), get("exe"));
-                if name.is_empty() || (app_id.is_empty() && exe.is_empty()) {
-                    return Err("The page sent an app without a name or a way to start it.".into());
-                }
-                let mut t = Table::new();
-                t.insert("kind", value("app"));
-                t.insert("name", value(name));
-                if !app_id.is_empty() {
-                    t.insert("app_id", value(app_id));
-                }
-                if !exe.is_empty() {
-                    t.insert("exe", value(exe));
-                }
-                t
-            } else {
-                let name = it
-                    .get("widget")
-                    .and_then(|v| v.as_str())
-                    .filter(|w| WIDGETS.contains(w))
-                    .ok_or("The page asked for a widget the dock doesn't know.")?;
-                let mut t = Table::new();
-                t.insert("kind", value("widget"));
-                t.insert("widget", value(name));
-                t
-            };
-            if text(&item, "kind") == "widget" {
-                if let Some(on) = it.get("graph").and_then(|v| v.as_bool()) {
-                    set_flag(&mut item, "graph", on);
-                }
-                if let Some(drive) = it.get("drive").and_then(|v| v.as_str()) {
-                    match drive.trim() {
-                        "" => {
-                            item.remove("drive");
-                        }
-                        d if d.len() == 1 && d.chars().all(|c| c.is_ascii_alphabetic()) => {
-                            item.insert("drive", value(d.to_ascii_uppercase()));
-                        }
-                        _ => return Err(format!("\"{drive}\" isn't a drive letter.")),
-                    }
-                }
-            }
-            // No remembered place in the file: written where it now stands in the list.
-            item.set_position(None);
-            list.push(item);
-        }
+        let list = item_list(s, &old, &mut used, false)?;
         let empty = list.is_empty();
         if !empty {
             t.insert("item", Item::ArrayOfTables(list));
@@ -358,7 +354,116 @@ fn build(doc: &DocumentMut, want: &DocumentMut) -> Result<ArrayOfTables, String>
     let mut out = ArrayOfTables::new();
     // The dock keeps the left island last.
     dock.into_iter().chain(left).for_each(|t| out.push(t));
-    Ok(out)
+    // The top bar (8.0d). A layout without a `[top]` leaves it as it is.
+    let top = match want.get("top").and_then(Item::as_table) {
+        Some(top) => item_list(top, &old, &mut used, true)?,
+        None => old.top.iter().map(|t| (*t).clone()).collect(),
+    };
+    Ok((out, top))
+}
+
+const GONE: &str = "The page named something that isn't in config.toml any more.";
+
+/// The file's tables as they were read: sections, and the top bar's items.
+struct Old<'a> {
+    sections: Vec<&'a Table>,
+    top: Vec<&'a Table>,
+}
+
+/// The items of one section (or of the top bar: `top`) from its `items = [...]` in the layout.
+/// `used` catches an item named twice.
+fn item_list(
+    s: &Table,
+    old: &Old,
+    used: &mut HashSet<(i64, i64)>,
+    top: bool,
+) -> Result<ArrayOfTables, String> {
+    let mut list = ArrayOfTables::new();
+    let wanted = s.get("items").and_then(|v| v.as_array());
+    for it in wanted.into_iter().flat_map(|a| a.iter()) {
+        let Some(it) = it.as_inline_table() else {
+            continue;
+        };
+        let mut item = if let Some(from) = it.get("from").and_then(Value::as_array) {
+            let at = (
+                from.get(0).and_then(Value::as_integer),
+                from.get(1).and_then(Value::as_integer),
+            );
+            let (Some(si), Some(ii)) = at else {
+                return Err(GONE.into());
+            };
+            if !used.insert((si, ii)) {
+                return Err("The page sent an item twice; nothing was saved.".into());
+            }
+            // -1 = the top bar.
+            let found = if si == -1 {
+                old.top.get(ii as usize).copied()
+            } else {
+                old.sections
+                    .get(si as usize)
+                    .copied()
+                    .and_then(|t| items(t).get(ii as usize).copied())
+            };
+            found.map(|t| (*t).clone()).ok_or(GONE)?
+        } else {
+            new_item(it)?
+        };
+        if top && text(&item, "kind") == "app" {
+            return Err("Apps can't go in the top bar, only widgets.".into());
+        }
+        if text(&item, "kind") == "widget" {
+            if let Some(on) = it.get("graph").and_then(|v| v.as_bool()) {
+                set_flag(&mut item, "graph", on);
+            }
+            if let Some(drive) = it.get("drive").and_then(|v| v.as_str()) {
+                match drive.trim() {
+                    "" => {
+                        item.remove("drive");
+                    }
+                    d if d.len() == 1 && d.chars().all(|c| c.is_ascii_alphabetic()) => {
+                        item.insert("drive", value(d.to_ascii_uppercase()));
+                    }
+                    _ => return Err(format!("\"{drive}\" isn't a drive letter.")),
+                }
+            }
+        }
+        // No remembered place in the file: written where it now stands in the list.
+        item.set_position(None);
+        list.push(item);
+    }
+    Ok(list)
+}
+
+/// A new item from the layout: a pin from the Pin apps page, or a widget by name.
+fn new_item(it: &toml_edit::InlineTable) -> Result<Table, String> {
+    if let Some(app) = it.get("app").and_then(|v| v.as_inline_table()) {
+        // A new pin from the Pin apps page (7.3b): what the dock writes for a running app
+        // dragged in — name, app_id and / or exe, no shortcut.
+        let get = |k: &str| app.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
+        let (name, app_id, exe) = (get("name"), get("app_id"), get("exe"));
+        if name.is_empty() || (app_id.is_empty() && exe.is_empty()) {
+            return Err("The page sent an app without a name or a way to start it.".into());
+        }
+        let mut t = Table::new();
+        t.insert("kind", value("app"));
+        t.insert("name", value(name));
+        if !app_id.is_empty() {
+            t.insert("app_id", value(app_id));
+        }
+        if !exe.is_empty() {
+            t.insert("exe", value(exe));
+        }
+        return Ok(t);
+    }
+    let name = it
+        .get("widget")
+        .and_then(|v| v.as_str())
+        .filter(|w| WIDGETS.contains(w))
+        .ok_or("The page asked for a widget the dock doesn't know.")?;
+    let mut t = Table::new();
+    t.insert("kind", value("widget"));
+    t.insert("widget", value(name));
+    Ok(t)
 }
 
 #[cfg(test)]
@@ -397,12 +502,81 @@ drive = "D"
 "#;
 
     fn run(layout: &str) -> Result<String, String> {
-        let doc: DocumentMut = FILE.parse().unwrap();
+        run_on(FILE, layout)
+    }
+
+    /// What `apply` would write for `layout`, starting from `file`.
+    fn run_on(file: &str, layout: &str) -> Result<String, String> {
+        let doc: DocumentMut = file.parse().unwrap();
         let want: DocumentMut = layout.parse().unwrap();
         let mut doc2 = doc.clone();
-        let new = build(&doc, &want)?;
+        let (new, top) = build(&doc, &want)?;
         doc2.insert("section", Item::ArrayOfTables(new));
+        set_top(&mut doc2, (!top.is_empty()).then_some(Item::ArrayOfTables(top)));
         Ok(doc2.to_string())
+    }
+
+    #[test]
+    fn widgets_move_into_and_out_of_the_top_bar() {
+        // The CPU goes up into the top bar, after a new clock-side RAM widget.
+        let out = run(r#"
+            [[s]]
+            from = 0
+            name = "Apps"
+            running = true
+            items = [{ from = [0, 0] }]
+            [[s]]
+            from = 1
+            name = "System"
+            items = []
+            [top]
+            items = [{ widget = "ram" }, { from = [1, 0] }]
+        "#)
+        .unwrap();
+        let top = out.find("[[top_bar.item]]").expect(&out);
+        assert!(out[top..].contains("widget = \"ram\""), "{out}");
+        assert!(out.find("widget = \"cpu\"").unwrap() > top, "{out}");
+        // And back down: the bar emptied, its table goes.
+        let back = run_on(
+            &out,
+            r#"
+            [[s]]
+            from = 0
+            name = "Apps"
+            items = [{ from = [0, 0] }, { from = [-1, 1] }]
+            [top]
+            items = []
+        "#,
+        )
+        .unwrap();
+        assert!(!back.contains("top_bar"), "{back}");
+        assert!(back.contains("widget = \"cpu\""), "{back}");
+    }
+
+    #[test]
+    fn apps_cant_go_in_the_top_bar_and_no_top_leaves_it_alone() {
+        let firefox_up = run(r#"
+            [[s]]
+            from = 1
+            name = "System"
+            items = []
+            [top]
+            items = [{ from = [0, 0] }]
+        "#);
+        assert!(firefox_up.is_err());
+        let file = format!("{FILE}
+[[top_bar.item]]
+kind = \"widget\"
+widget = \"mic\"
+");
+        let out = run_on(&file, "[[s]]
+from = 0
+name = \"Apps\"
+items = []
+").unwrap();
+        assert!(out.contains("[[top_bar.item]]
+kind = \"widget\"
+widget = \"mic\""), "{out}");
     }
 
     #[test]
