@@ -26,6 +26,7 @@ windows = { version = "0.62.2", features = [
     "Win32_Security",
     # Sections page (7.3): app icons the way the dock gets them, and the PC's drives
     "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem", # IShellItem2 properties (Pin apps: a shortcut's target, 7.3b)
     "Win32_System_Com",
     "Win32_Storage_FileSystem",
 ] }

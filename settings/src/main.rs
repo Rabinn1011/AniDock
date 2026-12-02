@@ -9,6 +9,7 @@
 // A second start just brings the open window to the front.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod apps;
 mod autostart;
 mod config;
 mod icons;
@@ -54,6 +55,7 @@ const ICON_MSG: u32 = WM_APP + 1;
 const WATCH_TIMER: usize = 1;
 const WATCH_MS: u32 = 800;
 /// From a second start with `--page sections` (the dock's "Edit sections…"): show that page.
+/// (`--page apps` opens Pin apps first, on a fresh start.)
 const PAGE_MSG: u32 = WM_APP + 2;
 
 /// `--page <name>` on the command line, if any.
@@ -324,6 +326,27 @@ fn on_message(text: &str) {
     if text == "icons" {
         // The Sections page was opened for the first time.
         ICONS_WANTED.set(true);
+        return load_icons();
+    }
+    if text == "apps" {
+        // The Pin apps page was opened for the first time: the Start menu's apps.
+        ICONS_WANTED.set(true);
+        return run_script(&format!("kdApps({})", apps::list_json()));
+    }
+    if let Some(ids) = text.strip_prefix("appicons\n") {
+        // Rows of the Pin apps page that came into view.
+        let wanted = ids
+            .lines()
+            .filter_map(apps::find)
+            .map(|(id, exe)| icons::Wanted {
+                key: format!("app:{id}"),
+                folder_id: id,
+                shortcut: String::new(),
+                app_id: String::new(),
+                exe,
+            })
+            .collect();
+        icons::want(wanted);
         return load_icons();
     }
     let mut parts = text.splitn(3, ' ');

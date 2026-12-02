@@ -201,8 +201,8 @@ Repo stays **private** until this milestone is done.
   to the neighbouring section; Start + Search stay fixed (user: not needed, the left island covers "before Start").
   Layout (user, 2026-12-02, after clickable mockups of both): **the mix** — a little copy of the dock on top (sticky)
   and a card per section below; drag on either
-- ☐ 7.3b "Pin apps" page (user, 4.1): installed apps (Start menu) with a pin toggle + section picker —
-  pin apps without opening them first
+- ✅ 7.3b "Pin apps" page (user, 4.1): installed apps (Start menu) with a pin toggle + section picker —
+  pin apps without opening them first. Its own page (user's pick over a "+ App" button on the section cards)
 - ☐ 7.4 Theme picker + live preview; effect intensity slider; Appearance (look + looks per state, now only in the menu)
 - Budget check: —
 
@@ -1132,3 +1132,14 @@ Repo stays **private** until this milestone is done.
   open (icons ~2 MB of it); nothing left running after close; dock unchanged. 225 tests.
 - 2026-12-02 — User tested live on their real config: 7.3 dragging works; 7.2's Start with Windows switch flipped off and on
   in Settings works (the last untested piece of 7.2).
+- 2026-12-02 — 7.3b done (`settings/src/apps.rs`; page.html): Settings → Pin apps lists the shell's Apps folder (Start's
+  "All apps", Store apps included; 144 on the user's PC), read on first opening: search, "Pin into" (section for new pins),
+  "Pinned only", a switch per app, and a section picker on pinned rows to move them. A pin is what the dock makes for a
+  running app dragged in: `name` + `app_id` (the entry's parsing name, launched as `shell:AppsFolder\<id>`) and/or `exe`
+  (a shortcut's target, or `{known folder}\path` resolved for apps without an ID); no shortcut. Saved through the 7.3
+  layout (`{ app = {...} }`), so Undo and live updates come free. Pinned = same app ID when both have one, else the same
+  program (folder shortcuts all run explorer.exe: the SDK's folder link showed as pinned before that rule; their target
+  isn't kept as the exe). Uninstallers and web links left out. Icons only for rows scrolled into view (IntersectionObserver
+  → "appicons"). Tested over DevTools on a scratch config: the user's 4 pins found, pin Calculator into a chosen section,
+  move it, unpin + undo, Pinned only, shown on the Sections page. RAM (release, all processes; ±3 MB run to run): Pin apps
+  ~64–67 MB while open, Sections ~57–62, General ~48–51. 226 tests.

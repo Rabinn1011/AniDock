@@ -272,6 +272,23 @@
   }
   .toast button { background: none; border: 0; color: var(--accent-on-text); font: 600 13px var(--font); cursor: pointer; }
   button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ===== Pin apps (7.3b): search + "Pin into" on top (sticky), one row per Start-menu app ===== */
+  .apps-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .apps-bar input[type=search] {
+    flex: 1 1 200px; min-width: 0; padding: 6px 10px; border-radius: 4px; font: 14px/20px var(--font);
+    border: 1px solid var(--chip-line); border-bottom: 2px solid var(--accent); background: var(--card); color: var(--text);
+  }
+  .apps-bar input[type=search]:focus { outline: none; background: var(--bg); }
+  .apps-bar label { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); }
+  .apps-bar select { min-width: 0; max-width: 200px; }
+  .alist { border-radius: 6px; background: var(--card); border: 1px solid var(--card-line); }
+  .arow { display: flex; align-items: center; gap: 12px; padding: 6px 14px; min-height: 44px; }
+  .arow + .arow { border-top: 1px solid var(--card-line); }
+  .arow .aname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .arow select { min-width: 0; max-width: 170px; }
+  .alist .none { padding: 14px; color: var(--dim); }
+  .count { font-size: 12px; color: var(--dim); margin: 10px 2px 6px; }
 </style>
 </head>
 <body>
@@ -279,6 +296,7 @@
   <div class="app">Kiradock</div>
   <a href="#" class="on" data-page="general">General</a>
   <a href="#" data-page="sections">Sections &amp; widgets</a>
+  <a href="#" data-page="apps">Pin apps</a>
 </nav>
 <main>
 <section id="general">
@@ -355,6 +373,7 @@
   <div id="status">Changes apply to the dock right away.</div>
 </section>
 <section id="sections" hidden></section>
+<section id="apps" hidden></section>
 </main>
 <script>
   const kd = window.kd || {
@@ -444,6 +463,7 @@
       for (const page of document.querySelectorAll("main > section")) page.hidden = page.id !== link.dataset.page;
       document.querySelector("main").scrollTop = 0;
       if (link.dataset.page === "sections") window.kdShowSections?.();
+      if (link.dataset.page === "apps") window.kdShowApps?.();
     });
   }
   // Started as `kiradock-settings --page sections`: that page first.
@@ -557,7 +577,9 @@
         if (s.from !== null) out += `from = ${s.from}\n`;
         out += `name = ${q(s.name)}\nleft = ${!!s.left}\nrunning = ${!!s.running}\ncollapsed = ${!!s.collapsed}\n`;
         out += "items = [" + s.items.map((it) => {
-          const parts = it.from ? [`from = [${it.from[0]}, ${it.from[1]}]`] : [`widget = ${q(it.widget)}`];
+          const parts = it.from ? [`from = [${it.from[0]}, ${it.from[1]}]`]
+            : it.kind === "app" ? [`app = { name = ${q(it.name)}, app_id = ${q(it.app_id || "")}, exe = ${q(it.exe || "")} }`]
+            : [`widget = ${q(it.widget)}`];
           if (it.kind === "widget") parts.push(`graph = ${!!it.graph}`, `drive = ${q(it.drive || "")}`);
           return `{ ${parts.join(", ")} }`;
         }).join(", ") + "]\n";
@@ -569,6 +591,7 @@
       if (waiting || !state) return;
       change();
       render();
+      renderApps();
       keepSel = positions();
       toastAfter = said || null;
       waiting = true;
@@ -597,6 +620,7 @@
         restore(keep);
       }
       render();
+      renderApps();
       const again = typing && state.sections[typing.at] && root.querySelector(`[data-name="${state.sections[typing.at].id}"]`);
       if (again) {
         again.value = typing.value;
@@ -616,7 +640,7 @@
       canvas.getContext("2d").putImageData(new ImageData(bytes, w, h), 0, 0);
       icons[key] = canvas.toDataURL();
       canvas.width = canvas.height = 0;
-      for (const el of root.querySelectorAll("[data-icon]")) {
+      for (const el of document.querySelectorAll("#sections [data-icon], #apps [data-icon]")) {
         if (el.dataset.icon !== key) continue;
         const img = document.createElement("img");
         img.className = "appicon"; img.alt = ""; img.src = icons[key]; img.dataset.icon = key;
@@ -972,8 +996,130 @@
       }
     }
 
+
+    // ===== Pin apps (7.3b) =====
+    // Every app in the Start menu (apps.rs) with a pin switch. A new pin goes through the same
+    // layout save as the Sections page (`{ app = {...} }` in the layout), so Undo and the
+    // dock's live updates work the same. Built, and the list read, only once it's opened.
+    const appsRoot = document.getElementById("apps");
+    let apps = null;          // [{ name, id, app_id, exe }], by name
+    let appsOpened = false;
+    let query = "", pinnedOnly = false;
+    let intoPos = 1;          // where new pins go: a position in state.sections (1 = first dock section)
+    window.kdShowApps = () => {
+      if (!appsOpened) { appsOpened = true; window.ipc.postMessage("apps"); }
+      renderApps();
+    };
+    window.kdApps = (list) => { apps = list; renderApps(); };
+    // Is this app pinned? When both have an app ID, that decides (many shortcuts start the
+    // same program: folder links all run explorer.exe); else the program.
+    function pinOf(a) {
+      if (!state) return null;
+      for (const s of state.sections) {
+        for (const it of s.items) {
+          if (it.kind !== "app") continue;
+          const same = a.app_id && it.app_id ? it.app_id === a.app_id
+            : !!a.exe && !!it.exe && it.exe.toLowerCase() === a.exe.toLowerCase();
+          if (same) return { s, it };
+        }
+      }
+      return null;
+    }
+    const sectionOptions = (pos) => state.sections.map((s, i) =>
+      `<option value="${i}" ${i === pos ? "selected" : ""}>${esc(s.left ? "Left island" : s.name)}</option>`).join("");
+    // The bar (search, "Pin into", Pinned only) is made once, so typing keeps its focus; the
+    // list below is redrawn.
+    function renderApps() {
+      if (appsRoot.hidden) return;
+      if (!state) {
+        appsRoot.innerHTML = `<h1>Pin apps</h1><div class="card"><div class="what">${esc(kd.sections_problem || "config.toml couldn't be read.")}</div></div>`;
+        return;
+      }
+      if (intoPos >= state.sections.length) intoPos = 1;
+      if (!appsRoot.querySelector(".alist")) {
+        appsRoot.innerHTML = `
+          <div class="sticky">
+            <h1>Pin apps</h1>
+            <p class="lead">Every app in your Start menu. Switch one on to pin it to the dock.</p>
+            <div class="apps-bar">
+              <input type="search" id="app-search" placeholder="Search apps" aria-label="Search apps" spellcheck="false">
+              <label>Pin into <select id="pin-into" aria-label="Section new pins go into"></select></label>
+              <label><span class="switch"><input type="checkbox" id="pinned-only"><span></span></span>Pinned only</label>
+            </div>
+          </div>
+          <div class="count" id="app-count"></div>
+          <div class="alist"></div>`;
+      }
+      appsRoot.querySelector("#pin-into").innerHTML = sectionOptions(intoPos);
+      const list = appsRoot.querySelector(".alist");
+      if (!apps) {
+        list.innerHTML = `<div class="none">Reading your Start menu…</div>`;
+        return;
+      }
+      const q = query.trim().toLowerCase();
+      const shown = apps.filter((a) => (!q || a.name.toLowerCase().includes(q)) && (!pinnedOnly || pinOf(a)));
+      const pinned = apps.filter((a) => pinOf(a)).length;
+      appsRoot.querySelector("#app-count").textContent =
+        `${apps.length} apps · ${pinned} pinned` + (shown.length !== apps.length ? ` · ${shown.length} shown` : "");
+      list.innerHTML = shown.map((a) => {
+        const p = pinOf(a);
+        const key = "app:" + a.id;
+        const icon = icons[key]
+          ? `<img class="appicon" alt="" src="${icons[key]}" data-icon="${esc(key)}">`
+          : `<span class="appicon" data-icon="${esc(key)}" style="background:hsl(${hue(a.name)} 45% 45%)">${esc(a.name[0])}</span>`;
+        return `<div class="arow">${icon}<span class="aname" title="${esc(a.name)}">${esc(a.name)}</span>
+          ${p ? `<select data-move="${esc(a.id)}" aria-label="Section of ${esc(a.name)}">${sectionOptions(state.sections.indexOf(p.s))}</select>` : ""}
+          <label class="switch"><input type="checkbox" data-pin="${esc(a.id)}" ${p ? "checked" : ""} aria-label="Pin ${esc(a.name)}"><span></span></label></div>`;
+      }).join("") || `<div class="none">No apps match “${esc(query)}”.</div>`;
+      // Icons only for rows that come into view (a Start menu has a few hundred apps).
+      for (const el of list.querySelectorAll("span.appicon[data-icon]")) iconWatch.observe(el);
+    }
+    const asked = new Set();
+    let ask = [], askTimer = null;
+    const iconWatch = new IntersectionObserver((seen) => {
+      for (const e of seen) {
+        if (!e.isIntersecting) continue;
+        iconWatch.unobserve(e.target);
+        const key = e.target.dataset.icon;
+        if (asked.has(key)) continue;
+        asked.add(key);
+        ask.push(key.slice(4));
+      }
+      if (ask.length && !askTimer) {
+        askTimer = setTimeout(() => {
+          window.ipc.postMessage("appicons\n" + ask.join("\n"));
+          ask = []; askTimer = null;
+        }, 60);
+      }
+    }, { root: main, rootMargin: "200px 0px" });
+    const appById = (id) => apps?.find((a) => a.id === id);
+    appsRoot.addEventListener("input", (e) => {
+      if (e.target.id === "app-search") { query = e.target.value; renderApps(); main.scrollTop = 0; }
+    });
+    appsRoot.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t.id === "pinned-only") { pinnedOnly = t.checked; renderApps(); return; }
+      if (t.id === "pin-into") { intoPos = +t.value; return; }
+      const a = appById(t.dataset.pin || t.dataset.move);
+      if (!a) return;
+      if (t.dataset.pin && t.checked) {
+        const to = state.sections[intoPos];
+        edit(() => to.items.push({ id: "n" + uid++, kind: "app", name: a.name, app_id: a.app_id, exe: a.exe,
+          icon: "app:" + a.id, from: null }), `Pinned ${a.name} to “${to.left ? "Left island" : to.name}”`);
+      } else if (t.dataset.pin) {
+        const p = pinOf(a);
+        if (p) edit(() => p.s.items.splice(p.s.items.indexOf(p.it), 1), `Unpinned ${a.name}`);
+      } else {
+        const p = pinOf(a), to = state.sections[+t.value];
+        if (p && to && to !== p.s) edit(() => { p.s.items.splice(p.s.items.indexOf(p.it), 1); to.items.push(p.it); },
+          `Moved ${a.name} to “${to.left ? "Left island" : to.name}”`);
+      }
+      if (waiting === false) renderApps(); // refused (a save was on its way): show it as it is
+    });
+
     if (kd.sections) load(kd.sections);
     if (!root.hidden) window.kdShowSections(); // started with --page sections
+    if (!appsRoot.hidden) window.kdShowApps(); // … or --page apps
   })();
 </script>
 </body>

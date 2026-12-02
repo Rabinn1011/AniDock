@@ -18,6 +18,8 @@ use windows::core::HSTRING;
 /// An app whose icon the page wants. `key` is how the page names it.
 pub struct Wanted {
     pub key: String,
+    /// An entry of the shell's Apps folder (the Pin apps page's list), tried first.
+    pub folder_id: String,
     pub shortcut: String,
     pub app_id: String,
     pub exe: String,
@@ -29,7 +31,8 @@ thread_local! {
     static SENT: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
-/// Queue the icons the page doesn't have yet.
+/// Queue the icons the page doesn't have yet (the Pin apps page asks for the rows it shows:
+/// those go first).
 pub fn want(list: Vec<Wanted>) {
     QUEUE.with(|q| {
         let mut q = q.borrow_mut();
@@ -48,7 +51,10 @@ pub fn next(size: i32) -> Option<String> {
     let w = QUEUE.with(|q| q.borrow_mut().pop_front())?;
     SENT.with(|s| s.borrow_mut().insert(w.key.clone()));
     let has_aumid = !w.app_id.is_empty() && !w.app_id.contains('\\');
-    let pixels = from_file(&w.shortcut, size)
+    let pixels = (!w.folder_id.is_empty())
+        .then(|| from_apps_folder(&w.folder_id, size))
+        .flatten()
+        .or_else(|| from_file(&w.shortcut, size))
         .or_else(|| {
             has_aumid
                 .then(|| from_apps_folder(&w.app_id, size))

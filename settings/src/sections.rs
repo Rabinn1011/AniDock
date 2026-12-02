@@ -207,13 +207,17 @@ fn model_of(doc: &DocumentMut) -> String {
                         (s, _) => s.to_owned(),
                     };
                     let key = format!("{shortcut}|{}|{}", text(it, "app_id"), text(it, "exe"));
+                    // app_id / exe: the Pin apps page (7.3b) finds which apps are pinned.
                     out += &format!(
-                        "{{\"kind\":\"app\",\"name\":{},\"icon\":{}}}",
+                        "{{\"kind\":\"app\",\"name\":{},\"icon\":{},\"app_id\":{},\"exe\":{}}}",
                         js_string(text(it, "name")),
-                        js_string(&key)
+                        js_string(&key),
+                        js_string(text(it, "app_id")),
+                        js_string(text(it, "exe"))
                     );
                     wanted.push(icons::Wanted {
                         key,
+                        folder_id: String::new(),
                         shortcut,
                         app_id: text(it, "app_id").to_owned(),
                         exe: text(it, "exe").to_owned(),
@@ -287,6 +291,24 @@ fn build(doc: &DocumentMut, want: &DocumentMut) -> Result<ArrayOfTables, String>
                 old.get(si as usize)
                     .and_then(|t| items(t).get(ii as usize).map(|t| (*t).clone()))
                     .ok_or(GONE)?
+            } else if let Some(app) = it.get("app").and_then(|v| v.as_inline_table()) {
+                // A new pin from the Pin apps page (7.3b): what the dock writes for a running
+                // app dragged in — name, app_id and / or exe, no shortcut.
+                let get = |k: &str| app.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
+                let (name, app_id, exe) = (get("name"), get("app_id"), get("exe"));
+                if name.is_empty() || (app_id.is_empty() && exe.is_empty()) {
+                    return Err("The page sent an app without a name or a way to start it.".into());
+                }
+                let mut t = Table::new();
+                t.insert("kind", value("app"));
+                t.insert("name", value(name));
+                if !app_id.is_empty() {
+                    t.insert("app_id", value(app_id));
+                }
+                if !exe.is_empty() {
+                    t.insert("exe", value(exe));
+                }
+                t
             } else {
                 let name = it
                     .get("widget")
@@ -443,6 +465,19 @@ drive = "D"
         // The result reads back as two sections.
         let doc: DocumentMut = out.parse().unwrap();
         assert_eq!(sections(&doc).len(), 2);
+    }
+
+    #[test]
+    fn a_new_pin_from_the_pin_apps_page() {
+        let out = run(r#"
+            [[s]]
+            from = 0
+            items = [{ from = [0, 0] }, { app = { name = "Calculator", app_id = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", exe = "" } }]
+        "#)
+        .unwrap();
+        assert!(out.contains("[[section.item]]\nkind = \"app\"\nname = \"Calculator\"\napp_id = \"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App\"\n"), "{out}");
+        let nameless = "[[s]]\nitems = [{ app = { name = \"\", exe = \"x.exe\" } }]\n";
+        assert!(run(nameless).is_err());
     }
 
     #[test]
