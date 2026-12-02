@@ -238,7 +238,7 @@ Repo stays **private** until this milestone is done.
 - ✗ 8.1 Multi-monitor — moved after v1.0 (user, 2026-12-02: v1 ships on the main monitor only) → A.6
 - ✅ 8.2 Scale and resolution changes on the main monitor (v1 = main monitor only; a second monitor or the main one
   changing can't be tested here — no second screen)
-- ☐ 8.3 Top-edge position support
+- ✗ 8.3 Top-edge position — dropped (user, 2026-12-02: the top bar covers the top edge; the dock stays at the bottom)
 - ☐ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
 - ☐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar
 - ☐ 8.6 Final budget audit + README with screenshots
@@ -1270,3 +1270,14 @@ Repo stays **private** until this milestone is done.
   100 / 125 / 150 / 175% (50 logical), top bar 28 / 35 / 42 / 49; screenshots of the bar, a hover label, the switcher
   and the revealed Dodge dock all right at each scale; 1366×768 (Windows picked 100%) and back fine. Not tested: a
   second monitor plugged in / the main monitor changing (no second screen).
+- 2026-12-02 — 8.3 top-edge dock dropped (user: we already have the top bar).
+- 2026-12-02 — Two user asks before 8.4. (1) Dodge / Auto-hide: resting on the top bar brings the away dock up too,
+  like the bottom edge (same 250 ms; it stays while the mouse is on the bar or the dock — `mouse_near` already
+  counted every window of ours — and goes ~1.5 s after it left both; a quick pass to browser tabs doesn't summon
+  it). Scripted check: rest → up, leave → away after 1.8 s, 100 ms pass → stays away. (2) Volume / brightness by
+  two-finger touchpad scroll went the wrong way (swipe down raised it; Windows' own 4-finger gesture lowers it).
+  Windows' default touchpad setting ("down motion scrolls up", `PrecisionTouchPad\ScrollDirection` 0) sends a
+  swipe down as wheel-up. `GetCurrentInputMessageSource` called every two-finger scroll "not a touchpad" (295 of
+  295 in the log), so a gesture is a touchpad when any of its pieces isn't a whole notch (mouse wheels move in 120s;
+  the touchpad in 3, 4, 39...), sticky until a 300 ms pause; then, with that setting, its direction is flipped.
+  A free-spinning high-resolution mouse wheel would count as a touchpad (accepted). User: "works perfectly".

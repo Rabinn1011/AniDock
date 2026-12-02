@@ -13,6 +13,7 @@
 //! - `reconsider`: something on screen changed (a window moved / maximized / closed, the mode
 //!   changed). Dodge: covered → away, uncovered → back. Auto-hide: away unless the mouse is on it.
 //! - the edge strip: the mouse reached the bottom edge → after `REVEAL_MS`, still there → back.
+//!   The top bar does the same (user, after 8.2): resting on it brings the dock up too.
 //! - `AWAY_TIMER`, while it's up over windows: the mouse has left it for `AWAY_ROUNDS` checks
 //!   (≈ 1.5 s) → away.
 //! - 7.1c: an app starting to flash for attention peeks the away dock for ≈ 3 s (`peek`), and
@@ -254,13 +255,22 @@ pub(super) fn mouse_at_edge(hwnd: HWND) {
     }
 }
 
-/// `REVEAL_TIMER`: the mouse is still on the edge → bring the dock back.
+/// The mouse moved on the top bar (user, after 8.2): like reaching the bottom edge — rest
+/// there a moment and the away dock comes up. (Staying up while the mouse is on the bar needs
+/// nothing extra: `mouse_near` counts every window of ours.)
+pub(super) fn mouse_on_top_bar(hwnd: HWND) {
+    if AWAY.get() && !FULLSCREEN.get() {
+        mouse_at_edge(hwnd);
+    }
+}
+
+/// `REVEAL_TIMER`: the mouse is still on the edge (or the top bar) → bring the dock back.
 pub(super) fn reveal_check(hwnd: HWND) {
     unsafe {
         let _ = KillTimer(Some(hwnd), REVEAL_TIMER);
     }
     REVEAL_PENDING.set(false);
-    if AWAY.get() && !FULLSCREEN.get() && at_edge(hwnd) {
+    if AWAY.get() && !FULLSCREEN.get() && (at_edge(hwnd) || mouse_over_top_bar()) {
         come_back(hwnd);
     }
 }

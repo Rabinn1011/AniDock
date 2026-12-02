@@ -39,16 +39,67 @@ pub(super) fn wheel_point(hwnd: HWND, lparam: LPARAM) -> (f32, f32) {
 thread_local! {
     /// Wheel movement not yet worth a whole notch (touchpads scroll in small pieces).
     static WHEEL_REST: Cell<i32> = const { Cell::new(0) };
+    /// A touchpad scroll is going on until then (see `from_touchpad`).
+    static TOUCHPAD_UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
 }
+
+/// Wheel messages this close together belong to one scroll gesture (ms).
+const GESTURE_GAP_MS: u64 = 300;
 
 /// Whole wheel notches in a WM_MOUSEWHEEL (positive = away from you = up), keeping the
 /// leftover for the next one. A notch is WHEEL_DELTA (120) of the signed high word of `wparam`.
+///
+/// From a touchpad, positive = fingers moving *up* (user: swiping down raised the volume —
+/// with Windows' default touchpad setting, "down motion scrolls up", a swipe down arrives as
+/// wheel-up). So for a touchpad set that way the sign is turned round; a mouse wheel, or a
+/// touchpad set to "down motion scrolls down", is left as it is.
 pub(super) fn wheel_notches(wparam: WPARAM) -> i32 {
     const WHEEL_DELTA: i32 = 120;
-    let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+    let mut delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+    if from_touchpad(delta) && touchpad_scrolls_naturally() {
+        delta = -delta;
+    }
     let total = WHEEL_REST.get() + delta;
     WHEEL_REST.set(total % WHEEL_DELTA); // `%` keeps the sign: -130 → -1 notch, -10 left
     total / WHEEL_DELTA
+}
+
+/// Is this wheel message (`delta`) part of a touchpad scroll? Windows doesn't say:
+/// `GetCurrentInputMessageSource` called every two-finger scroll "not a touchpad" (tried
+/// live). But a mouse wheel moves in whole notches (120) and a touchpad in small pieces
+/// (3, 4, 39, ... in the log) — so a gesture with any piece that isn't a whole notch is a
+/// touchpad, and stays one until the scrolling pauses (a flick also sends an exact 120 now and
+/// then). A free-spinning, high-resolution mouse wheel would count as a touchpad too.
+fn from_touchpad(delta: i32) -> bool {
+    let now = Instant::now();
+    let going = TOUCHPAD_UNTIL.get().is_some_and(|until| now < until);
+    if going || delta % 120 != 0 {
+        TOUCHPAD_UNTIL.set(Some(now + Duration::from_millis(GESTURE_GAP_MS)));
+        true
+    } else {
+        false
+    }
+}
+
+/// Windows' touchpad "Scrolling direction" (Settings → Bluetooth & devices → Touchpad):
+/// `ScrollDirection` 0 (or never set) = "down motion scrolls up", the default — content follows
+/// the fingers, so a swipe down arrives as wheel-up. 1 = "down motion scrolls down".
+fn touchpad_scrolls_naturally() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad"),
+            w!("ScrollDirection"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut value as *mut u32 as *mut _),
+            Some(&mut size),
+        )
+    };
+    read.is_err() || value == 0
 }
 
 /// Has the mouse moved far enough from where the button went down to count as a drag?

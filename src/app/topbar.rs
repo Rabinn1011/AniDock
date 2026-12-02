@@ -111,6 +111,17 @@ pub(super) fn want_top_bar(on: bool) {
     }
 }
 
+/// Is the mouse on the bar's strip right now? (Its window's region is the strip, plus the
+/// click effects' box only while one plays.)
+pub(super) fn mouse_over_top_bar() -> bool {
+    let top = TOP_HWND.load(Ordering::SeqCst);
+    if top == 0 {
+        return false;
+    }
+    let mut pos = POINT::default();
+    unsafe { GetCursorPos(&mut pos).is_ok() && WindowFromPoint(pos) == HWND(top as *mut _) }
+}
+
 /// Is it on (for the menu's checkmark)?
 pub(super) fn top_bar_wanted() -> bool {
     WANT.get()
@@ -1027,6 +1038,8 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 });
                 let label = label.or_else(|| widget.map(|i| format!("{WIDGET_KEY}{i}")));
                 set_pointer_or(None, label.as_deref());
+                // Resting here brings an away dock up, as the bottom edge does (user).
+                mouse_on_top_bar(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _));
                 // The app name: a plate under the mouse, it's a button (8.0f).
                 let hot = on_name(x, y);
                 if NAME_HOT.replace(hot) != hot {
