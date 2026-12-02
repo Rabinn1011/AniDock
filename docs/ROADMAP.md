@@ -1201,3 +1201,12 @@ Repo stays **private** until this milestone is done.
   Progman / WorkerW in front = "Desktop", other untracked windows keep the last name. Clock in the center (user's ask,
   `top_bar_clock = "center"`, Kiradock menu → Top bar): `Form::Bar { centre }` — the clock gets its own rect, hit and
   squash in the middle, drawn outside the cached picture; the right group ends at the battery. 223 tests.
+- 2026-12-02 — Fix (user): in Dodge windows a maximized white page under the revealed dock flipped its ink to dark
+  while the "Maximized" look, Mica, showed the dark *wallpaper* — dark on dark. The 6.2b measurement read the screen
+  next to the bar, which only matched Mica while windows stopped above the strip (Reserve space). Now Mica is judged
+  by the wallpaper itself: shell/behind.rs asks the shell for a 64 px thumbnail of the wallpaper file
+  (`IShellItemImageFactory`, no image decoder of ours, no new `windows` features), averages its bottom 15 % (top 10 %
+  for the top bar), cached per file until a setting changes; solid colour = `COLOR_BACKGROUND`. Log: 0.1 ms per
+  measurement after the first. The **top bar** no longer follows the dock's flip (user: it never floats over windows)
+  — it decides from the wallpaper's top band (`ink::with_dark` around its drawing; user's white wallpaper 0.35 → dark
+  ink, readable with Clear). Also: the bar's hover trail now plays over the centred clock too.

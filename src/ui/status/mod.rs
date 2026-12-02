@@ -590,9 +590,14 @@ impl Status {
     /// The mouse is at (`x`, `y`) (window coordinates, logical px), or gone (`None`). Returns
     /// true if that needs a frame (the trail follows every move over the island).
     pub fn set_pointer(&mut self, at: Option<(f32, f32)>) -> bool {
+        // Over the items — or over the centred clock (8.0b), which is a spot of its own.
+        let inside = |r: D2D_RECT_F, (x, y): (f32, f32)| {
+            x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+        };
         let r = self.rect();
+        let clock = self.clock_rect();
         let x = at
-            .filter(|&(x, y)| x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)
+            .filter(|&p| inside(r, p) || clock.is_some_and(|c| inside(c, p)))
             .map(|(x, _)| x);
         let changed = self.trail_here() && x != self.pointer;
         self.pointer = x;

@@ -55,7 +55,9 @@ pub(super) extern "system" fn wndproc(
                     request_frame(); // transparency effects switched: blur on/off
                 }
                 tick_clock(hwnd); // maybe the time/date format changed
+                crate::shell::behind::forget_wallpaper(); // (Mica's measure reads it afresh)
                 want_backdrop(); // maybe the wallpaper changed (6.2b)
+                measure_top_ink(); // the top bar judges its wallpaper band again (8.0b)
                 apply_effect_level(); // maybe "Animation effects" went off: effects off
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }

@@ -211,6 +211,7 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
             look::choose(chosen);
             config::save_look(chosen);
             request_frame();
+            want_backdrop(); // Mica is judged by the wallpaper, the others by the screen
         }
         Some(cmd)
             if (CMD_STATE_LOOK..CMD_STATE_LOOK + 10 * look::State::MENU.len() as u32)
@@ -225,6 +226,7 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
             config::save_overrides(look::overrides());
             watch_locations();
             request_frame();
+            want_backdrop();
         }
         _ => {}
     }

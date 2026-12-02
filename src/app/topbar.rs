@@ -46,6 +46,8 @@ thread_local! {
     static CLOCK_CENTRE: Cell<bool> = const { Cell::new(false) };
     /// The name of the app in front, at the left end (8.0b).
     static APP_NAME: RefCell<crate::ui::appname::AppName> = RefCell::new(Default::default());
+    /// Dark content in the bar: its wallpaper band is light (its own decision, not the dock's).
+    static TOP_DARK: Cell<bool> = const { Cell::new(false) };
     /// The bar's click effects (its own player: they draw on its surface, not the dock's).
     static TOP_FX: RefCell<crate::anim::fx::Fx> = RefCell::new(Default::default());
     /// The window region last set: the strip, and the effects' box (physical px).
@@ -71,6 +73,8 @@ pub(super) static TOP_HWND: AtomicIsize = AtomicIsize::new(0);
 pub(super) const TOP_MSG: u32 = WM_APP + 16;
 /// Posted to the bar to itself: it got the focus without a menu open — pass it on.
 const TOP_FOCUS_MSG: u32 = WM_APP + 17;
+/// Posted to the bar: the wallpaper's top band was judged (see `measure_top_ink`).
+const TOP_INK_MSG: u32 = WM_APP + 18;
 
 struct TopBar {
     hwnd: HWND,
@@ -310,6 +314,7 @@ fn create() -> Result<()> {
     }
     request_top_frame();
     request_frame(); // the dock: the island has gone, its room is free
+    measure_top_ink();
     Ok(())
 }
 
@@ -460,14 +465,67 @@ pub(super) fn top_follow_look() {
     if !status_on_top() {
         return;
     }
-    let now = Some((top_style(), crate::theme::stamp()));
+    // (In its own colours: the dock flipping its ink over a light backdrop changes nothing here.)
+    let now = Some(crate::render::ink::with_dark(TOP_DARK.get(), || {
+        (top_style(), crate::theme::stamp())
+    }));
     if TOP_LOOK.get() != now {
         request_top_frame();
     }
 }
 
-/// Draw the bar: its strip, then the status items at its right end.
+/// Draw the bar: its strip, then the status items at its right end — in its own colours: it
+/// never floats over windows, so it goes by the wallpaper's top band, not by what's behind the
+/// dock (user, 8.0b).
 pub(super) fn render_top() {
+    crate::render::ink::with_dark(TOP_DARK.get(), draw_top);
+}
+
+/// Judge the wallpaper's top band (the bar was made, or a setting — maybe the wallpaper —
+/// changed): on a short-lived thread like the dock's measurements (the first read of a new
+/// wallpaper asks the shell for a thumbnail, a few ms); the answer comes back as `TOP_INK_MSG`.
+pub(super) fn measure_top_ink() {
+    let Some(hwnd) = TOP.with(|t| t.borrow().as_ref().map(|b| b.hwnd)) else {
+        return;
+    };
+    let target = hwnd.0 as isize;
+    let _ = std::thread::Builder::new()
+        .name("top ink".into())
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            let luminance =
+                crate::shell::behind::wallpaper_top().map_or(-1.0, crate::render::ink::luminance);
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(target as *mut _)),
+                    TOP_INK_MSG,
+                    WPARAM(luminance.to_bits() as usize),
+                    LPARAM(0),
+                );
+            }
+        });
+}
+
+/// `TOP_INK_MSG`: the wallpaper's top band was judged (`wparam` = luminance as f32 bits).
+fn top_ink_measured(wparam: WPARAM) {
+    let luminance = f32::from_bits(wparam.0 as u32);
+    if luminance < 0.0 {
+        return; // couldn't read it: keep what we have
+    }
+    let dark = crate::render::ink::decide_dark(TOP_DARK.get(), luminance);
+    if TOP_DARK.replace(dark) != dark {
+        request_top_frame();
+    }
+    if cfg!(debug_assertions) {
+        let ink = if dark { "dark" } else { "light" };
+        eprintln!(
+            "{} top bar: wallpaper top {luminance:.2} → {ink} ink",
+            log_time()
+        );
+    }
+}
+
+fn draw_top() {
     let now = Instant::now();
     let dt = match TOP_LAST_FRAME.get() {
         Some(last) if TOP_ANIMATING.get() => (now - last).as_secs_f32().min(1.0 / 30.0),
@@ -594,6 +652,10 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     let _ = PostMessageW(Some(hwnd), TOP_FOCUS_MSG, WPARAM(0), LPARAM(0));
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            TOP_INK_MSG => {
+                top_ink_measured(wparam);
+                LRESULT(0)
             }
             TOP_FOCUS_MSG => {
                 if GetForegroundWindow() == hwnd && !MENU_OPEN.get() {

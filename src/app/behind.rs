@@ -70,13 +70,22 @@ pub(super) fn measure_backdrop(hwnd: HWND) {
         return;
     }
     let strips = strips();
+    // Mica shows the blurred wallpaper, not what's behind the bar: measure the wallpaper then
+    // (with Dodge windows a maximized white page under the dock flipped the ink to dark over
+    // Mica's dark wallpaper).
+    let mica = look::style().blur == Some(look::Blur::Wallpaper);
     let target = hwnd.0 as isize; // a window handle can't cross threads in Rust's eyes; a number can
     let spawned = std::thread::Builder::new()
         .name("behind".into())
-        .stack_size(64 * 1024) // it needs next to nothing
+        // It needs next to nothing — the shell's thumbnail maker (Mica) a little more.
+        .stack_size(if mica { 512 * 1024 } else { 64 * 1024 })
         .spawn(move || {
             let started = Instant::now();
-            let colour = behind::average(&strips);
+            let colour = if mica {
+                behind::wallpaper_bottom()
+            } else {
+                behind::average(&strips)
+            };
             let us = started.elapsed().as_micros().min(u32::MAX as u128) as usize;
             // No colour (screen unreadable): luminance -1 = "no news".
             let luminance = colour.map_or(-1.0, ink::luminance);
@@ -105,10 +114,15 @@ pub(super) fn backdrop_measured(wparam: WPARAM, lparam: LPARAM) {
     }
     if cfg!(debug_assertions) {
         eprintln!(
-            "{} behind: luminance {luminance:.2} → {} ink (read in {} µs)",
+            "{} behind: luminance {luminance:.2} → {} ink (read in {} µs{})",
             log_time(),
             if ink::dark() { "dark" } else { "light" },
-            lparam.0
+            lparam.0,
+            if look::style().blur == Some(look::Blur::Wallpaper) {
+                ", Mica: the wallpaper"
+            } else {
+                ""
+            }
         );
     }
     backdrop_if_due(); // the scene changed again meanwhile
