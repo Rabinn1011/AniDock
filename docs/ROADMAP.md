@@ -1130,3 +1130,5 @@ Repo stays **private** until this milestone is done.
   drive, move sections both ways, delete + undo, new section, unpin + undo, outside change followed, pin keys kept).
   RAM (release, all 5 processes, A/B vs 694beae): General 51 vs 48 MB (wider window, bigger page); Sections ~57 MB while
   open (icons ~2 MB of it); nothing left running after close; dock unchanged. 225 tests.
+- 2026-12-02 — User tested live on their real config: 7.3 dragging works; 7.2's Start with Windows switch flipped off and on
+  in Settings works (the last untested piece of 7.2).
