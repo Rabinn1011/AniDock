@@ -185,16 +185,38 @@ Repo stays **private** until this milestone is done.
   reservation follows. Left over: the driver's ~0.5 s (the WARP-first option, declined for now)
 
 ## Phase 7 — Settings window
-- ☐ 7.1 Decide: WebView2 (`wry`) vs native for the on-demand settings process
-- ☐ 7.2 General: position, size, auto-hide, taskbar hide mode, start with Windows
-- ☐ 7.3 Sections & widgets editor (drag & drop) (user, 4.2): create / rename / delete / reorder your own
-  sections; put widgets anywhere — any section, any position, including the very left of the dock
-  (before Start + Search, which today are fixed first: make them movable tiles too, or allow a section
-  in front of them)
-- ☐ 7.3b "Pin apps" page (user, 4.1): installed apps (Start menu) with a pin toggle + section picker —
-  pin apps without opening them first
-- ☐ 7.4 Theme picker + live preview; effect intensity slider
-- Budget check: —
+- ✅ 7.1 Decide: WebView2 (`wry`) vs native for the on-demand settings process → **WebView2** (user, 2026-12-01),
+  in its own `kiradock-settings.exe` that exits when closed; RAM as low as WebView2 allows (plain HTML, no framework)
+- ✅ 7.1b Dock modes (user, 2026-12-01): **Reserve space** (today) / **Dodge windows** (no reserved strip: maximized
+  windows fill the screen, the dock slides away while a window over it reaches the screen's bottom (maximized,
+  snapped — user picked this over "any overlap") and comes back as an overlay when the
+  mouse rests on the bottom edge ~250 ms) / **Auto-hide** (always hidden until hovered). Fullscreen apps still hide
+  it with no reveal. Hidden = nothing drawn. Default stays Reserve space; dock + status island + left island hide
+  together (user). In the floating modes the dock is bigger (`overlay_size`, default 125%, 100–150% in Settings)
+  and lifted 10 px off the edge (user).
+- ✅ 7.1c Hidden-dock extras (user, 2026-12-01): an app's attention flash peeks the hidden dock; a hotkey shows it
+- ✅ 7.2 General: position, size, auto-hide, taskbar hide mode, start with Windows (position = top edge, stays 8.3)
+- ✅ 7.3 Sections & widgets editor (drag & drop) (user, 4.2): create / rename / delete / reorder your own
+  sections; put widgets anywhere — any section, any position. Decided 2026-12-01: deleting a section moves its items
+  to the neighbouring section; Start + Search stay fixed (user: not needed, the left island covers "before Start").
+  Layout (user, 2026-12-02, after clickable mockups of both): **the mix** — a little copy of the dock on top (sticky)
+  and a card per section below; drag on either
+- ✅ 7.3b "Pin apps" page (user, 4.1): installed apps (Start menu) with a pin toggle + section picker —
+  pin apps without opening them first. Its own page (user's pick over a "+ App" button on the section cards)
+- ✅ 7.4 Theme picker + live preview; effect intensity slider; Appearance (look + looks per state, now only in the menu).
+  Layout (user, 2026-12-02, after clickable mockups of three): **B** — a preview that stays on top (pick the situation:
+  desktop / window open / maximized / Start / Task View / energy saver; click an icon to try the effect level), with
+  **C's** theme list (radio cards) and effect-level cards; looks per state as button rows. Appearance is **greyed out**
+  for a solid theme (Anime Paper: its paper covers the backdrop, so looks change nothing) with a note saying why;
+  the note also says looks show best with Default and Anime Night
+- Budget check (2026-12-02, release, user's config: Reserve space at 125%, Default theme, Mica, effects manga):
+  idle **13.4–14.3 MB** after a morning's use (18.1–18.6 MB fresh) + **1.4 MB** watchdog, idle CPU 0.03–0.06%, GPU
+  0.02–0.03%, exe 1.78 MB ✅; per dock mode (scratch config) idle CPU reserve 0.056% / dodge 0.024% / auto-hide 0.022%,
+  6 auto-hide reveal + hide cycles 0.13%, ~19 MB ✅; hover sweeps over left island + dock 1.80–1.98% of all cores ✅
+  (< 3%); effects (8 windows opened + closed at manga) peak 23.4 MB ✅ (≤ 100 MB). **Settings** (kiradock-settings.exe
+  0.97 MB) costs nothing until opened; while open (all 5 processes): General 52.2, Sections 57.5, Pin apps 65.5,
+  Theme 54.9 MB; closing leaves no process behind ✅. Cold start 0.57–0.66 s (over 300 ms: the NVIDIA driver's ~0.5 s,
+  accepted in Phase 6). target/ cleaned 3.38 → 0.79 GB
 
 ## Phase 8 — Polish & ship (→ v1.0)
 - ☐ 8.1 Multi-monitor: dock per monitor or primary only (setting)
@@ -1062,3 +1084,90 @@ Repo stays **private** until this milestone is done.
   over, edge guard in auto-hide mode, relayout = reserve the same strip). Window rect logged every 3 ms through a
   start: never moves; Explorer flips its taskbar on/off a few times for ~0.4 s while switching (under the dock), ends
   hidden; taskbar back on exit. 215 tests.
+- 2026-12-01 — 7.1 done (`settings/`, a second crate in a Cargo workspace → `kiradock-settings.exe`, 0.72 MB): WebView2 via
+  wry in a plain Win32 window, page = one HTML file built into the exe; Kiradock menu → Settings… (a second start
+  brings the open window forward). General page: magnification slider (live, ≤ every 100 ms) + hover trail switch.
+  Edits only the changed `[dock]` key via `toml_edit` (comments, sections kept), re-reads before each change, writes
+  temp-then-rename so the dock never reads half a file; the dock's live reload applies it. RAM of all its processes:
+  wry defaults 67 MB → 44.8 MB (no background networking/sync, `--disable-gpu`, `--in-process-gpu`,
+  NetworkServiceInProcess2). Software drawing can't do a transparent page, so no Mica (+15 MB) — solid Win11 colours
+  (user OK'd). Everything exits < 1 s after closing. Dock exe unchanged (1.73 MB, no wry). 217 tests.
+- 2026-12-01 — 7.1b done (`app/hiding.rs`, `shell/edge_reveal.rs`): `[dock] mode` = reserve / dodge / auto-hide (Kiradock
+  menu → Dock mode, and Settings). Floating modes stay an appbar but `reserve_nothing` (zero-height SETPOS), so maximized
+  windows fill the screen. Slide = a composition animation on the root visual's Offset.Y (drawing + blur move together,
+  no frames from us), then SW_HIDE; a 2 px topmost click-catching strip on the screen's bottom edge brings it back after
+  250 ms at the edge. Away again ≈ 1.5 s after the mouse leaves (user: ½ s was too quick) — 250 ms checks of "over any
+  window of ours / on the edge / menu / drag"; while counting, window events can't cut it short. Dodge rule (user picked
+  it after a restored VS Code 8 px into the bar hid the dock): a window over the dock *and* down to the screen's bottom
+  (maximized, snapped). Found: with nothing reserved a maximized window covers the monitor → fullscreen.rs now ignores
+  maximized windows with a title bar. Bigger dock = one effective DPI (screen DPI × `overlay_size`) for all drawing,
+  mouse and region maths — every part grows together; icons re-fetched when the DPI changes; the lift = window reaches
+  the screen's bottom, the dock/island get a surface that much shorter. Settings: Dock mode + Dock size slider. Budget
+  (release, same exe, 20 s idle): Reserve 0.052% CPU / 17.4 MB, Dodge away 0.026% / 18.1 MB, Auto-hide away 0.030% /
+  18.4 MB (widgets pause while away); 6 reveal/hide cycles in 18 s 0.116%, peak 19.0 MB. Exe 1.76 MB. 219 tests.
+- 2026-12-01 — Fix (user): right-clicking the dock turned Keep awake off. Every right-click menu measures a throwaway widget of
+  each kind for "Add widget" (`widgets::new_width`), and dropping the throwaway cup ran its "removed from the dock → off"
+  code. Now only a cup the dock has updated (`in_dock`) does that. Found with a temporary backtrace in `set_awake`.
+- 2026-12-01 — 7.1c done (`app/hiding.rs`): an app starting to flash peeks the away dock ≈ 3 s (1.5 s hold + the usual 1.5 s
+  countdown; moving onto it keeps it up), once per window until you bring that window to the front — the 3.10 flash
+  detection reads a long-flashing window as stopped/started again, which re-peeked every few seconds in the first test.
+  Win+Shift+D (user's pick; Win+J / Win+Y / Win+` were also free on this PC) shows / hides the away dock. Neither over a
+  fullscreen app. No idle cost (no timers; RegisterHotKey + the existing flash events). Tested with a non-activating
+  flashing WinForms window (one peek, up 2.8 s) and by the user (hotkey). 220 tests.
+- 2026-12-01 — 7.2 done: Settings → General has two groups. Dock: mode, size in Reserve space (`reserve_size`, user: "in case
+  some users want it" — 100–150%, the reserved strip grows with it), size in the floating modes, magnification, hover
+  trail. Windows: Start with Windows (settings/src/autostart.rs writes the same HKCU Run value as the menu's Open at boot,
+  pointing at kiradock.exe beside it; the registry stays the setting) and Windows' taskbar (`taskbar = hide | auto-hide`,
+  switched live: `taskbar::switch` + edge guard made / hidden; `--auto-hide-taskbar` still wins). Edge guard in the floating
+  modes covers only the bottom 2 px (not the lifted dock's gap) and forwards the mouse to the edge reveal. Tested on a scratch
+  config: work area bottom 1018 → 1001 at 125% and back; hide ↔ auto-hide live (taskbar + guard shown / hidden); after exit
+  the user's own setting is back (auto-hide off, work area 1020). Right-click menu ↔ Settings map (user asked): settings move
+  into Settings over 7.2–7.4 (Appearance looks → 7.4), per-app actions stay right-click only. 220 tests.
+
+- 2026-12-02 — 7.3 done (`settings/src/sections.rs`, `icons.rs`; page.html). The user saw both layouts as clickable mockups
+  (an HTML page filled with their real sections) and picked a mix: the little dock (left island, dock, status island; shrinks
+  to fit, ≥ 60%) stays on top, a card per section scrolls below; drag icons / widgets / whole sections on either (cards
+  auto-scroll while dragging near an edge); click a section on the little dock → its card. Cards: rename, "Open apps here",
+  Fold, delete (items to the neighbour, toast with Undo), + Widget, a picked item's options (CPU/RAM mini graph, disk drive
+  from the PC's fixed drives), Unpin / Remove (Undo). **How saving works:** the exe sends a model of the `[[section]]`
+  tables + a `rev` fingerprint; the page sends the whole layout back naming each section / item by its place in that model
+  (TOML text, so no JSON parser in Rust); the file is rebuilt from its own tables with toml_edit (every key kept — exe,
+  args, newer keys; positions reset so the new order is the written order), refused if the `rev` changed meanwhile (the
+  page then shows the file as it is). One step of undo kept on the Rust side. While the window is open it looks at the
+  file's time every 800 ms and hands the page any change the dock made. App icons: the dock's sources (shortcut → Apps
+  folder → exe), sent as RGBA base64 one per window message, only once the page is first opened. Dock: right-click →
+  Section ▸ "Edit sections…" opens Settings on this page (`--page sections`; an open window switches to it). Settings
+  window 760 → 860 px wide so the little dock fits. Tested by driving the page over DevTools (debug builds only:
+  `KIRADOCK_DEBUG_PORT`) on a scratch config: 17 checks (drags on both, fold, rename, open apps, add widget + graph +
+  drive, move sections both ways, delete + undo, new section, unpin + undo, outside change followed, pin keys kept).
+  RAM (release, all 5 processes, A/B vs 694beae): General 51 vs 48 MB (wider window, bigger page); Sections ~57 MB while
+  open (icons ~2 MB of it); nothing left running after close; dock unchanged. 225 tests.
+- 2026-12-02 — User tested live on their real config: 7.3 dragging works; 7.2's Start with Windows switch flipped off and on
+  in Settings works (the last untested piece of 7.2).
+- 2026-12-02 — 7.3b done (`settings/src/apps.rs`; page.html): Settings → Pin apps lists the shell's Apps folder (Start's
+  "All apps", Store apps included; 144 on the user's PC), read on first opening: search, "Pin into" (section for new pins),
+  "Pinned only", a switch per app, and a section picker on pinned rows to move them. A pin is what the dock makes for a
+  running app dragged in: `name` + `app_id` (the entry's parsing name, launched as `shell:AppsFolder\<id>`) and/or `exe`
+  (a shortcut's target, or `{known folder}\path` resolved for apps without an ID); no shortcut. Saved through the 7.3
+  layout (`{ app = {...} }`), so Undo and live updates come free. Pinned = same app ID when both have one, else the same
+  program (folder shortcuts all run explorer.exe: the SDK's folder link showed as pinned before that rule; their target
+  isn't kept as the exe). Uninstallers and web links left out. Icons only for rows scrolled into view (IntersectionObserver
+  → "appicons"). Tested over DevTools on a scratch config: the user's 4 pins found, pin Calculator into a chosen section,
+  move it, unpin + undo, Pinned only, shown on the Sections page. RAM (release, all processes; ±3 MB run to run): Pin apps
+  ~64–67 MB while open, Sections ~57–62, General ~48–51. 226 tests.
+- 2026-12-02 — User tested 7.3b live: an app pinned from Pin apps launches from the dock and its window lands on that pin.
+- 2026-12-02 — 7.4 done (`settings/src/themes.rs`; config.rs, page.html). Settings → Theme: a preview that stays on top
+  (a wallpaper with a mini dock drawn in HTML/CSS from the theme's own values: colours, roundness, ink edge, screentone,
+  cel band, icon outlines, plates; buttons for the situation — desktop / window open / maximized / Start / Task View /
+  energy saver — show that state's look; clicking an icon plays a rough CSS stand-in of the effect level), the themes as
+  radio cards (built-in + the themes folder's files, read fresh each time the page opens, `based_on` merged like the
+  dock does; a file that doesn't parse says why), "Open themes folder", effect-level cards (Theme's choice = key removed),
+  and a row of look buttons per state ("Same as desktop" = key removed, an emptied `[dock.look_when]` goes too; energy
+  saver offers no blur, like the menu). A solid theme (surface fill ≥ 0.9: Anime Paper) greys the looks out with a note;
+  a note also says looks show best with Default and Anime Night (user). Windows' animation effects off → a note that the
+  dock plays none. Tested over DevTools on a scratch config (cdp74.mjs: 15 checks incl. an own theme and a broken
+  file). RAM (release, all processes): Theme page 52.0–52.3 MB vs General 51.4–54.2 — no extra cost. 13 settings tests.
+- 2026-12-02 — User tested 7.4 live. Phase 7 budget check (numbers in the Phase 7 list). Test-script slip: the
+  modes run force-killed the copied test docks *with their watchdog*, so nothing put Windows' taskbar back until the
+  user's dock was started again (its taskbar-state file kept the original setting). Test docks are now only ever closed
+  with WM_CLOSE; the restore paths themselves were fine.

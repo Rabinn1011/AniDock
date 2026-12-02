@@ -81,7 +81,7 @@ pub struct Renderer {
     // Not used after setup, but they must stay alive or the window goes blank.
     // (A leading `_` tells Rust "I know this field is never read".)
     _queue: windows::System::DispatcherQueueController,
-    _compositor: Compositor,
+    compositor: Compositor,
     _target: DesktopWindowTarget,
 }
 
@@ -222,7 +222,7 @@ impl Renderer {
                 blur: None,
                 blur_opacity: 1.0,
                 _queue: queue,
-                _compositor: compositor,
+                compositor,
                 _target: target,
             };
             renderer.bind_back_buffer()?;
@@ -307,6 +307,34 @@ impl Renderer {
         // Positions were in the old pixels: place the blur layers again next frame.
         self.backdrops.iter_mut().for_each(|b| b.last = None);
         self.bind_back_buffer()
+    }
+
+    /// Slide everything we show (drawing and blur layers) `down` physical pixels below where it
+    /// belongs, over `ms` milliseconds (7.1b: the dock sliding away and back). Windows' compositor
+    /// runs the animation itself, so it costs us no frames; a new slide starts from wherever the
+    /// previous one has got to. `ms` = 0 jumps there at once.
+    pub fn slide(&self, down: f32, ms: u32, easing: [f32; 4]) -> Result<()> {
+        const PROPERTY: &str = "Offset.Y";
+        if ms == 0 {
+            self.root.StopAnimation(&PROPERTY.into())?;
+            return self.root.SetOffset(windows_numerics::Vector3 {
+                X: 0.0,
+                Y: down,
+                Z: 0.0,
+            });
+        }
+        let [x1, y1, x2, y2] = easing; // a CSS-style cubic-bezier curve
+        let curve = self
+            .compositor
+            .CreateCubicBezierEasingFunction(Vector2 { X: x1, Y: y1 }, Vector2 { X: x2, Y: y2 })?;
+        let animation = self.compositor.CreateScalarKeyFrameAnimation()?;
+        // Only an end key frame: the animation starts from the current value.
+        animation.InsertKeyFrameWithEasingFunction(1.0, down, &curve)?;
+        // TimeSpan counts in 100 ns ticks.
+        animation.SetDuration(windows::Foundation::TimeSpan {
+            Duration: ms as i64 * 10_000,
+        })?;
+        self.root.StartAnimation(&PROPERTY.into(), &animation)
     }
 
     /// Surface size in logical pixels (physical size scaled by the DPI).

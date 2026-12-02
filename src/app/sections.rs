@@ -1,9 +1,10 @@
-//! The section entries of a tile's right-click menu (4.4c), until the settings window
-//! (Phase 7.3) takes over:
+//! The section entries of a tile's right-click menu (4.4c); the settings window's Sections &
+//! widgets page (7.3) does all of it too, with drag & drop:
 //!
 //!   Add widget          ▸  CPU, ...
 //!   Move to new section…
-//!   Section "Dev"       ▸  Collapse Dev / Rename… / Move left / Move right / Delete section
+//!   Section "Dev"       ▸  Collapse Dev / Rename… / Move left / Move right / Delete section /
+//!                          Edit sections… (that page)
 //!
 //! Building those entries, asking for a name (the name box) and doing what was picked. The
 //! edits themselves are the dock's (ui/dock/sections.rs); here they're saved.
@@ -18,6 +19,8 @@ pub(super) const CMD_RENAME: u32 = 7;
 pub(super) const CMD_MOVE_LEFT: u32 = 8;
 pub(super) const CMD_MOVE_RIGHT: u32 = 9;
 pub(super) const CMD_DELETE: u32 = 10;
+/// Open the settings window's Sections & widgets page (7.3).
+pub(super) const CMD_EDIT_SECTIONS: u32 = 12;
 /// + i = add widget i of `widgets::KNOWN`.
 pub(super) const CMD_ADD_WIDGET: u32 = 400;
 
@@ -66,6 +69,8 @@ pub(super) fn section_entries(m: &mut menu::Menu, facts: &dock::MenuFacts) -> Re
     section.separator();
     // The last section can't go: the dock always has one.
     section.item_if(CMD_DELETE, "Delete section", dock && facts.sections > 1);
+    section.separator();
+    section.item(CMD_EDIT_SECTIONS, "Edit sections…");
     let title = if name.is_empty() {
         "Section".to_owned()
     } else {
@@ -100,6 +105,10 @@ pub(super) fn ask_name(
 /// Do the section command `cmd` for the tile at `index`; `name` from `ask_name`. Returns
 /// true if `cmd` was one of ours.
 pub(super) fn section_command(hwnd: HWND, cmd: u32, index: usize, name: Option<&str>) -> bool {
+    if cmd == CMD_EDIT_SECTIONS {
+        open_settings("--page sections");
+        return true;
+    }
     let known = matches!(
         cmd,
         CMD_SECTION | CMD_SPLIT | CMD_RENAME | CMD_MOVE_LEFT | CMD_MOVE_RIGHT | CMD_DELETE

@@ -76,6 +76,19 @@ pub fn reserve_bottom(hwnd: HWND, height: i32) -> RECT {
     abd.rc
 }
 
+/// Keep being an appbar (for the fullscreen and edge notifications) but reserve nothing, so
+/// maximized windows get the whole screen (7.1b: Dodge windows / Auto-hide).
+pub fn reserve_nothing(hwnd: HWND) {
+    let monitor = monitor_rect(hwnd);
+    let mut abd = data(hwnd);
+    abd.uEdge = ABE_BOTTOM;
+    abd.rc = RECT {
+        top: monitor.bottom,
+        ..monitor
+    };
+    unsafe { SHAppBarMessage(ABM_SETPOS, &mut abd) };
+}
+
 /// Windows asks appbars to report when they move or get activated.
 pub fn notify_moved(hwnd: HWND) {
     unsafe { SHAppBarMessage(ABM_WINDOWPOSCHANGED, &mut data(hwnd)) };

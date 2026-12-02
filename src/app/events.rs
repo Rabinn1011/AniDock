@@ -56,6 +56,7 @@ pub(super) unsafe extern "system" fn on_window_event(
 ) {
     // Focus changes are rare (one per user action) and always worth a look.
     if event == EVENT_SYSTEM_FOREGROUND {
+        seen(hwnd); // its next alert may peek the dock again (7.1c)
         request_rescan();
         recheck_fullscreen_soon();
         if is_taskbar(hwnd) {
@@ -126,7 +127,9 @@ pub(super) fn is_taskbar(hwnd: HWND) -> bool {
 /// event of its own, only "window moved", and that event fires for every mouse movement too
 /// (the cursor counts as a moving object). Without such a look we don't need to know.
 pub(super) fn watch_locations() {
-    let wanted = look::overrides().get(look::State::Maximized).is_some();
+    // Dodge windows (7.1b) needs to know when a window moves over the dock, too.
+    let wanted = look::overrides().get(look::State::Maximized).is_some()
+        || mode() == config::DockMode::Dodge;
     let hook = LOCATION_HOOK.get();
     if wanted == hook.is_some() {
         return;
@@ -176,6 +179,7 @@ pub(super) fn update_scene() {
         crate::shell::search_box::stop();
     }
     want_backdrop(); // and how bright it is behind the bar (6.2b)
+    reconsider(main); // Dodge windows: covered now? (7.1b)
 }
 
 /// Step aside while a fullscreen app is in front on our monitor (hide the dock and the
@@ -194,20 +198,19 @@ pub(super) fn check_fullscreen(hwnd: HWND) {
         };
         eprintln!("{} fullscreen app {what}", log_time());
     }
-    corner::step_aside(now);
+    // Slid away (7.1b): stays hidden after the app; only its edge strip comes back.
+    corner::step_aside(now || is_gone());
     if now {
         preview::hide();
     }
     unsafe {
         if now {
             let _ = ShowWindow(hwnd, SW_HIDE);
+            crate::shell::edge_reveal::hide();
             // A hidden window gets no WM_MOUSELEAVE: drop the hover by hand.
-            set_pointer(None);
-            STATUS.with(|s| {
-                s.try_borrow_mut()
-                    .map(|mut s| s.set_hover(None) | s.set_pointer(None))
-                    .ok()
-            });
+            drop_hover();
+        } else if is_gone() {
+            show_strip(hwnd);
         } else {
             // Back on top: the fullscreen app may have been topmost too.
             let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
@@ -327,6 +330,8 @@ pub(super) fn note_flash(window: HWND) {
             eprintln!("{} attention: flash from {window:?}", log_time());
         }
         request_frame();
+        // Slid away (7.1b): come up for a moment to show which app it is (7.1c).
+        alert_peek(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _), window);
     }
 }
 

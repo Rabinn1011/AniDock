@@ -200,6 +200,31 @@ pub(super) extern "system" fn wndproc(
                 tick_widgets(hwnd);
                 LRESULT(0)
             }
+            // Dock modes (7.1b): see hiding.rs.
+            MODE_MSG => {
+                mode_changed(hwnd);
+                LRESULT(0)
+            }
+            WM_HOTKEY if wparam.0 as i32 == HOTKEY_ID => {
+                hotkey(hwnd);
+                LRESULT(0)
+            }
+            crate::shell::edge_reveal::MOUSE_MSG => {
+                mouse_at_edge(hwnd);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == REVEAL_TIMER => {
+                reveal_check(hwnd);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == AWAY_TIMER => {
+                away_check(hwnd);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == SLID_TIMER => {
+                slid_away(hwnd);
+                LRESULT(0)
+            }
             WM_TIMER if wparam.0 == CONFIG_TIMER => {
                 reload_config(hwnd);
                 LRESULT(0)
@@ -401,7 +426,7 @@ pub(super) extern "system" fn wndproc(
                             status::Part::Tray => {
                                 // Keep the flyout above the island (8 px gap).
                                 let (_, window_top, ..) = LAST_PLACEMENT.get();
-                                let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
+                                let scale = dock_scale(hwnd);
                                 let bar_top = window_top + (dock::HEADROOM * scale) as i32;
                                 tray::toggle(TRAY_WAS_OPEN.get(), bar_top - (8.0 * scale) as i32)
                             }

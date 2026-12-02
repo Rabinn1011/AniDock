@@ -7,11 +7,13 @@
 //!   sections.rs the menus' section entries: add widget, new / rename / move / delete (4.4c)
 //!   reload.rs   live config reload (4.5)
 //!   events.rs   window events, flashing, desktop state, fullscreen, re-sync
+//!   hiding.rs   dock modes: reserve the edge, or slide away over windows (7.1b)
 
 mod behind;
 mod events;
 mod frame;
 mod fx;
+mod hiding;
 mod menus;
 mod mouse;
 pub(crate) mod profile;
@@ -25,6 +27,7 @@ use behind::*;
 use events::*;
 use frame::*;
 use fx::*;
+use hiding::*;
 use menus::*;
 use mouse::*;
 use reload::*;
@@ -143,6 +146,8 @@ thread_local! {
     static ANIMATING: Cell<bool> = const { Cell::new(false) };
     /// How the real taskbar is put aside (command line), for `take_over_taskbar`.
     static TASKBAR_MODE: Cell<taskbar::Mode> = const { Cell::new(taskbar::Mode::Hidden) };
+    /// `--auto-hide-taskbar` was given: the config's `taskbar` setting doesn't apply.
+    static TASKBAR_FORCED: Cell<bool> = const { Cell::new(false) };
     /// When the previous frame was drawn (to know how far to advance animations).
     static LAST_FRAME: Cell<Option<Instant>> = const { Cell::new(None) };
     /// A RESCAN_MSG is already on its way (many window events coalesce into one re-scan).
@@ -314,6 +319,7 @@ pub fn run(args: &[String]) -> Result<()> {
     // while the rest of startup goes on (budget check 2026-12-01).
     let device = crate::render::start_device();
     TASKBAR_MODE.set(mode);
+    TASKBAR_FORCED.set(mode == taskbar::Mode::AutoHide);
 
     unsafe {
         // The shell's icon APIs are COM objects, which need COM set up on this thread.
@@ -402,7 +408,13 @@ pub fn run(args: &[String]) -> Result<()> {
         // then the renderer (its GPU device should be ready by now), and draw once.
         let dpi = GetDpiForWindow(hwnd);
         let (width, height, _) = place_bar(hwnd, dpi, false)?;
-        let renderer = Renderer::new(hwnd, width as u32, height as u32, dpi as f32, device)?;
+        let renderer = Renderer::new(
+            hwnd,
+            width as u32,
+            height as u32,
+            dock_dpi(dpi) as f32,
+            device,
+        )?;
         look::set_wallpaper_supported(renderer.supports(look::Blur::Wallpaper));
         RENDERER.with(|r| *r.borrow_mut() = Some(renderer));
         request_frame();
@@ -413,6 +425,7 @@ pub fn run(args: &[String]) -> Result<()> {
         render_frame();
         let _ = PostMessageW(Some(hwnd), TAKE_OVER_MSG, WPARAM(0), LPARAM(0));
         trayicon::add(hwnd);
+        register_hotkey(hwnd); // Win+Shift+D shows the slid-away dock (7.1c)
         // Don't let a config problem pass silently (it once looked like "all my pins are gone").
         if let Some(problem) = config_problem {
             trayicon::notify(hwnd, &problem.title, &problem.text);

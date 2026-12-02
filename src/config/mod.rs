@@ -216,6 +216,69 @@ pub struct DockSettings {
     /// Looks per state (3.7b), `[dock.look_when]`: a state left out keeps `look`.
     #[serde(default)]
     pub look_when: crate::render::look::Overrides,
+    /// Reserve the bottom edge, or float over windows and slide away (7.1b).
+    #[serde(default)]
+    pub mode: DockMode,
+    /// How big the dock is in Dodge windows / Auto-hide, × the reserved size (user, 7.1b):
+    /// it floats over windows there, so it needn't stay as thin as Windows' taskbar.
+    /// 1.0 = the same; clamped to 1.0–1.5.
+    #[serde(default = "default_overlay_size")]
+    pub overlay_size: f32,
+    /// The same for Reserve space (7.2, user: "in case some users want it"). 1.0 = Windows'
+    /// taskbar height; bigger reserves a taller strip. Clamped to 1.0–1.5.
+    #[serde(default = "default_reserve_size")]
+    pub reserve_size: f32,
+    /// What happens to Windows' own taskbar while Kiradock runs (7.2; before, only the
+    /// `--auto-hide-taskbar` flag, which still wins).
+    #[serde(default)]
+    pub taskbar: TaskbarSetting,
+}
+
+fn default_overlay_size() -> f32 {
+    1.25
+}
+
+fn default_reserve_size() -> f32 {
+    1.0
+}
+
+/// Windows' taskbar while the dock runs (see shell/taskbar.rs for why hiding is the default).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskbarSetting {
+    /// Hidden completely (the user's pick in 1.9).
+    #[default]
+    Hide,
+    /// Only Windows' "automatically hide the taskbar": it comes back at the screen edge even if
+    /// Kiradock is killed, but Windows may slide it up over the dock now and then.
+    AutoHide,
+}
+
+/// How the dock shares the screen with windows (7.1b, user's idea).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockMode {
+    /// The bottom strip is the dock's: maximized windows stop above it (as before 7.1b).
+    #[default]
+    Reserve,
+    /// Nothing reserved: maximized windows fill the screen. The dock stays up until a window
+    /// over it reaches the bottom of the screen (maximized, snapped), slides away then, and
+    /// comes back over it when the mouse rests on the bottom edge.
+    Dodge,
+    /// Always hidden until the mouse rests on the bottom edge.
+    AutoHide,
+}
+
+impl DockMode {
+    pub const ALL: [DockMode; 3] = [DockMode::Reserve, DockMode::Dodge, DockMode::AutoHide];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DockMode::Reserve => "Reserve space",
+            DockMode::Dodge => "Dodge windows",
+            DockMode::AutoHide => "Auto-hide",
+        }
+    }
 }
 
 // serde's `default = "..."` needs a function name, not a value.
@@ -242,6 +305,10 @@ impl Default for DockSettings {
             theme: default_theme(),
             effects: None,
             look_when: Default::default(),
+            mode: DockMode::Reserve,
+            overlay_size: default_overlay_size(),
+            reserve_size: default_reserve_size(),
+            taskbar: TaskbarSetting::Hide,
         }
     }
 }
@@ -303,6 +370,13 @@ const HEADER: &str = "\
 #        Kiradock menu → Theme.
 #        effects = 'none', 'subtle' (dust trail, poof), 'anime' (plus the anime effects) or
 #        'manga' (plus sound-effect lettering); left out = the theme's choice — also in the Kiradock menu → Effects.
+#        mode = 'reserve' (maximized windows stop above the dock), 'dodge' (windows fill the
+#        screen; the dock slides away while a maximized or snapped window is over it — rest the
+#        mouse on the bottom edge to bring it back) or 'auto-hide' (hidden until the mouse rests
+#        on the bottom edge; Win+Shift+D shows / hides it too). overlay_size = how big the dock is in those two modes (1.0 = as in
+#        'reserve', up to 1.5); reserve_size = the same for 'reserve' (1.0 = Windows' taskbar
+#        height). taskbar = 'hide' (Windows' taskbar is hidden while Kiradock runs) or
+#        'auto-hide' (only auto-hidden: it can slide up at the screen edge).
 # [dock.look_when] a different look while: window_open, maximized, start_search, task_view,
 #        energy_saver (e.g. maximized = 'opaque'). Left out = same as `look`.
 #
@@ -450,6 +524,11 @@ pub fn save_theme(name: &str) {
 /// Save the effect level (`None` = the theme's; picked in the Kiradock menu).
 pub fn save_effects(effects: Option<crate::theme::Preset>) {
     modify(|config| config.dock.effects = effects);
+}
+
+/// Save the dock mode (picked in the Kiradock menu, 7.1b).
+pub fn save_mode(mode: DockMode) {
+    modify(|config| config.dock.mode = mode);
 }
 
 /// Save the per-state looks.

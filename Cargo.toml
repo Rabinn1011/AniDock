@@ -4,6 +4,12 @@ version = "0.1.0"
 edition = "2024"
 description = "A featherweight, customizable taskbar replacement for Windows"
 
+# The settings window (Phase 7) is its own small program in settings/, built alongside the dock
+# (`cargo build` builds both). Its browser engine never loads into the dock's process.
+[workspace]
+members = ["settings"]
+default-members = [".", "settings"]
+
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"

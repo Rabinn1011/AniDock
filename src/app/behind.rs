@@ -61,6 +61,7 @@ pub(super) fn measure_backdrop(hwnd: HWND) {
     if !BEHIND_DUE.get()
         || MEASURING.get()
         || FULLSCREEN.get()
+        || is_gone()
         || DRAGGING.get()
         || MENU_OPEN.get()
         || PRESSED.get().is_some()
@@ -119,7 +120,7 @@ fn strips() -> [RECT; 2] {
     let (x, y, width, height, dpi) = LAST_PLACEMENT.get();
     let scale = |v: f32| (v * dpi as f32 / 96.0).round() as i32;
     let gap = scale(GAP as f32).max(1);
-    let bar_bottom = y + height;
+    let bar_bottom = y + height - below_bar(); // (7.1b: the window may reach below the bar)
     let bar_top = bar_bottom - scale(dock::BAR_HEIGHT);
     let strip = |top: i32| RECT {
         left: x,

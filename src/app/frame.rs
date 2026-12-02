@@ -20,19 +20,35 @@ pub(super) fn layout(hwnd: HWND, dpi: u32) -> Result<(i32, i32, bool)> {
 
 /// `layout`; `reserve` = false places the bar where its strip will be without reserving it
 /// (the first frame at cold start, while the taskbar is still in the way).
-pub(super) fn place_bar(hwnd: HWND, dpi: u32, reserve: bool) -> Result<(i32, i32, bool)> {
+///
+/// `screen_dpi` is the monitor's; the dock may draw bigger than that (`dock_dpi`, 7.1b).
+pub(super) fn place_bar(hwnd: HWND, screen_dpi: u32, reserve: bool) -> Result<(i32, i32, bool)> {
+    let dpi = dock_dpi(screen_dpi);
     let scale = |v: f32| (v * dpi as f32 / 96.0).round() as i32;
     let bar_height = scale(dock::BAR_HEIGHT);
     let gap = scale(GAP as f32);
 
-    let strip = if reserve {
+    // Dodge windows / Auto-hide (7.1b): the same place, but nothing reserved.
+    let strip = if reserve && reserving() {
         appbar::reserve_bottom(hwnd, bar_height + 2 * gap)
     } else {
+        if reserve {
+            appbar::reserve_nothing(hwnd);
+        }
         appbar::bottom_strip(hwnd, bar_height + 2 * gap)
     };
-    let bar_bottom = strip.bottom - gap;
-    let height = bar_height + scale(dock::HEADROOM);
-    let (x, y, width) = (strip.left, bar_bottom - height, strip.right - strip.left);
+    // Floating modes (7.1b): lifted off the edge, and the window reaches down to the screen's
+    // bottom (click-through there), so the slide away isn't cut off above the edge.
+    let lift = bar_lift(screen_dpi);
+    let bar_bottom = strip.bottom - gap - lift;
+    let below = if reserving() { 0 } else { gap + lift };
+    set_below_bar(below);
+    let height = bar_height + scale(dock::HEADROOM) + below;
+    let (x, y, width) = (
+        strip.left,
+        bar_bottom + below - height,
+        strip.right - strip.left,
+    );
     let moved = LAST_PLACEMENT.replace((x, y, width, height, dpi)) != (x, y, width, height, dpi);
     unsafe {
         SetWindowPos(
@@ -48,9 +64,11 @@ pub(super) fn place_bar(hwnd: HWND, dpi: u32, reserve: bool) -> Result<(i32, i32
     if moved {
         LAST_REGION.set(None); // force the region to be re-set
     }
-    // The guard fills the gap under the bar, full width, down to the screen edge.
+    // The guard fills the gap under the bar, full width, down to the screen edge — in the
+    // floating modes (7.1b) only the bottom rows, where the taskbar's sliver is, so the lifted
+    // dock's gap doesn't swallow clicks meant for the app behind.
     edge_guard::place(RECT {
-        top: bar_bottom,
+        top: bar_bottom.max(strip.bottom - crate::shell::edge_reveal::HEIGHT),
         ..strip
     });
     // Show-desktop sliver in the bottom-right corner, the strip's full height (placed after
@@ -75,6 +93,7 @@ pub(super) fn take_over_taskbar(hwnd: HWND) {
         eprintln!("edge guard failed ({e}); taskbar may pop up at the screen edge");
     }
     relayout(hwnd, unsafe { GetDpiForWindow(hwnd) });
+    reconsider(hwnd); // Dodge / Auto-hide: maybe slide away already (7.1b)
 }
 
 /// Re-run layout after something changed (taskbar moved, resolution or scaling changed,
@@ -99,6 +118,7 @@ pub(super) fn relayout(hwnd: HWND, dpi: u32) -> bool {
                 let Ok(mut r) = r.try_borrow_mut() else {
                     return false;
                 };
+                let dpi = dock_dpi(dpi);
                 if let Some(renderer) = r.as_mut()
                     && let Err(e) = renderer.resize(width as u32, height as u32, dpi as f32)
                 {
@@ -152,12 +172,20 @@ pub(super) fn render_frame() {
         let renderer = r.as_mut()?;
         DOCK.with(|d| {
             let mut dock = d.try_borrow_mut().ok()?;
-            dock.set_surface(renderer.size());
+            // The dock and the island keep their bar at the bottom of what they're given: leave
+            // out the click-through strip under the bar in the floating modes (7.1b).
+            let size = renderer.size();
+            let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+            let surface = windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_F {
+                width: size.width,
+                height: size.height - below_bar() as f32 / dock_scale(main),
+            };
+            dock.set_surface(surface);
             // The dock slides left rather than run into the status island (6.0). The island's
             // width changes rarely (clock text, battery), so reading it per frame is plenty.
             let island = STATUS.with(|s| {
                 let mut status = s.try_borrow_mut().ok()?;
-                status.set_surface(renderer.size());
+                status.set_surface(surface);
                 Some(status.rect().left)
             });
             dock.set_island_left(island);
@@ -167,7 +195,7 @@ pub(super) fn render_frame() {
             moving |= step_fx(dt, &dock); // anime effects (6.3+), before the region below
             STATUS.with(|s| {
                 let mut status = s.try_borrow_mut().ok()?;
-                status.set_surface(renderer.size());
+                status.set_surface(surface);
                 moving |= profile::timed("tick", || status.tick(dt));
                 // The region clips drawing too, so set it *before* this frame goes on screen:
                 // otherwise a growing icon would be cut off for one frame.
@@ -251,7 +279,7 @@ pub(super) fn count_frame(was_animating: bool, animating: bool, now: Instant) {
 /// we skip it when nothing changed (most frames).
 pub(super) fn update_region(dock: &Dock, status: &status::Status) {
     let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
-    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    let scale = dock_scale(hwnd);
     // Round outwards, so the region never clips the antialiased edge of what we draw.
     let physical = |r: D2D_RECT_F| RECT {
         left: (r.left * scale).floor() as i32,
@@ -309,10 +337,10 @@ pub(super) fn refresh_quick() {
 /// Widgets (4.2): update the ones that are due, redraw if one changed what it shows, and set
 /// the timer for the next. One timer for all widgets — the dock sleeps in between.
 ///
-/// Paused while a fullscreen app hides the dock (no timer at all; the dock calls this again
-/// when it comes back). No widgets = no timer either.
+/// Paused while a fullscreen app hides the dock or it has slid away (7.1b) — no timer at all;
+/// the dock calls this again when it comes back. No widgets = no timer either.
 pub(super) fn tick_widgets(hwnd: HWND) {
-    if FULLSCREEN.get() {
+    if FULLSCREEN.get() || is_gone() {
         unsafe {
             let _ = KillTimer(Some(hwnd), WIDGET_TIMER);
         }

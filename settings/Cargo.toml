@@ -1,0 +1,32 @@
+[package]
+name = "kiradock-settings"
+version = "0.1.0"
+edition = "2024"
+description = "Kiradock's settings window: runs only while it's open"
+
+[dependencies]
+# Format-preserving TOML: change one key in config.toml and leave everything else (the
+# sections, the header comments) exactly as it was.
+toml_edit = "0.25.21"
+# WebView2 (the Edge engine that ships with Windows 11) inside our own window. No default
+# features: those are Linux-only (WebKitGTK).
+wry = { version = "0.58.2", default-features = false }
+# How wry is handed our window (the same version wry uses).
+raw-window-handle = "0.6"
+# Same version as the dock and as wry, so it's compiled once.
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",      # dark title bar
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",   # light / dark app mode
+    "Win32_System_Threading",  # single-instance mutex
+    "Win32_Security",
+    # Sections page (7.3): app icons the way the dock gets them, and the PC's drives
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem", # IShellItem2 properties (Pin apps: a shortcut's target, 7.3b)
+    "Win32_System_Com",
+    "Win32_Storage_FileSystem",
+] }

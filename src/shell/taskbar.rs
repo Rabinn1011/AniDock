@@ -85,6 +85,30 @@ pub fn apply() {
     }
 }
 
+/// Have we taken the taskbar over (and not restored it yet)?
+pub fn active() -> bool {
+    ACTIVE.load(Ordering::SeqCst)
+}
+
+/// Switch between hiding the taskbar windows and only auto-hiding them, while taken over
+/// (7.2: changed in Settings). Auto-hide stays on either way; the user's setting is still saved.
+pub fn switch(mode: Mode) {
+    let hide = mode == Mode::Hidden;
+    if !active() || HIDE_WINDOWS.swap(hide, Ordering::SeqCst) == hide {
+        return;
+    }
+    if hide {
+        apply();
+    } else {
+        if let Some(hook) = SHOW_HOOK.take() {
+            unsafe {
+                let _ = UnhookWinEvent(hook);
+            }
+        }
+        show_taskbars(SW_SHOWNA);
+    }
+}
+
 /// Put everything back the way the user had it. Safe to call many times, from any thread:
 /// `swap` flips ACTIVE to false and tells us whether it was true, atomically, so only the
 /// first caller does the work.

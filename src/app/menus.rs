@@ -17,6 +17,10 @@ pub(super) const CMD_EXIT: u32 = 100;
 pub(super) const CMD_BOOT: u32 = 101;
 /// Theme → Open themes folder (6.1).
 pub(super) const CMD_THEMES_FOLDER: u32 = 102;
+/// Settings… → the settings window (7.1).
+pub(super) const CMD_SETTINGS: u32 = 103;
+/// Dock mode → mode i of `DockMode::ALL` (7.1b).
+pub(super) const CMD_MODE: u32 = 800;
 /// Theme → theme number i of `theme::names()` (6.1).
 pub(super) const CMD_THEME: u32 = 600;
 /// At most this many themes in the menu.
@@ -36,6 +40,8 @@ pub(super) const CMD_STATE_LOOK: u32 = 300;
 /// icon, the bar's empty ends, and as a submenu of every icon's menu.
 pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
     let mut m = menu::Menu::new()?;
+    m.item(CMD_SETTINGS, "Settings…");
+    m.separator();
     // Appearance: the desktop's look is the base; every state can have its own (3.7b).
     let mut appearance = menu::Menu::new()?;
     let desktop = menu::Menu::new()?;
@@ -85,6 +91,12 @@ pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
         );
     }
     m.submenu("Effects", effects);
+    // Dock mode (7.1b): keep the edge, or float over windows and slide away.
+    let modes = menu::Menu::new()?;
+    for (i, each) in config::DockMode::ALL.into_iter().enumerate() {
+        modes.check_item(CMD_MODE + i as u32, each.label(), each == mode());
+    }
+    m.submenu("Dock mode", modes);
     m.check_item(CMD_BOOT, "Open at boot", autostart::enabled());
     m.separator();
     m.item(CMD_EXIT, "Exit");
@@ -105,6 +117,12 @@ fn theme_label(name: &str) -> String {
 /// callers (they must stop touching the dock afterwards).
 pub(super) fn kiradock_command(picked: Option<u32>) {
     match picked {
+        Some(CMD_SETTINGS) => open_settings(""),
+        Some(cmd) if (CMD_MODE..CMD_MODE + config::DockMode::ALL.len() as u32).contains(&cmd) => {
+            let picked = config::DockMode::ALL[(cmd - CMD_MODE) as usize];
+            want_mode(picked);
+            config::save_mode(picked);
+        }
         Some(CMD_BOOT) => autostart::set(!autostart::enabled()),
         Some(CMD_THEMES_FOLDER) => {
             crate::theme::write_example(); // (back, if it was deleted)
@@ -149,6 +167,23 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
             request_frame();
         }
         _ => {}
+    }
+}
+
+/// The settings window (7.1): its own program next to ours, which runs only while it's open (the
+/// browser engine it uses never loads into the dock). If it's already open it comes to the front.
+/// `args`: e.g. `--page sections` to open that page first.
+pub(super) fn open_settings(args: &str) {
+    let Some(exe) = std::env::current_exe()
+        .ok()
+        .map(|me| me.with_file_name("kiradock-settings.exe"))
+    else {
+        return;
+    };
+    if exe.exists() {
+        winops::launch(&exe.to_string_lossy(), args);
+    } else {
+        eprintln!("settings: {} is missing", exe.display());
     }
 }
 
@@ -248,7 +283,7 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
     };
     // Above the icon, centred on it; on the empty ends, above the mouse.
     let (ox, oy, ..) = LAST_PLACEMENT.get();
-    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+    let scale = dock_scale(hwnd);
     let at = match &facts {
         Some(f) => POINT {
             x: ox + (f.anchor.0 * scale).round() as i32,
