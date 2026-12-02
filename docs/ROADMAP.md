@@ -1143,3 +1143,4 @@ Repo stays **private** until this milestone is done.
   → "appicons"). Tested over DevTools on a scratch config: the user's 4 pins found, pin Calculator into a chosen section,
   move it, unpin + undo, Pinned only, shown on the Sections page. RAM (release, all processes; ±3 MB run to run): Pin apps
   ~64–67 MB while open, Sections ~57–62, General ~48–51. 226 tests.
+- 2026-12-02 — User tested 7.3b live: an app pinned from Pin apps launches from the dock and its window lands on that pin.
