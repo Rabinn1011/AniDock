@@ -125,6 +125,15 @@ impl Widget for Net {
         );
     }
 
+    /// Side by side in the bar: "↓ 1.2 MB/s  ↑ 12 KB/s" (download first: what you watch).
+    fn compact(&self) -> Vec<super::Piece> {
+        let (up, down) = &self.shown;
+        vec![
+            super::Piece::new(down.clone(), Text::Small, 66.0),
+            super::Piece::new(up.clone(), Text::Small, 66.0),
+        ]
+    }
+
     fn hover(&self) -> Option<String> {
         if self.name.is_empty() {
             return Some("No network connection".into());

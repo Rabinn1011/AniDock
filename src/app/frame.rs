@@ -347,25 +347,31 @@ pub(super) fn refresh_quick() {
 /// Widgets (4.2): update the ones that are due, redraw if one changed what it shows, and set
 /// the timer for the next. One timer for all widgets — the dock sleeps in between.
 ///
-/// Paused while a fullscreen app hides the dock or it has slid away (7.1b) — no timer at all;
-/// the dock calls this again when it comes back. No widgets = no timer either.
+/// The dock's are paused while a fullscreen app hides it or it has slid away (7.1b); the dock
+/// calls this again when it comes back. The top bar's (8.0c) keep going while the dock is away
+/// — they're still in sight — and pause only for a fullscreen app. Nothing due = no timer.
 pub(super) fn tick_widgets(hwnd: HWND) {
-    if FULLSCREEN.get() || is_gone() {
-        unsafe {
-            let _ = KillTimer(Some(hwnd), WIDGET_TIMER);
-        }
-        return;
-    }
     let now = Instant::now();
-    let Some((changed, next)) = DOCK.with(|d| Some(d.try_borrow_mut().ok()?.update_widgets(now)))
-    else {
-        // The dock is busy (we were re-entered mid-paint): try again in a moment.
-        unsafe { SetTimer(Some(hwnd), WIDGET_TIMER, 50, None) };
-        return;
+    let bar_next = tick_bar_widgets(now);
+    let dock_next = if FULLSCREEN.get() || is_gone() {
+        None
+    } else {
+        let Some((changed, next)) =
+            DOCK.with(|d| Some(d.try_borrow_mut().ok()?.update_widgets(now)))
+        else {
+            // The dock is busy (we were re-entered mid-paint): try again in a moment.
+            unsafe { SetTimer(Some(hwnd), WIDGET_TIMER, 50, None) };
+            return;
+        };
+        if changed {
+            request_frame();
+        }
+        next
     };
-    if changed {
-        request_frame();
-    }
+    let next = match (dock_next, bar_next) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
     unsafe {
         match next {
             Some(next) => {

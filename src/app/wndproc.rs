@@ -251,6 +251,7 @@ pub(super) extern "system" fn wndproc(
                         d.try_borrow_mut()
                             .is_ok_and(|mut d| d.devices_changed(soon))
                     });
+                    let any = bar_widgets_due_by(soon, true) | any; // the top bar's (8.0c)
                     if any {
                         tick_widgets(hwnd); // re-arms the widget timer for `soon`
                     }
@@ -584,6 +585,7 @@ pub(super) extern "system" fn wndproc(
                     d.try_borrow_mut()
                         .is_ok_and(|mut d| d.widgets_woken(Instant::now()))
                 });
+                let any = bar_widgets_due_by(Instant::now(), false) | any; // the top bar's
                 if any {
                     tick_widgets(hwnd);
                 }

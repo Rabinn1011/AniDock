@@ -46,7 +46,16 @@ pub(super) const CMD_STATE_LOOK: u32 = 300;
 /// for now — "Open at boot", looks per state etc. join it in Phase 3). Opened from our tray
 /// icon, the bar's empty ends, and as a submenu of every icon's menu.
 pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
+    kiradock_menu_with(|_| Ok(()))
+}
+
+/// The Kiradock menu with entries of the caller's first (`first` adds them; the top bar's
+/// widget entries, 8.0c).
+pub(super) fn kiradock_menu_with(
+    first: impl FnOnce(&mut menu::Menu) -> windows::core::Result<()>,
+) -> windows::core::Result<menu::Menu> {
     let mut m = menu::Menu::new()?;
+    first(&mut m)?;
     m.item(CMD_SETTINGS, "Settings…");
     m.separator();
     // Appearance: the desktop's look is the base; every state can have its own (3.7b).
@@ -507,6 +516,17 @@ pub(super) fn show_tray_menu(hwnd: HWND, at: POINT) {
     let Ok(menu) = kiradock_menu() else {
         return;
     };
+    run_kiradock_menu(hwnd, at, menu, |_| false);
+}
+
+/// Show a Kiradock menu (maybe with the caller's own entries) at `at` and do what's picked:
+/// `ours` gets the pick first and says whether it was one of its entries.
+pub(super) fn run_kiradock_menu(
+    hwnd: HWND,
+    at: POINT,
+    menu: menu::Menu,
+    ours: impl FnOnce(u32) -> bool,
+) {
     // Windows lets the owner of a clicked tray icon take the focus, which the menu needs.
     let previous = unsafe { GetForegroundWindow() };
     MENU_OPEN.set(true);
@@ -517,7 +537,9 @@ pub(super) fn show_tray_menu(hwnd: HWND, at: POINT) {
     if cfg!(debug_assertions) {
         eprintln!("{} tray menu: picked {picked:?}", log_time());
     }
-    kiradock_command(picked);
+    if !picked.is_some_and(ours) {
+        kiradock_command(picked);
+    }
     if picked == Some(CMD_EXIT) {
         unsafe {
             let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar

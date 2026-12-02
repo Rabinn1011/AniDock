@@ -226,10 +226,13 @@ Repo stays **private** until this milestone is done.
     items move up (one-line clock "Wed 2 Dec 17:59", date dimmer); labels and the tray flyout hang under it; own look
     (Appearance → Top bar, or the dock's), own hover-trail / click-effect switches (off by default)
   - ✅ 8.0b Active app name at the left end; clock at the right or in the center (user, a menu switch)
-  - ☐ 8.0c Widgets in the bar: any widget, duplicates of the left island's allowed, a compact one-line form (icon +
-    number; no graph, no plate, no magnification); right-click → Add widget; where they sit, media widget width
+  - ✅ 8.0c Widgets in the bar: any widget, duplicates of the left island's allowed, a compact one-line form (icon +
+    number; no graph, no plate, no magnification), right of the clock before `^` (user); media = play/pause + title
+    (user); right-click → Add / Remove, greyed out when it wouldn't fit; drag to reorder (user)
   - ☐ 8.0d Settings: top bar switch, look and effect switches on General / Theme; a top bar card on Sections
   - ☐ 8.0e Polish + budget check of the whole bar
+  - ☐ 8.0f App switcher (user, 2026-12-02): click the app name → the running apps, click one to switch to it;
+    exists only while open. A list (icon + name) or cards with live previews — decide with clickable mockups
 - ☐ 8.1 Multi-monitor: dock per monitor or primary only (setting)
 - ☐ 8.2 Mixed-DPI and resolution-change handling
 - ☐ 8.3 Top-edge position support
@@ -1210,3 +1213,17 @@ Repo stays **private** until this milestone is done.
   measurement after the first. The **top bar** no longer follows the dock's flip (user: it never floats over windows)
   — it decides from the wallpaper's top band (`ink::with_dark` around its drawing; user's white wallpaper 0.35 → dark
   ink, readable with Clear). Also: the bar's hover trail now plays over the centred clock too.
+- 2026-12-02 — 8.0c done (`ui/barwidgets.rs`, `Widget::compact`): `[[top_bar.item]]` widgets (same item format as a
+  section's; the dock's sections and the Settings model untouched until 8.0d). Each widget describes its one-line
+  form as pieces (label / icon + value, own colour, fixed widths — `widgets::Piece`), drawn with bar-sized fonts
+  (`Fonts::bar`); CPU "CPU 7%", net "↓ / ↑", disk "C: 45 GB", Bluetooth sign + %, volume / brightness icon + %, mic /
+  keep awake icon, media ▷ + title (180 px, play/pause anywhere, user's pick). The row ends left of the status items;
+  it never passes the centred clock and the app name keeps 150 px. Its own copies of the widgets (duplicates fine),
+  updated on the one widget timer — they keep going while the dock is away, pause for fullscreen. Hover highlight +
+  label under the bar, click / scroll like the dock tile. Right-click: Remove from top bar / Add widget to top bar ▸
+  (greyed out when it wouldn't fit — user: adding past the room pushed the oldest out) + the Kiradock menu
+  (`kiradock_menu_with`, `run_kiradock_menu`). Drag to reorder (user): Windows' drag threshold, the widget rides on a
+  bar-coloured plate, neighbours swap as its middle passes theirs, saved on drop. User also asked: the hover trail
+  over the whole bar, click effects on widgets (both behind the bar's switches). Budget (release, user's config,
+  Dodge with the dock away, A/B 4 rounds): bar without widgets 0.022% CPU / 19.3 MB vs the user's 6 (media, mic, CPU,
+  Bluetooth, volume, keep awake) 0.057% / 19.7 MB, +1 thread, GPU ~0.1% — the CPU widget's 2 s redraw. 227 tests.

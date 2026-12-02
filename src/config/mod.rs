@@ -23,6 +23,10 @@ pub struct Config {
     /// section (e.g. one written by an older version) just gets the defaults.
     #[serde(default)]
     pub dock: DockSettings,
+    /// The top bar's widgets (8.0c), right to left from its status items: `[top_bar]` with
+    /// `[[top_bar.item]]` tables, the same as a section's items (widgets only).
+    #[serde(default, skip_serializing_if = "TopBarItems::is_empty")]
+    pub top_bar: TopBarItems,
     /// The dock's sections (4.1), left to right, each written as a `[[section]]` table.
     #[serde(default, rename = "section")]
     pub sections: Vec<Section>,
@@ -30,6 +34,31 @@ pub struct Config {
     /// section by `migrate`), never written.
     #[serde(default, skip_serializing)]
     pub pinned: Vec<Pin>,
+}
+
+/// The top bar's widgets (8.0c), in order from left to right (they end just left of the status
+/// items). Apps aren't shown there; any non-widget item is kept as written but skipped.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct TopBarItems {
+    #[serde(default, rename = "item", skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Item>,
+}
+
+impl TopBarItems {
+    fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// The widgets in it, in order.
+    pub fn widgets(&self) -> Vec<WidgetItem> {
+        self.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Widget(w) => Some(w.clone()),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// A part of the dock with its own items, set apart from its neighbours by a thin divider.
@@ -417,6 +446,9 @@ const HEADER: &str = "\
 #        the looks for the top bar alone (left out = the same as the dock's) — also in the
 #        Kiradock menu → Appearance → Top bar. top_bar_clock = 'right' (with Wi-Fi and battery)
 #        or 'center' (alone in the middle of the bar).
+# [[top_bar.item]] = a widget in the top bar, left to right, ending just left of its status items:
+#        kind = 'widget' + widget = ... as in a section (one line: no graph). Right-click the top
+#        bar → Add widget / Remove from top bar rewrites these.
 # [dock.look_when] a different look while: window_open, maximized, start_search, task_view,
 #        energy_saver (e.g. maximized = 'opaque'). Left out = same as `look`.
 #
@@ -574,6 +606,21 @@ pub fn save_mode(mode: DockMode) {
 /// Save the top bar switch (Kiradock menu, 8.0a).
 pub fn save_top_bar(on: bool) {
     modify(|config| config.dock.top_bar = on);
+}
+
+/// Save the top bar's widgets (added / removed from its right-click menu, 8.0c), keeping any
+/// item this version can't read where it was.
+pub fn save_top_bar_widgets(widgets: &[WidgetItem]) {
+    modify(|config| {
+        let others = config
+            .top_bar
+            .items
+            .drain(..)
+            .filter(|item| matches!(item, Item::Other(_)));
+        let mut items: Vec<Item> = widgets.iter().cloned().map(Item::Widget).collect();
+        items.extend(others);
+        config.top_bar.items = items;
+    });
 }
 
 /// Save the top bar's own look (`None` = the same as the dock's).

@@ -268,12 +268,22 @@ pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
             x,
             bottom,
         })
+    } else if let Some(i) = app_id.strip_prefix(WIDGET_KEY) {
+        // A widget of the top bar's (8.0c): its label, read now, under it.
+        let i: usize = i.parse().ok()?;
+        bar_widget_label(i).map(|(name, x, top)| dock::PreviewFacts {
+            name,
+            windows: Vec::new(),
+            pixels: None,
+            x,
+            bottom: top,
+        })
     } else {
         DOCK.with(|d| Some(d.try_borrow().ok()?.preview_facts(app_id)))?
     };
     // A status item's label while they're in the top bar (8.0a): measured from the bar's
-    // window, at the screen's own scale, hanging below it.
-    let status_key = app_id.starts_with("status:");
+    // window, at the screen's own scale, hanging below it. The bar's widgets' too (8.0c).
+    let status_key = app_id.starts_with("status:") || app_id.starts_with(WIDGET_KEY);
     let top = TOP_HWND.load(Ordering::SeqCst);
     let (window, dpi, below) = if status_key && status_on_top() && top != 0 {
         let top = HWND(top as *mut _);

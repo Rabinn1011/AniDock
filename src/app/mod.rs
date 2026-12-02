@@ -405,6 +405,7 @@ pub fn run(args: &[String]) -> Result<()> {
             apply_settings(&mut dock, config.dock);
             dock.update(&tracker);
         });
+        want_top_bar_widgets(config.top_bar.widgets()); // (8.0c)
         // The theme config.toml names (6.1), and an example theme file to start from.
         crate::theme::write_example();
         refresh_theme();

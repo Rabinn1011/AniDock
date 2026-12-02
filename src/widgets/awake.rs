@@ -85,6 +85,11 @@ impl Widget for Awake {
         None
     }
 
+    fn compact(&self) -> Vec<super::Piece> {
+        let colour = if self.shown { ON } else { OFF };
+        vec![super::Piece::new(CUP, Text::Button, 18.0).tinted(colour)]
+    }
+
     fn hover(&self) -> Option<String> {
         Some(label(self.shown).into())
     }

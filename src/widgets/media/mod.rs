@@ -141,6 +141,35 @@ impl Widget for Media {
         }
     }
 
+    /// In the bar (user, 8.0c): play / pause and the title, cut with "…" at ~180 px; previous /
+    /// next stay on the dock's version.
+    fn compact(&self) -> Vec<super::Piece> {
+        let toggle = if self.shown.play == Play::Playing {
+            PAUSE
+        } else {
+            PLAY
+        };
+        let playing = self.shown.play != Play::Nothing;
+        let button = super::Piece::new(toggle, Text::Button, 18.0);
+        let button = if playing && self.shown.buttons[1] {
+            button
+        } else {
+            button.tinted(DIM)
+        };
+        if !playing || self.shown.title.is_empty() {
+            return vec![button];
+        }
+        vec![
+            button,
+            super::Piece::new(self.shown.title.clone(), Text::Line, 180.0),
+        ]
+    }
+
+    /// Anywhere on it: play / pause (the dock version's middle button).
+    fn compact_click(&self, _x: f32) -> Option<Action> {
+        self.click(1.5 * BUTTON)
+    }
+
     /// Sends the command itself rather than returning an `Action`: it's a call into Windows
     /// that returns at once (the app answers later, as an event).
     fn click(&self, x: f32) -> Option<Action> {

@@ -170,6 +170,7 @@ pub(super) fn reload_config(hwnd: HWND) {
                 apply_settings(&mut dock, config.dock);
                 dock.replace_sections(config.sections)
             });
+            want_top_bar_widgets(config.top_bar.widgets()); // (8.0c)
             if cfg!(debug_assertions) {
                 eprintln!("{} config: reloaded ({change:?})", log_time());
             }

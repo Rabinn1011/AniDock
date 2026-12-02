@@ -253,6 +253,11 @@ impl Status {
         })
     }
 
+    /// The centred clock's right edge, if it's centred (the top bar's widgets stop short of it).
+    pub fn centre_clock_right(&self) -> Option<f32> {
+        self.clock_rect().map(|c| c.right)
+    }
+
     /// The leftmost edge of anything the status items draw (the top bar's app name stops short
     /// of it).
     pub fn leftmost(&self) -> f32 {
@@ -590,14 +595,17 @@ impl Status {
     /// The mouse is at (`x`, `y`) (window coordinates, logical px), or gone (`None`). Returns
     /// true if that needs a frame (the trail follows every move over the island).
     pub fn set_pointer(&mut self, at: Option<(f32, f32)>) -> bool {
-        // Over the items — or over the centred clock (8.0b), which is a spot of its own.
+        // Over the island's items. In the top bar: anywhere along the bar (user, 8.0c: the trail
+        // only played over the status items, not the widgets or the clock) — this is the bar's
+        // one trail.
         let inside = |r: D2D_RECT_F, (x, y): (f32, f32)| {
             x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
         };
         let r = self.rect();
-        let clock = self.clock_rect();
+        let on_top = self.on_top();
+        let h = self.height();
         let x = at
-            .filter(|&p| inside(r, p) || clock.is_some_and(|c| inside(c, p)))
+            .filter(|&p| inside(r, p) || (on_top && p.1 >= 0.0 && p.1 <= h))
             .map(|(x, _)| x);
         let changed = self.trail_here() && x != self.pointer;
         self.pointer = x;

@@ -33,6 +33,8 @@ const ROOM: f32 = 56.0;
 /// Click effects in the bar play at this size (the island's are 0.7): reach 104 × 0.5 = 52 px
 /// around the button, which fits the room.
 const BAR_FX: f32 = 0.5;
+/// The room the app name keeps at the left, whatever the widgets want (logical px).
+const NAME_ROOM: f32 = 150.0;
 
 thread_local! {
     static TOP: RefCell<Option<TopBar>> = const { RefCell::new(None) };
@@ -48,6 +50,12 @@ thread_local! {
     static APP_NAME: RefCell<crate::ui::appname::AppName> = RefCell::new(Default::default());
     /// Dark content in the bar: its wallpaper band is light (its own decision, not the dock's).
     static TOP_DARK: Cell<bool> = const { Cell::new(false) };
+    /// The bar's widgets (8.0c), left of the status items.
+    static BAR_WIDGETS: RefCell<crate::ui::barwidgets::BarWidgets> = RefCell::new(Default::default());
+    /// The bar's widget under the mouse when the left button went down (a click counts only if
+    /// it comes up on the same one), and where (logical x) — moving on from there drags it.
+    static PRESSED_WIDGET: Cell<Option<usize>> = const { Cell::new(None) };
+    static PRESSED_AT_X: Cell<f32> = const { Cell::new(0.0) };
     /// The bar's click effects (its own player: they draw on its surface, not the dock's).
     static TOP_FX: RefCell<crate::anim::fx::Fx> = RefCell::new(Default::default());
     /// The window region last set: the strip, and the effects' box (physical px).
@@ -115,6 +123,60 @@ pub(super) fn want_top_bar_look(own: Option<look::Look>) {
     if OWN_LOOK.replace(own) != own {
         request_top_frame();
     }
+}
+
+/// The `[[top_bar.item]]` widgets from the config (startup, reload).
+pub(super) fn want_top_bar_widgets(items: Vec<config::WidgetItem>) {
+    let now = Instant::now();
+    let changed = BAR_WIDGETS.with(|b| {
+        let mut b = b.borrow_mut();
+        let same = b.items() == items;
+        if !same {
+            b.set(items, now);
+        }
+        !same
+    });
+    if changed && status_on_top() {
+        request_top_frame();
+        tick_widgets(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _)); // the new ones are due
+    }
+}
+
+/// The bar's widgets that are due: update them (the widget timer, app/frame.rs). Only while the
+/// bar is up — a fullscreen app pauses them, the dock sliding away doesn't (they're in sight).
+/// Returns when the next is due.
+pub(super) fn tick_bar_widgets(now: Instant) -> Option<Instant> {
+    if !status_on_top() || FULLSCREEN.get() {
+        return None;
+    }
+    let (changed, next) = BAR_WIDGETS
+        .with(|b| b.try_borrow_mut().ok().map(|mut b| b.run_due(now)))
+        .unwrap_or((false, None));
+    if changed {
+        request_top_frame();
+    }
+    next
+}
+
+/// Windows said devices changed (`soon`) / a widget watcher woke us (`now`): the bar's widgets
+/// that care re-read by then. Returns whether any does.
+pub(super) fn bar_widgets_due_by(at: Instant, devices: bool) -> bool {
+    BAR_WIDGETS.with(|b| {
+        b.try_borrow_mut().is_ok_and(|mut b| {
+            b.due_by(at, |w| {
+                if devices {
+                    w.on_device_change()
+                } else {
+                    w.on_wake()
+                }
+            })
+        })
+    })
+}
+
+/// Hover label of the bar's widget `i` (key `topw:<i>`): (text, centre x, top y) in the bar.
+pub(super) fn bar_widget_label(i: usize) -> Option<(String, f32, f32)> {
+    BAR_WIDGETS.with(|b| b.try_borrow().ok()?.label(i))
 }
 
 /// The `[dock] top_bar_clock` setting (startup, reload, menu).
@@ -315,6 +377,7 @@ fn create() -> Result<()> {
     request_top_frame();
     request_frame(); // the dock: the island has gone, its room is free
     measure_top_ink();
+    tick_widgets(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _)); // its widgets start (8.0c)
     Ok(())
 }
 
@@ -449,6 +512,10 @@ pub(super) fn top_fullscreen(now: bool) {
             request_top_frame();
         }
     }
+    if !now {
+        // Its widgets paused behind the fullscreen app (even if the dock stays away): catch up.
+        tick_widgets(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _));
+    }
 }
 
 /// For the message loop: the bar's "ready for a frame" handle, while it wants one.
@@ -553,8 +620,21 @@ fn draw_top() {
             };
             let style = top_style();
             TOP_LOOK.set(Some((style, crate::theme::stamp())));
-            // The app name's room: up to the status items (or the centred clock).
-            let name_room = crate::ui::appname::room(size.width, status.leftmost());
+            // The widgets (8.0c): ending just left of the status items, never over the centred
+            // clock.
+            let widgets_left = BAR_WIDGETS.with(|b| {
+                let mut b = b.try_borrow_mut().ok()?;
+                // Never over the centred clock, and the app name keeps its room.
+                let floor = status
+                    .centre_clock_right()
+                    .map_or(crate::ui::appname::LEFT + NAME_ROOM, |r| r + 12.0);
+                b.place(status.rect().left, floor, HEIGHT);
+                moving |= b.tick(dt);
+                b.leftmost()
+            });
+            // The app name's room: up to the widgets, the status items or the centred clock.
+            let right_limit = widgets_left.map_or(status.leftmost(), |w| w.min(status.leftmost()));
+            let name_room = crate::ui::appname::room(size.width, right_limit);
             Some((strip, style, moving, name_room))
         })
     });
@@ -595,6 +675,10 @@ fn draw_top() {
                     .map_or(Ok(()), |mut a| a.paint(dc, &brush, HEIGHT / 2.0, name_room))
             })?;
             STATUS.with(|s| s.try_borrow().map_or(Ok(()), |s| s.paint(dc)))?;
+            BAR_WIDGETS.with(|b| {
+                b.try_borrow_mut()
+                    .map_or(Ok(()), |mut b| b.paint(dc, &brush))
+            })?;
             TOP_FX.with(|f| f.try_borrow().map(|f| f.paint(dc)).ok());
             Ok(())
         }))
@@ -604,6 +688,90 @@ fn draw_top() {
         Some(Err(e)) => eprintln!("top bar draw failed: {e}"),
         None => request_top_frame(),
     }
+}
+
+/// Hover-label keys of the bar's widgets: this + the widget's index.
+pub(super) const WIDGET_KEY: &str = "topw:";
+/// The bar's right-click entries (8.0c): Remove, and Add widget + i of `widgets::KNOWN`.
+const CMD_TOP_REMOVE: u32 = 120;
+const CMD_TOP_ADD: u32 = 130;
+
+/// A click in the bar at `at`: its click effect — only if its switch is on (and the effect
+/// level allows it).
+fn play_bar_fx(at: Option<(f32, f32)>) {
+    let Some(at) = at.filter(|_| FX_SWITCHES.get().1) else {
+        return;
+    };
+    let played = TOP_FX.with(|f| {
+        f.try_borrow_mut()
+            .is_ok_and(|mut f| f.play(&crate::anim::fx::IMPACT, 0, at, BAR_FX))
+    });
+    if played {
+        request_top_frame();
+    }
+}
+
+/// End a widget drag (if one is on): save the new order if it changed, redraw.
+fn finish_widget_drag() {
+    let moved = BAR_WIDGETS.with(|b| b.try_borrow_mut().is_ok_and(|mut b| b.end_drag()));
+    if moved {
+        let items = BAR_WIDGETS.with(|b| b.try_borrow().map(|b| b.items()).unwrap_or_default());
+        config::save_top_bar_widgets(&items);
+    }
+    request_top_frame();
+}
+
+/// Which of the bar's widgets is at (`x`, `y`), and `x` from its left edge.
+fn top_widget(x: f32, y: f32) -> Option<(usize, f32)> {
+    BAR_WIDGETS.with(|b| b.try_borrow().ok()?.hit(x, y))
+}
+
+/// Right-click on the bar: "Remove from top bar" (on widget `on`), "Add widget to top bar ▸",
+/// then the Kiradock menu. Changes are saved to the config (whose reload then finds them the
+/// same: no second change).
+fn top_menu(on: Option<usize>, at: POINT) {
+    let menu = kiradock_menu_with(|m| {
+        if on.is_some() {
+            m.item(CMD_TOP_REMOVE, "Remove from top bar");
+        }
+        // Greyed out when it wouldn't fit (user: adding past the room pushed the oldest out).
+        let add = crate::ui::menu::Menu::new()?;
+        for (i, (name, label)) in crate::widgets::KNOWN.iter().enumerate() {
+            let fits = BAR_WIDGETS.with(|b| b.try_borrow().is_ok_and(|b| b.fits(name)));
+            add.item_if(CMD_TOP_ADD + i as u32, label, fits);
+        }
+        m.submenu("Add widget to top bar", add);
+        m.separator();
+        Ok(())
+    });
+    let Ok(menu) = menu else {
+        return;
+    };
+    let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    run_kiradock_menu(main, at, menu, |picked| {
+        let known = crate::widgets::KNOWN.len() as u32;
+        let changed = match picked {
+            CMD_TOP_REMOVE => on.is_some_and(|i| {
+                BAR_WIDGETS.with(|b| b.try_borrow_mut().map(|mut b| b.remove(i)).is_ok())
+            }),
+            cmd if (CMD_TOP_ADD..CMD_TOP_ADD + known).contains(&cmd) => {
+                let (name, _) = crate::widgets::KNOWN[(cmd - CMD_TOP_ADD) as usize];
+                BAR_WIDGETS.with(|b| {
+                    b.try_borrow_mut()
+                        .map(|mut b| b.add(name, Instant::now()))
+                        .is_ok()
+                })
+            }
+            _ => return false, // not ours: the Kiradock menu's
+        };
+        if changed {
+            let items = BAR_WIDGETS.with(|b| b.try_borrow().map(|b| b.items()).unwrap_or_default());
+            config::save_top_bar_widgets(&items);
+            request_top_frame();
+            tick_widgets(main); // a new one reads right away
+        }
+        true
+    });
 }
 
 /// The mouse at `lparam` (a client-area mouse message), in the bar's logical px.
@@ -657,6 +825,13 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 top_ink_measured(wparam);
                 LRESULT(0)
             }
+            // The capture was taken away mid-drag (a window popped up, Alt+Tab): drop it where
+            // it is.
+            WM_CAPTURECHANGED => {
+                PRESSED_WIDGET.set(None);
+                finish_widget_drag();
+                LRESULT(0)
+            }
             TOP_FOCUS_MSG => {
                 if GetForegroundWindow() == hwnd && !MENU_OPEN.get() {
                     winops::hand_focus_away(&[]);
@@ -674,26 +849,50 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     TOP_TRACKING.set(TrackMouseEvent(&mut tme).is_ok());
                 }
                 let (x, y) = top_point(hwnd, lparam);
+                // Pressed on a widget and moved past Windows' drag threshold: drag it to
+                // another place in the row (user, 8.0c).
+                if let Some(i) = PRESSED_WIDGET.get()
+                    && wparam.0 & MK_LBUTTON != 0
+                {
+                    let started = BAR_WIDGETS.with(|b| {
+                        b.try_borrow_mut().is_ok_and(|mut b| {
+                            b.dragging()
+                                || (past_drag_threshold(lparam)
+                                    && b.begin_drag(i, PRESSED_AT_X.get()))
+                        })
+                    });
+                    if started {
+                        preview::hide();
+                        BAR_WIDGETS.with(|b| b.try_borrow_mut().map(|mut b| b.drag_to(x)).ok());
+                        request_top_frame();
+                        return LRESULT(0);
+                    }
+                }
                 let part = top_part(x, y);
                 let changed = STATUS.with(|s| {
                     s.try_borrow_mut()
                         .is_ok_and(|mut s| s.set_hover(part) | s.set_pointer(Some((x, y))))
                 });
-                if changed {
+                // A widget of the bar's (8.0c): its highlight and its label.
+                let widget = top_widget(x, y).map(|(i, _)| i);
+                let lit =
+                    BAR_WIDGETS.with(|b| b.try_borrow_mut().is_ok_and(|mut b| b.set_hover(widget)));
+                if changed || lit {
                     request_top_frame();
                 }
                 // On the battery, the speaker or a privacy icon: its label, under the bar.
                 let label = STATUS.with(|s| {
                     let s = s.try_borrow().ok()?;
                     if s.on_battery(x, y) {
-                        Some(BATTERY_KEY)
+                        Some(BATTERY_KEY.to_owned())
                     } else if s.on_speaker(x, y) {
-                        Some(SPEAKER_KEY)
+                        Some(SPEAKER_KEY.to_owned())
                     } else {
-                        s.privacy_at(x, y).map(privacy_key)
+                        s.privacy_at(x, y).map(|p| privacy_key(p).to_owned())
                     }
                 });
-                set_pointer_or(None, label);
+                let label = label.or_else(|| widget.map(|i| format!("{WIDGET_KEY}{i}")));
+                set_pointer_or(None, label.as_deref());
                 LRESULT(0)
             }
             WM_MOUSELEAVE => {
@@ -702,7 +901,9 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     s.try_borrow_mut()
                         .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
                 });
-                if changed {
+                let unlit =
+                    BAR_WIDGETS.with(|b| b.try_borrow_mut().is_ok_and(|mut b| b.set_hover(None)));
+                if changed || unlit {
                     request_top_frame();
                 }
                 if PRESSED_STATUS.get().is_none() {
@@ -714,6 +915,14 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             WM_LBUTTONDOWN => {
                 preview::hide();
                 let (x, y) = top_point(hwnd, lparam);
+                let widget = top_widget(x, y).map(|(i, _)| i);
+                PRESSED_WIDGET.set(widget);
+                if widget.is_some() {
+                    // Keep getting the mouse while the button is down: a drag may leave the bar.
+                    PRESS_AT.set(mouse_px(lparam));
+                    PRESSED_AT_X.set(x);
+                    SetCapture(hwnd);
+                }
                 if let Some(part) = top_part(x, y) {
                     PRESSED_STATUS.set(Some(part));
                     TRAY_WAS_OPEN.set(tray::flyout_open());
@@ -723,6 +932,29 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
             }
             WM_LBUTTONUP => {
                 release_squash();
+                // A widget dragged to a new place: drop it there (and save the order).
+                if BAR_WIDGETS.with(|b| b.try_borrow().is_ok_and(|b| b.dragging())) {
+                    PRESSED_WIDGET.set(None);
+                    let _ = ReleaseCapture(); // (WM_CAPTURECHANGED finds the drag already over)
+                    finish_widget_drag();
+                    return LRESULT(0);
+                }
+                // A widget of the bar's (8.0c): what a click on its dock tile does.
+                if let Some(i) = PRESSED_WIDGET.take() {
+                    let _ = ReleaseCapture();
+                    let (x, y) = top_point(hwnd, lparam);
+                    let at = top_widget(x, y).filter(|&(j, _)| j == i && mouse_over(hwnd));
+                    if let Some((_, dx)) = at {
+                        play_bar_fx(BAR_WIDGETS.with(|b| b.try_borrow().ok()?.centre(i)));
+                        let action = BAR_WIDGETS.with(|b| b.try_borrow().ok()?.click(i, dx));
+                        if let Some(action) = action {
+                            winops::perform(action);
+                        }
+                        request_top_frame();
+                        preview::refresh(); // its label shows the new state (muted, ...)
+                    }
+                    return LRESULT(0);
+                }
                 let Some(pressed) = PRESSED_STATUS.take() else {
                     return LRESULT(0);
                 };
@@ -730,20 +962,8 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 if top_part(x, y) != Some(pressed) || !mouse_over(hwnd) {
                     return LRESULT(0);
                 }
-                // As on the island (wndproc.rs). The click effect only if its switch is on
-                // (and the effect level allows it).
-                if FX_SWITCHES.get().1 {
-                    let at = STATUS.with(|s| Some(s.try_borrow().ok()?.fx_spot(pressed, x)));
-                    let played = at.is_some_and(|at| {
-                        TOP_FX.with(|f| {
-                            f.try_borrow_mut()
-                                .is_ok_and(|mut f| f.play(&crate::anim::fx::IMPACT, 0, at, BAR_FX))
-                        })
-                    });
-                    if played {
-                        request_top_frame();
-                    }
-                }
+                // As on the island (wndproc.rs), with the bar's click effect.
+                play_bar_fx(STATUS.with(|s| Some(s.try_borrow().ok()?.fx_spot(pressed, x))));
                 let sensor = STATUS.with(|s| s.try_borrow().ok()?.privacy_at(x, y));
                 if let Some(sensor) = sensor
                     && pressed == status::Part::Quick
@@ -786,16 +1006,25 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 if STATUS.with(|s| s.try_borrow().is_ok_and(|s| s.on_speaker(x, y))) {
                     status::quick::step_volume(notches);
                     preview::refresh(); // its label follows: "Volume 46%"
+                } else if let Some((i, _)) = top_widget(x, y) {
+                    // A widget that takes the wheel (volume, brightness).
+                    let used = BAR_WIDGETS
+                        .with(|b| b.try_borrow_mut().is_ok_and(|mut b| b.scroll(i, notches)));
+                    if used {
+                        request_top_frame();
+                        preview::refresh();
+                    }
                 }
                 LRESULT(0)
             }
-            // Right-click anywhere on the bar: the Kiradock menu, at the mouse.
+            // Right-click on the bar: Add widget / Remove (8.0c), and the Kiradock menu.
             WM_RBUTTONUP => {
                 preview::hide();
+                let (x, y) = top_point(hwnd, lparam);
+                let on = top_widget(x, y).map(|(i, _)| i);
                 let mut at = POINT::default();
                 let _ = GetCursorPos(&mut at);
-                let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
-                show_tray_menu(main, at);
+                top_menu(on, at);
                 LRESULT(0)
             }
             WM_ENDSESSION => {

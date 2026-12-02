@@ -148,6 +148,21 @@ impl Widget for Disk {
         }
     }
 
+    fn compact(&self) -> Vec<super::Piece> {
+        let label = super::Piece::new(format!("{}:", self.letter()), Text::Label, 16.0);
+        let value = match self.space {
+            Some((free, total)) => {
+                let piece = super::Piece::new(size(free), Text::Value, 50.0);
+                match warning(free, total) {
+                    Some(colour) => piece.tinted(colour),
+                    None => piece,
+                }
+            }
+            None => super::Piece::new("–", Text::Label, 12.0),
+        };
+        vec![label, value]
+    }
+
     fn hover(&self) -> Option<String> {
         let letter = self.letter();
         let drive = match self.name.as_str() {

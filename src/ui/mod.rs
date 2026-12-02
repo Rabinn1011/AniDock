@@ -2,6 +2,7 @@
 //! previews, the drag ghost, menus, the name box, the show-desktop corner, and the debug overlay.
 
 pub mod appname;
+pub mod barwidgets;
 pub mod corner;
 pub mod debug_overlay;
 pub mod dock;
