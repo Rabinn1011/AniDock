@@ -209,7 +209,14 @@ Repo stays **private** until this milestone is done.
   **C's** theme list (radio cards) and effect-level cards; looks per state as button rows. Appearance is **greyed out**
   for a solid theme (Anime Paper: its paper covers the backdrop, so looks change nothing) with a note saying why;
   the note also says looks show best with Default and Anime Night
-- Budget check: —
+- Budget check (2026-12-02, release, user's config: Reserve space at 125%, Default theme, Mica, effects manga):
+  idle **13.4–14.3 MB** after a morning's use (18.1–18.6 MB fresh) + **1.4 MB** watchdog, idle CPU 0.03–0.06%, GPU
+  0.02–0.03%, exe 1.78 MB ✅; per dock mode (scratch config) idle CPU reserve 0.056% / dodge 0.024% / auto-hide 0.022%,
+  6 auto-hide reveal + hide cycles 0.13%, ~19 MB ✅; hover sweeps over left island + dock 1.80–1.98% of all cores ✅
+  (< 3%); effects (8 windows opened + closed at manga) peak 23.4 MB ✅ (≤ 100 MB). **Settings** (kiradock-settings.exe
+  0.97 MB) costs nothing until opened; while open (all 5 processes): General 52.2, Sections 57.5, Pin apps 65.5,
+  Theme 54.9 MB; closing leaves no process behind ✅. Cold start 0.57–0.66 s (over 300 ms: the NVIDIA driver's ~0.5 s,
+  accepted in Phase 6). target/ cleaned 3.38 → 0.79 GB
 
 ## Phase 8 — Polish & ship (→ v1.0)
 - ☐ 8.1 Multi-monitor: dock per monitor or primary only (setting)
@@ -1160,3 +1167,7 @@ Repo stays **private** until this milestone is done.
   a note also says looks show best with Default and Anime Night (user). Windows' animation effects off → a note that the
   dock plays none. Tested over DevTools on a scratch config (cdp74.mjs: 15 checks incl. an own theme and a broken
   file). RAM (release, all processes): Theme page 52.0–52.3 MB vs General 51.4–54.2 — no extra cost. 13 settings tests.
+- 2026-12-02 — User tested 7.4 live. Phase 7 budget check (numbers in the Phase 7 list). Test-script slip: the
+  modes run force-killed the copied test docks *with their watchdog*, so nothing put Windows' taskbar back until the
+  user's dock was started again (its taskbar-state file kept the original setting). Test docks are now only ever closed
+  with WM_CLOSE; the restore paths themselves were fine.
