@@ -239,7 +239,7 @@ Repo stays **private** until this milestone is done.
 - ✅ 8.2 Scale and resolution changes on the main monitor (v1 = main monitor only; a second monitor or the main one
   changing can't be tested here — no second screen)
 - ✗ 8.3 Top-edge position — dropped (user, 2026-12-02: the top bar covers the top edge; the dock stays at the bottom)
-- ◐ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
+- ✅ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
 - ☐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar
 - ☐ 8.6 Final budget audit + README with screenshots
 - ☐ 8.7 Redraw only what changed (user, 5.3): dirty-rect presents, so a widget's once-a-second graph
@@ -1307,3 +1307,6 @@ Repo stays **private** until this milestone is done.
   restarted the shell (new PID). After 10 s: Windows' taskbar hidden again, the work area still keeps the top bar's
   strip, dock / top bar / corner up, watchdog alive, the bottom-edge reveal works, the dock still over maximized VS
   Code (Keep dock up). Not checked: our own tray icon (it lives in the hidden taskbar's tray).
+- 2026-12-03 — 8.4 done: admin windows tested by the user (Task Manager, elevated): shows in the dock with its icon
+  and hover preview, clicking its icon brings it to the front, the dock magnifies and responds while it's in
+  front. Minimizing it is still 8.8.
