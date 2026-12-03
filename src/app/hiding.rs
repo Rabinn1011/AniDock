@@ -121,8 +121,21 @@ pub(super) fn want_taskbar(setting: config::TaskbarSetting) {
 /// "Keep dock up" from the config or the menu. Applied like a mode change.
 pub(super) fn want_keep_up(on: bool) {
     if KEEP_UP.replace(on) != on {
+        show_pins();
         post_mode_msg();
     }
+}
+
+/// Flip "Keep dock up" and save it (the menu item, a pin widget's click).
+pub(super) fn toggle_keep_up() {
+    let on = !KEEP_UP.get();
+    want_keep_up(on);
+    config::save_keep_up(on);
+}
+
+/// Tell the pin widgets the setting and whether it applies (widgets/pin.rs).
+fn show_pins() {
+    crate::widgets::pin::show(KEEP_UP.get(), !reserving());
 }
 
 /// The "Keep dock up" setting (for the menu's checkmark), whatever the mode.
@@ -217,6 +230,7 @@ pub(super) fn want_mode(new: DockMode) {
     if MODE.replace(new) == new {
         return;
     }
+    show_pins();
     let main = MAIN_HWND.load(Ordering::SeqCst);
     if main != 0 {
         unsafe {

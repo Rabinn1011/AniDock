@@ -58,3 +58,23 @@ fn a_pin_dropped_after_a_running_app_stays_after_it() {
     settle(&mut dock);
     assert_eq!(ids(&dock), [r"c:\x.exe", r"c:\b.exe", r"c:\a.exe"]);
 }
+
+#[test]
+fn a_spot_follows_its_section_when_the_config_reorders_them() {
+    // s0 = a (gets the running apps), s1 = b; x dragged to the front of s0.
+    let mut dock = dock_sections(&[(&["a"], true), (&["b"], false)], &["x"]);
+    assert_eq!(ids(&dock), [r"c:\a.exe", r"c:\x.exe", r"c:\b.exe"]);
+    let (ax, ay) = icon_center(&dock, 0);
+    assert!(drag_and_drop(&mut dock, 1, ax - 4.0, ay).is_none());
+    settle(&mut dock);
+    assert_eq!(ids(&dock), [r"c:\x.exe", r"c:\a.exe", r"c:\b.exe"]);
+    // Settings moves s1 to the front: x stays with a, not with whatever is first now
+    // (user, 2026-12-03).
+    let mut sections = dock.sections.clone();
+    sections.swap(0, 1);
+    dock.replace_sections(sections);
+    settle(&mut dock);
+    assert_eq!(ids(&dock), [r"c:\b.exe", r"c:\x.exe", r"c:\a.exe"]);
+    let x = dock.tiles.iter().position(|t| t.app_id == r"c:\x.exe");
+    assert_eq!(dock.tiles[x.expect("x is there")].section, 1);
+}

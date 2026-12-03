@@ -650,6 +650,7 @@
       volume: "M2 6h3l4-3v10l-4-3H2z M11.5 5.5a3.5 3.5 0 0 1 0 5",
       mic: "M6 2h4v7H6z M3.5 8a4.5 4.5 0 0 0 9 0 M8 12.5V14.5",
       awake: "M3 6h8v4a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z M11 7h1.5a1.5 1.5 0 0 1 0 3H11 M6 1.5v2.5 M8.5 1.5v2.5",
+      pin: "M5.5 2h5 M6.5 2v4L4 9h8L9.5 6V2 M8 9v5",
       brightness: "M8 5a3 3 0 1 1 0 6a3 3 0 1 1 0-6 M8 1v2 M8 13v2 M1 8h2 M13 8h2 M3 3l1.4 1.4 M11.6 11.6L13 13 M3 13l1.4-1.4 M11.6 4.4L13 3",
       other: "M5.5 6a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V11 M8 13.5h.01",
       start: "M2 2h5v5H2z M9 2h5v5H9z M2 9h5v5H2z M9 9h5v5H9z",
@@ -664,7 +665,8 @@
     // The dock's widgets (its widgets::KNOWN), with their menu names.
     const WIDGETS = [["cpu", "CPU"], ["ram", "RAM"], ["net", "Network speed"], ["disk", "Disk space"],
       ["bluetooth", "Bluetooth battery"], ["media", "Now playing"], ["volume", "Volume"],
-      ["mic", "Microphone mute"], ["awake", "Keep awake"], ["brightness", "Screen brightness"]];
+      ["mic", "Microphone mute"], ["awake", "Keep awake"], ["brightness", "Screen brightness"],
+      ["pin", "Keep dock up"]];
     const LABEL = Object.fromEntries(WIDGETS);
     const drives = kd.drives || [];
     const systemDrive = (kd.system_drive || "C:").replace(":", "");

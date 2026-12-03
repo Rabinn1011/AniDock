@@ -1286,3 +1286,9 @@ Repo stays **private** until this milestone is done.
   Tinted). Config `keep_up`, a check item under Kiradock menu → Dock mode and a General card in Settings (dimmed in
   Reserve space; user picked these over a top-bar widget or a hotkey). A fullscreen app still hides it; Win+Shift+D
   does nothing while it's on; Dodge with it on drops the window-move hook. Idle 20.2 MB. User: "works".
+- 2026-12-03 — Pin widget (user ask): `widget = "pin"` in a section or the top bar flips "Keep dock up" with one
+  click (filled + accent = on, outline = off, faint in Reserve space). The app owns the setting: it tells the pins
+  (`pin::show`, a wake) and a click posts `TOGGLE_MSG`; no timers. Settings lists it too. Found while testing: open
+  apps dragged to a spot remember their section by number, so moving a section to the front in Settings pulled them
+  into it. Now a config change matches spots to sections by name (`follow_sections`; renamed / deleted = forgotten,
+  the app goes back to the running section); a test reproduces the bug. Idle 21.4 MB. User: "works".

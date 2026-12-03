@@ -249,6 +249,11 @@ pub(super) extern "system" fn wndproc(
                 mode_changed(hwnd);
                 LRESULT(0)
             }
+            // A pin widget was clicked (dock or top bar): flip "Keep dock up".
+            widgets::pin::TOGGLE_MSG => {
+                toggle_keep_up();
+                LRESULT(0)
+            }
             WM_HOTKEY if wparam.0 as i32 == HOTKEY_ID => {
                 hotkey(hwnd);
                 LRESULT(0)

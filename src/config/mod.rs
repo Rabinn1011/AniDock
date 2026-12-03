@@ -474,8 +474,9 @@ const HEADER: &str = "\
 #        'bluetooth' (battery of connected Bluetooth devices; click for Bluetooth settings)
 #        'media' (now playing: previous / play-pause / next and the title), 'volume'
 #        (scroll on it to change the volume, click to mute), 'mic' (click to mute the
-#        microphone), 'awake' (click: the PC and screen stay on until clicked again) or
-#        'brightness' (a laptop screen's brightness: scroll on it to change).
+#        microphone), 'awake' (click: the PC and screen stay on until clicked again),
+#        'brightness' (a laptop screen's brightness: scroll on it to change) or 'pin' (click:
+#        Keep dock up on / off, as in the Kiradock menu → Dock mode).
 #        Or right-click the dock → Add widget.
 
 ";

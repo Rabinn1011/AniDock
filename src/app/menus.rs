@@ -165,11 +165,7 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
             want_mode(picked);
             config::save_mode(picked);
         }
-        Some(CMD_KEEP_UP) => {
-            let on = !keep_up_wanted();
-            want_keep_up(on);
-            config::save_keep_up(on);
-        }
+        Some(CMD_KEEP_UP) => toggle_keep_up(),
         Some(CMD_TOP_BAR) => {
             let on = !top_bar_wanted();
             want_top_bar(on);

@@ -25,6 +25,7 @@
 //!   media/      now playing + previous / play-pause / next (5.6)
 //!   mic.rs      microphone mute: icon, click to toggle (5.12)
 //!   net.rs      network up / down speed of the active connection (5.3)
+//!   pin.rs      Keep dock up: a pin, click to toggle (user, 2026-12-03)
 //!   ram.rs      RAM usage (5.2)
 //!   volume.rs   output volume: level line, scroll to change, click to mute (5.7)
 //!   unknown.rs  stands in for a widget name this version doesn't know (a typo in the config)
@@ -39,6 +40,7 @@ mod level;
 mod media;
 mod mic;
 mod net;
+pub mod pin;
 mod ram;
 mod unknown;
 mod volume;
@@ -182,6 +184,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("mic", "Microphone mute"),
     ("awake", "Keep awake"),
     ("brightness", "Screen brightness"),
+    ("pin", "Keep dock up"),
 ];
 
 /// How wide the widget `name` starts out (graphs off, one Bluetooth column) — for "Add
@@ -205,10 +208,11 @@ pub fn create(name: &str) -> Box<dyn Widget> {
         "mic" => Box::new(mic::Mic::default()),
         "awake" => Box::new(awake::Awake::default()),
         "brightness" => Box::new(brightness::Brightness::default()),
+        "pin" => Box::new(pin::Pin::default()),
         _ => {
             eprintln!(
                 "unknown widget {name:?} in the config \
-                 (known: cpu, ram, net, disk, bluetooth, media, volume, mic, awake, brightness)"
+                 (known: cpu, ram, net, disk, bluetooth, media, volume, mic, awake, brightness, pin)"
             );
             Box::new(unknown::Unknown)
         }

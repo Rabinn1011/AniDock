@@ -32,7 +32,7 @@ use windows::core::HSTRING;
 use crate::{config, icons, js_string};
 
 /// The widgets the dock knows (its `widgets::KNOWN`), by config name.
-const WIDGETS: [&str; 10] = [
+const WIDGETS: [&str; 11] = [
     "cpu",
     "ram",
     "net",
@@ -43,6 +43,7 @@ const WIDGETS: [&str; 10] = [
     "mic",
     "awake",
     "brightness",
+    "pin",
 ];
 
 thread_local! {
