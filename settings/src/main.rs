@@ -1,4 +1,4 @@
-// Kiradock's settings window (Phase 7): a normal Windows window with a WebView2 page in it.
+// the app's settings window (Phase 7): a normal Windows window with a WebView2 page in it.
 //
 // It's its own program on purpose: the browser engine (WebView2 = the Edge engine that comes with
 // Windows 11) never touches the dock's process, and the whole thing exits when the window closes —
@@ -6,10 +6,14 @@
 // watches that file and applies changes live, so the two never need to talk to each other directly.
 // (One exception, `top_fit`: the top bar card asks the running bar which widgets got no room.)
 //
-// Started by the dock (Kiradock menu → Settings) as `kiradock-settings.exe` from the dock's folder.
+// Started by the dock (app menu → Settings) as the settings exe from the dock's folder.
 // A second start just brings the open window to the front.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// The app's name: the dock's brand.rs, compiled into this program too.
+#[macro_use]
+#[path = "../../src/brand.rs"]
+mod brand;
 mod apps;
 mod autostart;
 mod config;
@@ -43,7 +47,7 @@ use windows::core::{BOOL, PCWSTR, Result, w};
 use wry::{MemoryUsageLevel, PageLoadEvent, WebContext, WebView, WebViewBuilder};
 use wry::{WebViewBuilderExtWindows, WebViewExtWindows};
 
-const CLASS: PCWSTR = w!("KiradockSettings");
+const CLASS: PCWSTR = wide!(crate::brand::ID, "Settings");
 /// Window size in logical pixels (× the monitor's scale).
 const WIDTH: i32 = 860; // room for the little dock on the Sections page (7.3)
 const HEIGHT: i32 = 640;
@@ -88,10 +92,10 @@ const BROWSER_ARGS: &str = concat!(
     " --in-process-gpu --enable-features=NetworkServiceInProcess2",
 );
 
-/// `BROWSER_ARGS`, plus in debug builds the DevTools port named by `KIRADOCK_DEBUG_PORT`, so
+/// `BROWSER_ARGS`, plus in debug builds the DevTools port named by `<ENV>_DEBUG_PORT`, so
 /// tests can drive the page from outside (clicks, drags) without the real mouse.
 fn browser_args() -> String {
-    match std::env::var("KIRADOCK_DEBUG_PORT") {
+    match std::env::var(crate::brand::env("DEBUG_PORT")) {
         Ok(port) if cfg!(debug_assertions) => {
             format!("{BROWSER_ARGS} --remote-debugging-port={port}")
         }
@@ -118,7 +122,7 @@ fn main() -> Result<()> {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         // Single instance: if the window is already open, bring it forward instead.
         // (The mutex is released by Windows when this process exits.)
-        let _mutex = CreateMutexW(None, false, w!("Local\\KiradockSettings"))?;
+        let _mutex = CreateMutexW(None, false, wide!("Local\\", crate::brand::ID, "Settings"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             if let Ok(hwnd) = FindWindowW(CLASS, None) {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -153,7 +157,7 @@ fn main() -> Result<()> {
 }
 
 /// A normal resizable window, hidden until the page has loaded (no white flash), centred on the
-/// monitor under the mouse (where the Kiradock menu was).
+/// monitor under the mouse (where the app menu was).
 unsafe fn create_window() -> Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
@@ -190,7 +194,7 @@ unsafe fn create_window() -> Result<HWND> {
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             CLASS,
-            w!("Kiradock Settings"),
+            wide!(crate::brand::NAME, " Settings"),
             WS_OVERLAPPEDWINDOW,
             x,
             y,
@@ -260,7 +264,7 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
     // the dock's other local data instead.
     let data = std::env::var_os("LOCALAPPDATA").map(|d| {
         std::path::PathBuf::from(d)
-            .join("Kiradock")
+            .join(crate::brand::ID)
             .join("WebView2")
     });
     let mut context = WebContext::new(data);
@@ -295,7 +299,7 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
     );
     let hwnd_value = hwnd.0 as isize; // closures below must be 'static: copy the handle as a number
     WebViewBuilder::new_with_web_context(&mut context)
-        .with_html(PAGE)
+        .with_html(PAGE.replace("{{APP_NAME}}", crate::brand::NAME))
         .with_initialization_script(init)
         // The page's own background (page.html `--bg`), so even the very first frame matches.
         .with_background_color(if apps_use_dark_mode() {
@@ -395,7 +399,7 @@ fn on_message(text: &str) {
 /// timeout keeps a busy dock from freezing this window.
 fn top_fit() -> i64 {
     unsafe {
-        let Ok(bar) = FindWindowW(w!("KiradockTopBar"), PCWSTR::null()) else {
+        let Ok(bar) = FindWindowW(wide!(crate::brand::ID, "TopBar"), PCWSTR::null()) else {
             return -1;
         };
         let mut answer = 0usize;
@@ -482,7 +486,7 @@ fn show_error(text: &str) {
         MessageBoxW(
             None,
             PCWSTR(text.as_ptr()),
-            w!("Kiradock Settings"),
+            wide!(crate::brand::NAME, " Settings"),
             MB_OK | MB_ICONERROR,
         );
     }

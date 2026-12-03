@@ -7,7 +7,7 @@ use crate::anim::fx;
 use crate::theme::{self, Preset};
 
 thread_local! {
-    /// The effect level picked in the Kiradock menu (6.3); `None` = the theme's preset.
+    /// The effect level picked in the app menu (6.3); `None` = the theme's preset.
     static EFFECTS_SETTING: Cell<Option<Preset>> = const { Cell::new(None) };
     /// The theme config.toml names (6.1).
     static THEME_NAME: RefCell<String> = RefCell::new("default".into());
@@ -42,7 +42,7 @@ pub(super) fn apply_settings(dock: &mut Dock, settings: config::DockSettings) {
     want_top_bar_clock(settings.top_bar_clock);
 }
 
-/// The effect level (anim/fx): the user's pick in the Kiradock menu, else the theme's preset —
+/// The effect level (anim/fx): the user's pick in the app menu, else the theme's preset —
 /// and none at all while Windows' "Animation effects" are off (the user asked for less motion).
 fn effect_level() -> Preset {
     if !animations_enabled() {

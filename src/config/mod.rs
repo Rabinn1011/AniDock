@@ -1,4 +1,4 @@
-//! User config: `%APPDATA%\Kiradock\config.toml`.
+//! User config: `%APPDATA%\<app>\config.toml`.
 //!
 //! TOML is a simple "key = value" text format meant to be edited by hand. `serde` turns it into
 //! the Rust structs below (and back): `#[derive(Serialize, Deserialize)]` writes that
@@ -121,7 +121,7 @@ impl Section {
 pub enum Item {
     App(Pin),
     Widget(WidgetItem),
-    /// An item this version can't read: a kind from a newer version (an older kiradock.exe
+    /// An item this version can't read: a kind from a newer version (an older build of the dock
     /// reading a newer config — the 2026-11-28 "all my pins are gone" bug) or a typo. Kept
     /// exactly as written so saving doesn't lose it; not shown in the dock. Without this one
     /// such item made the *whole file* fail to load.
@@ -261,7 +261,7 @@ pub struct DockSettings {
     /// taskbar height; bigger reserves a taller strip. Clamped to 1.0–1.5.
     #[serde(default = "default_reserve_size")]
     pub reserve_size: f32,
-    /// What happens to Windows' own taskbar while Kiradock runs (7.2; before, only the
+    /// What happens to Windows' own taskbar while the dock runs (7.2; before, only the
     /// `--auto-hide-taskbar` flag, which still wins).
     #[serde(default)]
     pub taskbar: TaskbarSetting,
@@ -311,7 +311,7 @@ pub enum TaskbarSetting {
     #[default]
     Hide,
     /// Only Windows' "automatically hide the taskbar": it comes back at the screen edge even if
-    /// Kiradock is killed, but Windows may slide it up over the dock now and then.
+    /// the dock is killed, but Windows may slide it up over the dock now and then.
     AutoHide,
 }
 
@@ -384,7 +384,7 @@ impl Default for DockSettings {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Pin {
     pub name: String,
-    /// A .lnk in `%APPDATA%\Kiradock\pins` (or a full path). Used to launch the app and as its
+    /// A .lnk in `%APPDATA%\<app>\pins` (or a full path). Used to launch the app and as its
     /// icon; handles arguments, working folder and Store apps for free.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub shortcut: String,
@@ -414,9 +414,9 @@ impl Pin {
     }
 }
 
-/// `%APPDATA%\Kiradock` — roaming app data, the usual home for user settings.
+/// `%APPDATA%\<app>` — roaming app data, the usual home for user settings.
 pub fn config_dir() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Kiradock"))
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join(crate::brand::ID))
 }
 
 pub fn pins_dir() -> Option<PathBuf> {
@@ -424,34 +424,34 @@ pub fn pins_dir() -> Option<PathBuf> {
 }
 
 const HEADER: &str = "\
-# Kiradock config. Changes apply as soon as you save this file (a file with an error is
-# ignored until it's fixed). Kiradock rewrites it when you change things in the dock, so
+# {{APP_NAME}} config. Changes apply as soon as you save this file (a file with an error is
+# ignored until it's fixed). {{APP_NAME}} rewrites it when you change things in the dock, so
 # comments you add here are lost.
 #
 # [dock] magnification = how big the icon under the mouse grows (1.0 = off, max 2.5).
 #        hover_trail = dust clouds behind the mouse when sweeping across the dock (true/false).
 #        look = 'acrylic' (blur behind), 'mica' (blurred wallpaper), 'tinted', 'clear' or
-#        'opaque' — also in the Kiradock menu → Appearance.
+#        'opaque' — also in the app menu → Appearance.
 #        theme = 'default' or the name of a file in the themes folder next to this file
 #        (colours, roundness, font, effects; see themes\\example.toml) — also in the
-#        Kiradock menu → Theme.
+#        app menu → Theme.
 #        effects = 'none', 'subtle' (dust trail, poof), 'anime' (plus the anime effects) or
-#        'manga' (plus sound-effect lettering); left out = the theme's choice — also in the Kiradock menu → Effects.
+#        'manga' (plus sound-effect lettering); left out = the theme's choice — also in the app menu → Effects.
 #        mode = 'reserve' (maximized windows stop above the dock), 'dodge' (windows fill the
 #        screen; the dock slides away while a maximized or snapped window is over it — rest the
 #        mouse on the bottom edge to bring it back) or 'auto-hide' (hidden until the mouse rests
 #        on the bottom edge; Win+Shift+D shows / hides it too). keep_up = true: in 'dodge' and
 #        'auto-hide' the dock never slides away, it floats over maximized windows too (also in
-#        the Kiradock menu → Dock mode). overlay_size = how big the dock is in those two modes (1.0 = as in
+#        the app menu → Dock mode). overlay_size = how big the dock is in those two modes (1.0 = as in
 #        'reserve', up to 1.5); reserve_size = the same for 'reserve' (1.0 = Windows' taskbar
-#        height). taskbar = 'hide' (Windows' taskbar is hidden while Kiradock runs) or
+#        height). taskbar = 'hide' (Windows' taskbar is hidden while the dock runs) or
 #        'auto-hide' (only auto-hidden: it can slide up at the screen edge).
 #        top_bar = true puts a thin bar along the top of the screen with the clock, Wi-Fi,
 #        volume and battery (they leave the bottom-right island); maximized windows stop under
 #        it. top_bar_trail / top_bar_effects = true: the hover trail / click effects in it too
-#        (off by default) — all three also in the Kiradock menu → Top bar. top_bar_look = one of
+#        (off by default) — all three also in the app menu → Top bar. top_bar_look = one of
 #        the looks for the top bar alone (left out = the same as the dock's) — also in the
-#        Kiradock menu → Appearance → Top bar. top_bar_clock = 'right' (with Wi-Fi and battery)
+#        app menu → Appearance → Top bar. top_bar_clock = 'right' (with Wi-Fi and battery)
 #        or 'center' (alone in the middle of the bar).
 # [[top_bar.item]] = a widget in the top bar, left to right, ending just left of its status items:
 #        kind = 'widget' + widget = ... as in a section (one line: no graph). Right-click the top
@@ -476,7 +476,7 @@ const HEADER: &str = "\
 #        (scroll on it to change the volume, click to mute), 'mic' (click to mute the
 #        microphone), 'awake' (click: the PC and screen stay on until clicked again),
 #        'brightness' (a laptop screen's brightness: scroll on it to change) or 'pin' (click:
-#        Keep dock up on / off, as in the Kiradock menu → Dock mode).
+#        Keep dock up on / off, as in the app menu → Dock mode).
 #        Or right-click the dock → Add widget.
 
 ";
@@ -536,7 +536,7 @@ pub fn load_or_create() -> (Config, Option<Problem>) {
         Err(e) => {
             eprintln!("couldn't read {}: {e}", path.display());
             let problem = Problem {
-                title: "Kiradock couldn't read its config".into(),
+                title: format!("{} couldn't read its config", crate::brand::NAME),
                 text: format!("{e}. Running without your pins; changes won't be saved."),
             };
             (with_sections(Config::default()), Some(problem))
@@ -550,13 +550,13 @@ fn parse_problem(text: &str, e: &toml::de::Error, then: &str) -> Problem {
     let line = e.span().map(|s| text[..s.start].matches('\n').count() + 1);
     let at = line.map(|n| format!(" (line {n})")).unwrap_or_default();
     Problem {
-        title: "Kiradock couldn't read config.toml".into(),
+        title: format!("{} couldn't read config.toml", crate::brand::NAME),
         text: format!("{}{at}. {then}", e.message().trim_end()),
     }
 }
 
 /// Items this version couldn't read (`Item::Other`): kept in the file but not shown. Usually
-/// means an older kiradock.exe is reading a newer config.
+/// means an older build of the dock is reading a newer config.
 fn unreadable_items(config: &Config) -> Option<Problem> {
     let n = config
         .sections
@@ -567,7 +567,7 @@ fn unreadable_items(config: &Config) -> Option<Problem> {
     (n > 0).then(|| Problem {
         title: "Some dock items weren't shown".into(),
         text: format!(
-            "{n} item{} in config.toml {} unknown to this kiradock.exe (an older build?). \
+            "{n} item{} in config.toml {} unknown to this build of the dock (an older one?). \
              Kept in the file, not shown.",
             if n == 1 { "" } else { "s" },
             if n == 1 { "is" } else { "are" },
@@ -591,32 +591,32 @@ pub fn save_sections(sections: &[Section]) {
     modify(|config| config.sections = sections.iter().filter(keep).cloned().collect());
 }
 
-/// Save the dock's look (picked in the Kiradock menu).
+/// Save the dock's look (picked in the app menu).
 pub fn save_look(look: crate::render::look::Look) {
     modify(|config| config.dock.look = look);
 }
 
-/// Save the theme (picked in the Kiradock menu).
+/// Save the theme (picked in the app menu).
 pub fn save_theme(name: &str) {
     modify(|config| config.dock.theme = name.to_owned());
 }
 
-/// Save the effect level (`None` = the theme's; picked in the Kiradock menu).
+/// Save the effect level (`None` = the theme's; picked in the app menu).
 pub fn save_effects(effects: Option<crate::theme::Preset>) {
     modify(|config| config.dock.effects = effects);
 }
 
-/// Save the dock mode (picked in the Kiradock menu, 7.1b).
+/// Save the dock mode (picked in the app menu, 7.1b).
 pub fn save_mode(mode: DockMode) {
     modify(|config| config.dock.mode = mode);
 }
 
-/// Save "Keep dock up" (Kiradock menu → Dock mode).
+/// Save "Keep dock up" (app menu → Dock mode).
 pub fn save_keep_up(on: bool) {
     modify(|config| config.dock.keep_up = on);
 }
 
-/// Save the top bar switch (Kiradock menu, 8.0a).
+/// Save the top bar switch (app menu, 8.0a).
 pub fn save_top_bar(on: bool) {
     modify(|config| config.dock.top_bar = on);
 }
@@ -690,7 +690,10 @@ fn save(config: &Config) -> std::io::Result<()> {
     let dir = config_dir().ok_or(std::io::ErrorKind::NotFound)?;
     std::fs::create_dir_all(&dir)?;
     let body = toml::to_string_pretty(config).map_err(std::io::Error::other)?;
-    let text = format!("{HEADER}{body}");
+    let text = format!(
+        "{}{body}",
+        HEADER.replace("{{APP_NAME}}", crate::brand::NAME)
+    );
     std::fs::write(dir.join("config.toml"), &text)?;
     // Our own save: the change notification that follows isn't news (see reload.rs).
     reload::remember(&text);

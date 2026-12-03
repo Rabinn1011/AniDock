@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Kiradock settings page. Plain HTML/CSS/JS on purpose: no framework = less for the engine to
+<!-- The settings page. Plain HTML/CSS/JS on purpose: no framework = less for the engine to
      load and keep in memory. Solid Windows 11 colours: see main.rs for why there's no Mica.
      Starting values arrive in `window.kd` (set by the exe before this runs); changes go back with
      window.ipc.postMessage("set <key> <value>") and the exe answers by calling kdSaved(error). -->
@@ -367,7 +367,7 @@
 </head>
 <body>
 <nav>
-  <div class="app">Kiradock</div>
+  <div class="app">{{APP_NAME}}</div>
   <a href="#" class="on" data-page="general">General</a>
   <a href="#" data-page="sections">Sections &amp; widgets</a>
   <a href="#" data-page="apps">Pin apps</a>
@@ -473,7 +473,7 @@
   <div class="card">
     <div class="what">
       <div>Start with Windows</div>
-      <div class="hint">Open Kiradock when you sign in. (Also in Task Manager → Startup apps.)</div>
+      <div class="hint">Open {{APP_NAME}} when you sign in. (Also in Task Manager → Startup apps.)</div>
     </div>
     <label class="switch"><input type="checkbox" id="boot" aria-label="Start with Windows"><span></span></label>
   </div>
@@ -605,7 +605,7 @@
   const taskbar = document.getElementById("taskbar");
   const taskbarHint = document.getElementById("taskbar-hint");
   const taskbarHints = {
-    "hide": "Hidden while Kiradock runs, and back as you had it when Kiradock closes.",
+    "hide": "Hidden while the dock runs, and back as you had it when {{APP_NAME}} closes.",
     "auto-hide": "Only switched to auto-hide: Windows may slide it up over the dock now and then, but it's always reachable at the screen edge.",
   };
   taskbar.value = kd.taskbar;
@@ -627,7 +627,7 @@
       if (link.dataset.page === "theme") window.kdShowTheme?.();
     });
   }
-  // Started as `kiradock-settings --page sections`: that page first.
+  // Started as `the settings exe with --page sections`: that page first.
   document.querySelector(`nav a[data-page="${kd.page}"]`)?.click();
 </script>
 <script>
@@ -912,7 +912,7 @@
       if (it.kind === "app")
         return `<span class="dim">Opening it, its jump list and closing it stay on the dock's right-click menu.</span>`;
       if (it.kind === "other")
-        return `<span class="dim">Something this Kiradock can't show (from a newer version, or a typo). It's kept as it is.</span>`;
+        return `<span class="dim">Something this version of {{APP_NAME}} can't show (from a newer version, or a typo). It's kept as it is.</span>`;
       if (it.widget === "cpu" || it.widget === "ram")
         return `<label class="opt"><span class="switch"><input type="checkbox" data-opt="graph" data-id="${it.id}" ${it.graph ? "checked" : ""}><span></span></span>Mini graph</label>`;
       if (it.widget === "disk") {

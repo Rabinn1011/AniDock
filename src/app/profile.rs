@@ -1,4 +1,4 @@
-//! Frame profiler, off unless the `KIRADOCK_PROFILE` environment variable is set (then it
+//! Frame profiler, off unless the `<ENV>_PROFILE` environment variable is set (then it
 //! works in release builds too, which is where costs are worth measuring).
 //!
 //! Every `REPORT_EVERY` frames it prints the average time per frame spent in each timed stage,
@@ -15,7 +15,7 @@ use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 const REPORT_EVERY: u32 = 120;
 
 thread_local! {
-    static ON: bool = std::env::var_os("KIRADOCK_PROFILE").is_some();
+    static ON: bool = std::env::var_os(crate::brand::env("PROFILE")).is_some();
     /// Time per stage since the last report, in the order stages were first seen.
     static STAGES: RefCell<Vec<(&'static str, Duration)>> = const { RefCell::new(Vec::new()) };
     static FRAMES: Cell<u32> = const { Cell::new(0) };
@@ -27,11 +27,11 @@ pub(crate) fn on() -> bool {
     ON.with(|on| *on)
 }
 
-/// `KIRADOCK_PROFILE=spin`: draw frames non-stop, as if animating — measures the cost of a
+/// `<ENV>_PROFILE=spin`: draw frames non-stop, as if animating — measures the cost of a
 /// frame without anyone having to move the mouse (and compares runs fairly).
 pub(super) fn spin() -> bool {
     thread_local! {
-        static SPIN: bool = std::env::var_os("KIRADOCK_PROFILE").is_some_and(|v| v == "spin");
+        static SPIN: bool = std::env::var_os(crate::brand::env("PROFILE")).is_some_and(|v| v == "spin");
     }
     SPIN.with(|s| *s)
 }

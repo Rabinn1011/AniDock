@@ -579,7 +579,7 @@ pub(super) extern "system" fn wndproc(
                 }
                 LRESULT(0)
             }
-            // Our tray icon was clicked (left or right): the Kiradock menu.
+            // Our tray icon was clicked (left or right): the app menu.
             trayicon::CALLBACK_MSG => {
                 if let Some(at) = trayicon::menu_at(wparam, lparam) {
                     show_tray_menu(hwnd, at);
@@ -678,7 +678,7 @@ pub(super) extern "system" fn wndproc(
                 LRESULT(0)
             }
             // Temporary way to quit until we have a menu.
-            // Right-click: the icon's menu, or the Kiradock menu on the bar's empty ends.
+            // Right-click: the icon's menu, or the app menu on the bar's empty ends.
             // On the Start button: Windows' own Win+X menu (Power User menu), as on the taskbar.
             WM_RBUTTONUP => {
                 preview::hide();

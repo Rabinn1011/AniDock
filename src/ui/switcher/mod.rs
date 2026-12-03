@@ -7,7 +7,7 @@
 //! ```text
 //!  ┌──────────────────────────────┬──────────────────────┐
 //!  │ ▌[VS] Visual Studio Code     │ ┌──────────────────┐ │
-//!  │       topbar.rs — kiradock   │ │  live picture of │ │
+//!  │       topbar.rs — project    │ │  live picture of │ │
 //!  │       notes.md — ideas       │ │  the row's window│ │
 //!  │ ──────────────────────────── │ └──────────────────┘ │
 //!  │  [F]  Firefox                │ [F] docs.rs — ...    │

@@ -1,6 +1,6 @@
-//! Kiradock's own tray icon (3.4 part 2): a small sparkle in Windows' notification area —
+//! the app's own tray icon (3.4 part 2): a small sparkle in Windows' notification area —
 //! with the taskbar hidden, that's the hidden-icons flyout our `^` opens. Clicking it (left or
-//! right) opens the Kiradock menu, like TranslucentTB's tray icon: a way to reach the dock's
+//! right) opens the app menu, like TranslucentTB's tray icon: a way to reach the dock's
 //! settings that doesn't depend on hitting the bar.
 //!
 //! The icon is drawn here in code, not loaded from a file: the same sparkle as the Start button
@@ -37,7 +37,7 @@ const ID: u32 = 1;
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 /// The small twinkle: white on the dark flyout, deep blue on the light one (white would vanish).
-/// The big sparkle: the default theme's accent. The tray icon is Kiradock's logo, so it
+/// The big sparkle: the default theme's accent. The tray icon is the app's logo, so it
 /// doesn't follow the theme (6.1).
 const ACCENT: u32 = 0x8AB4FF;
 const TWINKLE_DARK: u32 = 0xFFFFFF;
@@ -70,7 +70,7 @@ pub fn add(hwnd: HWND) {
     d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     d.uCallbackMessage = CALLBACK_MSG;
     d.hIcon = icon;
-    let tip: Vec<u16> = "Kiradock".encode_utf16().collect();
+    let tip: Vec<u16> = crate::brand::NAME.encode_utf16().collect();
     d.szTip[..tip.len()].copy_from_slice(&tip);
     unsafe {
         // Already there (our window survived an Explorer hiccup)? Then just update it.

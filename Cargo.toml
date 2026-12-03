@@ -1,5 +1,5 @@
 [package]
-name = "kiradock"
+name = "anidock"
 version = "0.1.0"
 edition = "2024"
 description = "A featherweight, customizable taskbar replacement for Windows"

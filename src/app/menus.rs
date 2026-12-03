@@ -1,4 +1,4 @@
-//! Menus: an icon's right-click menu (with its jump list), the Kiradock menu (settings),
+//! Menus: an icon's right-click menu (with its jump list), the app menu (settings),
 //! the tray icon's menu, and what their commands do.
 
 use super::*;
@@ -44,16 +44,16 @@ pub(super) const CMD_LOOK: u32 = 200;
 /// + 1 + i = look i of `Look::ALL`.
 pub(super) const CMD_STATE_LOOK: u32 = 300;
 
-/// The Kiradock menu (like TranslucentTB's tray menu: the dock's own settings; just Exit
+/// The app menu (like TranslucentTB's tray menu: the dock's own settings; just Exit
 /// for now — "Open at boot", looks per state etc. join it in Phase 3). Opened from our tray
 /// icon, the bar's empty ends, and as a submenu of every icon's menu.
-pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
-    kiradock_menu_with(|_| Ok(()))
+pub(super) fn app_menu() -> windows::core::Result<menu::Menu> {
+    app_menu_with(|_| Ok(()))
 }
 
-/// The Kiradock menu with entries of the caller's first (`first` adds them; the top bar's
+/// The app menu with entries of the caller's first (`first` adds them; the top bar's
 /// widget entries, 8.0c).
-pub(super) fn kiradock_menu_with(
+pub(super) fn app_menu_with(
     first: impl FnOnce(&mut menu::Menu) -> windows::core::Result<()>,
 ) -> windows::core::Result<menu::Menu> {
     let mut m = menu::Menu::new()?;
@@ -155,9 +155,9 @@ fn theme_label(name: &str) -> String {
     }
 }
 
-/// Settings picked in the Kiradock menu (wherever it was opened from). Exit is handled by the
+/// Settings picked in the app menu (wherever it was opened from). Exit is handled by the
 /// callers (they must stop touching the dock afterwards).
-pub(super) fn kiradock_command(picked: Option<u32>) {
+pub(super) fn app_command(picked: Option<u32>) {
     match picked {
         Some(CMD_SETTINGS) => open_settings(""),
         Some(cmd) if (CMD_MODE..CMD_MODE + config::DockMode::ALL.len() as u32).contains(&cmd) => {
@@ -253,7 +253,7 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
 pub(super) fn open_settings(args: &str) {
     let Some(exe) = std::env::current_exe()
         .ok()
-        .map(|me| me.with_file_name("kiradock-settings.exe"))
+        .map(|me| me.with_file_name(format!("{}.exe", crate::brand::SETTINGS_EXE)))
     else {
         return;
     };
@@ -266,7 +266,7 @@ pub(super) fn open_settings(args: &str) {
 
 /// The menu for one tile: an app's jump list (3.9), launch, pin/unpin, close; for every tile
 /// the section entries (add widget, new section, its section's submenu: sections.rs); then
-/// the Kiradock submenu.
+/// the app submenu.
 pub(super) fn icon_menu(
     facts: &dock::MenuFacts,
     jump: Option<&jumplist::JumpList>,
@@ -326,7 +326,7 @@ pub(super) fn icon_menu(
     }
     section_entries(&mut m, facts)?;
     m.separator();
-    m.submenu("Kiradock", kiradock_menu()?);
+    m.submenu(crate::brand::NAME, app_menu()?);
     Ok(m)
 }
 
@@ -353,7 +353,7 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
         });
     let built = match &facts {
         Some(facts) => icon_menu(facts, jump.as_ref()),
-        None => kiradock_menu(),
+        None => app_menu(),
     };
     let Ok(menu) = built else {
         return;
@@ -403,7 +403,7 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
             SWALLOW_PRESS.set(Some(Instant::now()));
         }
     }
-    kiradock_command(picked);
+    app_command(picked);
     if picked == Some(CMD_EXIT) {
         unsafe {
             let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
@@ -517,17 +517,17 @@ pub(super) fn menu_closed(hwnd: HWND) {
     }
 }
 
-/// Our tray icon was clicked: the Kiradock menu, opening upwards from the icon.
+/// Our tray icon was clicked: the app menu, opening upwards from the icon.
 pub(super) fn show_tray_menu(hwnd: HWND, at: POINT) {
-    let Ok(menu) = kiradock_menu() else {
+    let Ok(menu) = app_menu() else {
         return;
     };
-    run_kiradock_menu(hwnd, at, menu, |_| false);
+    run_app_menu(hwnd, at, menu, |_| false);
 }
 
-/// Show a Kiradock menu (maybe with the caller's own entries) at `at` and do what's picked:
+/// Show the app menu (maybe with the caller's own entries) at `at` and do what's picked:
 /// `ours` gets the pick first and says whether it was one of its entries.
-pub(super) fn run_kiradock_menu(
+pub(super) fn run_app_menu(
     hwnd: HWND,
     at: POINT,
     menu: menu::Menu,
@@ -544,7 +544,7 @@ pub(super) fn run_kiradock_menu(
         eprintln!("{} tray menu: picked {picked:?}", log_time());
     }
     if !picked.is_some_and(ours) {
-        kiradock_command(picked);
+        app_command(picked);
     }
     if picked == Some(CMD_EXIT) {
         unsafe {

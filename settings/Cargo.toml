@@ -1,8 +1,8 @@
 [package]
-name = "kiradock-settings"
+name = "anidock-settings"
 version = "0.1.0"
 edition = "2024"
-description = "Kiradock's settings window: runs only while it's open"
+description = "AniDock's settings window: runs only while it's open"
 
 [dependencies]
 # Format-preserving TOML: change one key in config.toml and leave everything else (the

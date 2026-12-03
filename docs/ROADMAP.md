@@ -1,4 +1,4 @@
-# Kiradock — Roadmap
+# AniDock — Roadmap
 
 Source of truth for **what's next**. Build one increment per sitting; each one should end in
 something you can run and see. The "why" lives in [PROJECT_SCOPE.md](PROJECT_SCOPE.md).
@@ -84,7 +84,7 @@ Repo stays **private** until this milestone is done.
 - ☐ P.1b App icon redesign (user, 3.4): the four-point sparkle reads as a generic "AI assistant" glyph.
   Design our own Kiradock mark; it's used by the Start button (dock.rs `sparkle_geometry`) and the tray
   icon (trayicon.rs `sparkle_outline`), plus the future .exe/installer icon.
-- ☐ P.2 **Rename the app** (user, 3.7b): "KiraDock" is already taken — a Mac-style magnifying dock launcher by
+- ✅ P.2 **Rename the app** → **AniDock** (2026-12-03) (user, 3.7b): "KiraDock" is already taken — a Mac-style magnifying dock launcher by
   haga-sys.jp in the Microsoft Store. Pick a new name (check GitHub / Store / trademarks), then rename
   everywhere: crate + exe, window classes (`KiradockBar`, ...), mutex `Local\Kiradock.Dock`, `%APPDATA%\Kiradock`
   + `%LOCALAPPDATA%\Kiradock` (migrate the old folders), HKCU Run value, tray icon tooltip, menus, docs.
@@ -1310,3 +1310,13 @@ Repo stays **private** until this milestone is done.
 - 2026-12-03 — 8.4 done: admin windows tested by the user (Task Manager, elevated): shows in the dock with its icon
   and hover preview, clicking its icon brings it to the front, the dock magnifies and responds while it's in
   front. Minimizing it is still 8.8.
+- 2026-12-03 — P.2 rename: **AniDock** (anime / animated + dock; user's pick after rounds of Japanese and English
+  blends; web searches found no app by that name — near-misses anny-dock (Linux Hyprland), AmiDock (AmigaOS)). The
+  name lives in one file, `src/brand.rs` (display name, ID for folders / Run value / locks / window classes, exe
+  names, debug env prefix, old IDs), also compiled into the settings program; `wide!` builds UTF-16 names from it
+  at compile time. Code and comments say "the dock" / "the app menu". Tests: exe names = Cargo package names, no
+  old name left in src/ or settings/src, folder move. `shell/migrate.rs` moves `%APPDATA%` / `%LOCALAPPDATA%`
+  folders and the startup value (+ Task Manager's switch) from each old ID once, skipped while an old-name dock
+  runs. Tried on the user's setup: both folders moved, config byte-identical, Run value → anidock.exe, dock +
+  watchdog + top bar up, Settings titled and labelled AniDock reading the moved config; idle 20.6 MB. The repo
+  and the project folder keep their old names for now.

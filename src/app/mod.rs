@@ -3,7 +3,7 @@
 //!   wndproc.rs  every window message, handed to the parts below
 //!   frame.rs    drawing frames, the window region and placement, the clock tick
 //!   mouse.rs    hover, clicks, previews, dragging
-//!   menus.rs    right-click / Kiradock / tray menus
+//!   menus.rs    right-click / app / tray menus
 //!   sections.rs the menus' section entries: add widget, new / rename / move / delete (4.4c)
 //!   reload.rs   live config reload (4.5)
 //!   events.rs   window events, flashing, desktop state, fullscreen, re-sync
@@ -308,9 +308,9 @@ pub fn run(args: &[String]) -> Result<()> {
     // succeeds but reports ERROR_ALREADY_EXISTS. Windows frees it when we exit (crash
     // included), so a stale one can't block the next start. `Local\` = this sign-in session.
     // The handle is never closed: it has to live as long as the process.
-    let _single = unsafe { CreateMutexW(None, false, w!(r"Local\Kiradock.Dock")) };
+    let _single = unsafe { CreateMutexW(None, false, wide!("Local\\", crate::brand::ID, ".Dock")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        println!("Kiradock is already running.");
+        println!("{} is already running.", crate::brand::NAME);
         return Ok(());
     }
     // Default: hide the taskbar completely. Auto-hide alone lets Windows pop the taskbar up
@@ -366,7 +366,7 @@ pub fn run(args: &[String]) -> Result<()> {
         menu::follow_dark_mode();
 
         let instance = GetModuleHandleW(None)?;
-        let class_name = w!("KiradockBar");
+        let class_name = wide!(crate::brand::ID, "Bar");
         let wc = WNDCLASSW {
             hInstance: instance.into(),
             lpszClassName: class_name,
@@ -387,7 +387,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class_name,
-            w!("Kiradock"),
+            wide!(crate::brand::NAME),
             WS_POPUP,
             0,
             0,
@@ -487,8 +487,9 @@ pub fn run(args: &[String]) -> Result<()> {
         if args.iter().any(|a| a == "--test-panic") {
             SetTimer(Some(hwnd), TEST_PANIC_TIMER, 2000, None);
         }
+        let app = crate::brand::NAME;
         println!(
-            "Kiradock bar up: {width}x{height}px at DPI {dpi}, taskbar {mode:?}. Quit: right-click → Kiradock → Exit, or Ctrl+C."
+            "{app} bar up: {width}x{height}px at DPI {dpi}, taskbar {mode:?}. Quit: right-click → {app} → Exit, or Ctrl+C."
         );
 
         // The loop: handle messages; draw frames only when something changed or is animating.

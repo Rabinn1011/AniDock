@@ -1,6 +1,6 @@
 //! Keep dock up (user, 2026-12-03): a pin. Click it to flip the "Keep dock up" setting — in
 //! Dodge windows / Auto-hide the dock then never slides away (app/hiding.rs). The same switch
-//! as the Kiradock menu → Dock mode → Keep dock up and the Settings card, saved in config.toml.
+//! as the app menu → Dock mode → Keep dock up and the Settings card, saved in config.toml.
 //! Filled and in the accent colour while on; faded in Reserve space, where it does nothing
 //! (a click still flips the setting, as the menu item does).
 //!

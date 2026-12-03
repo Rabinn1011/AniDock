@@ -440,7 +440,7 @@ pub(super) fn sync_top_bar() {
 fn create() -> Result<()> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class_name = w!("KiradockTopBar");
+        let class_name = wide!(crate::brand::ID, "TopBar");
         let wc = WNDCLASSW {
             hInstance: instance.into(),
             lpszClassName: class_name,
@@ -455,7 +455,7 @@ fn create() -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class_name,
-            w!("Kiradock top bar"),
+            wide!(crate::brand::NAME, " top bar"),
             WS_POPUP,
             0,
             0,
@@ -868,10 +868,10 @@ fn top_widget(x: f32, y: f32) -> Option<(usize, f32)> {
 }
 
 /// Right-click on the bar: "Remove from top bar" (on widget `on`), "Add widget to top bar ▸",
-/// then the Kiradock menu. Changes are saved to the config (whose reload then finds them the
+/// then the app menu. Changes are saved to the config (whose reload then finds them the
 /// same: no second change).
 fn top_menu(on: Option<usize>, at: POINT) {
-    let menu = kiradock_menu_with(|m| {
+    let menu = app_menu_with(|m| {
         if on.is_some() {
             m.item(CMD_TOP_REMOVE, "Remove from top bar");
         }
@@ -889,7 +889,7 @@ fn top_menu(on: Option<usize>, at: POINT) {
         return;
     };
     let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
-    run_kiradock_menu(main, at, menu, |picked| {
+    run_app_menu(main, at, menu, |picked| {
         let known = crate::widgets::KNOWN.len() as u32;
         let changed = match picked {
             CMD_TOP_REMOVE => on.is_some_and(|i| {
@@ -903,7 +903,7 @@ fn top_menu(on: Option<usize>, at: POINT) {
                         .is_ok()
                 })
             }
-            _ => return false, // not ours: the Kiradock menu's
+            _ => return false, // not ours: the app menu's
         };
         if changed {
             let items = BAR_WIDGETS.with(|b| b.try_borrow().map(|b| b.items()).unwrap_or_default());
@@ -1185,7 +1185,7 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                 }
                 LRESULT(0)
             }
-            // Right-click on the bar: Add widget / Remove (8.0c), and the Kiradock menu.
+            // Right-click on the bar: Add widget / Remove (8.0c), and the app menu.
             WM_RBUTTONUP => {
                 preview::hide();
                 crate::ui::switcher::close();

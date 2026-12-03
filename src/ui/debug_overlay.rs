@@ -40,7 +40,7 @@ thread_local! {
 pub fn create() -> Result<()> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class_name = w!("KiradockDebugOverlay");
+        let class_name = wide!(crate::brand::ID, "DebugOverlay");
         let wc = WNDCLASSW {
             hInstance: instance.into(),
             lpszClassName: class_name,
@@ -58,7 +58,7 @@ pub fn create() -> Result<()> {
                 | WS_EX_LAYERED
                 | WS_EX_TRANSPARENT,
             class_name,
-            w!("Kiradock debug overlay"),
+            wide!(crate::brand::NAME, " debug overlay"),
             WS_POPUP,
             0,
             0,
@@ -155,7 +155,8 @@ fn paint(dc: &ID2D1DeviceContext, text: &IDWriteTextFormat, tracker: &Tracker) -
 
         let mut y = PAD;
         let header = format!(
-            "Kiradock tracker: {} window{}    \u{25B6} = focused",
+            "{} tracker: {} window{}    \u{25B6} = focused",
+            crate::brand::NAME,
             tracker.windows.len(),
             if tracker.windows.len() == 1 { "" } else { "s" }
         );

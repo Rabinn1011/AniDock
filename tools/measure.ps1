@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-  Measures Kiradock's idle RAM and CPU against the budgets in docs/PROJECT_SCOPE.md §4.
+  Measures AniDock's idle RAM and CPU against the budgets in docs/PROJECT_SCOPE.md §4.
 
 .EXAMPLE
   cargo build --release; .\tools\measure.ps1
-  .\tools\measure.ps1 -Exe .\target\debug\kiradock.exe -Seconds 30
+  .\tools\measure.ps1 -Exe .\target\debug\anidock.exe -Seconds 30
 #>
 param(
-    [string]$Exe = "$PSScriptRoot\..\target\release\kiradock.exe",
+    [string]$Exe = "$PSScriptRoot\..\target\release\anidock.exe",
     [int]$Settle = 6,    # seconds after launch before measuring (lets the taskbar finish animating into auto-hide)
     [int]$Seconds = 10   # idle-CPU sampling window
 )
@@ -35,8 +35,8 @@ try {
     # "Private working set" = the "Memory" column in Task Manager. This is the budgeted number.
     $perf = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess = $($p.Id)"
     $privateWsMB = $perf.WorkingSetPrivate / 1MB
-    # The crash watchdog is a child kiradock.exe; it counts toward our total footprint.
-    $dog = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id) AND Name = 'kiradock.exe'"
+    # The crash watchdog is a child anidock.exe; it counts toward our total footprint.
+    $dog = Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id) AND Name = 'anidock.exe'"
     $dogMB = if ($dog) {
         (Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess = $($dog.ProcessId)").WorkingSetPrivate / 1MB
     } else { $null }
@@ -61,6 +61,6 @@ finally {
         $null = $p.CloseMainWindow()
         if (-not $p.WaitForExit(5000)) { $p.Kill() }
     }
-    # A force-kill skips Kiradock's taskbar restore; its saved-setting file is then left behind.
-    if (Test-Path "$env:LOCALAPPDATA\Kiradock\taskbar-state.txt") { & $Exe --restore-taskbar }
+    # A force-kill skips AniDock's taskbar restore; its saved-setting file is then left behind.
+    if (Test-Path "$env:LOCALAPPDATA\AniDock\taskbar-state.txt") { & $Exe --restore-taskbar }
 }

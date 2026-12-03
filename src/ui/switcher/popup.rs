@@ -7,7 +7,7 @@ impl Popup {
     pub(super) fn new() -> Result<Self> {
         unsafe {
             let instance = GetModuleHandleW(None)?;
-            let class_name = w!("KiradockSwitcher");
+            let class_name = wide!(crate::brand::ID, "Switcher");
             let wc = WNDCLASSW {
                 hInstance: instance.into(),
                 lpszClassName: class_name,
@@ -21,7 +21,7 @@ impl Popup {
             let hwnd = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
                 class_name,
-                w!("Kiradock switcher"),
+                wide!(crate::brand::NAME, " switcher"),
                 WS_POPUP,
                 0,
                 0,

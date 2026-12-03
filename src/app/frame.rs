@@ -325,7 +325,7 @@ pub(super) fn update_region(dock: &Dock, island: Option<D2D_RECT_F>) {
         // `false` = don't repaint: DirectComposition draws us, not WM_PAINT.
         SetWindowRgn(hwnd, Some(region), false);
     }
-    if cfg!(debug_assertions) && std::env::var_os("KIRADOCK_LOG_REGION").is_some() {
+    if cfg!(debug_assertions) && std::env::var_os(crate::brand::env("LOG_REGION")).is_some() {
         eprintln!("region: {rects:?} in {:?}", started.elapsed());
     }
 }

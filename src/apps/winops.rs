@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterWindowMessageW, SC_CLOSE, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL,
     SetForegroundWindow, ShowWindowAsync, SwitchToThisWindow, WM_SYSCOMMAND,
 };
-use windows::core::{HSTRING, PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR};
 
 use crate::apps::tracker::is_app_window;
 
@@ -153,7 +153,7 @@ pub fn press_keys(keys: &[VIRTUAL_KEY]) {
         // hand the focus to the desktop (the shell, a normal app — like clicking the real
         // taskbar takes it). Apps ignore a registered message they don't know.
         let fg = GetForegroundWindow();
-        let probe = RegisterWindowMessageW(w!("Kiradock.InputProbe"));
+        let probe = RegisterWindowMessageW(wide!(crate::brand::ID, ".InputProbe"));
         if !fg.is_invalid() && PostMessageW(Some(fg), probe, WPARAM(0), LPARAM(0)).is_err() {
             let _ = SetForegroundWindow(GetShellWindow());
         }

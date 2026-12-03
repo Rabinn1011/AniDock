@@ -19,7 +19,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_D, VK_LWIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Result, w};
+use windows::core::Result;
 
 use crate::apps::winops;
 
@@ -44,7 +44,7 @@ thread_local! {
 pub fn create(bar: HWND) -> Result<()> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class_name = w!("KiradockCorner");
+        let class_name = wide!(crate::brand::ID, "Corner");
         let wc = WNDCLASSW {
             hInstance: instance.into(),
             lpszClassName: class_name,
@@ -60,7 +60,7 @@ pub fn create(bar: HWND) -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class_name,
-            w!("Kiradock show desktop"),
+            wide!(crate::brand::NAME, " show desktop"),
             WS_POPUP,
             0,
             0,
@@ -153,7 +153,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 LRESULT(0)
             }
             // Asked to close (e.g. .NET's CloseMainWindow picking us): that means "quit
-            // Kiradock", so the taskbar gets restored — pass it to the bar.
+            // the dock", so the taskbar gets restored — pass it to the bar.
             WM_CLOSE => {
                 if let Some(bar) = BAR.get() {
                     let _ = PostMessageW(Some(bar), WM_CLOSE, WPARAM(0), LPARAM(0));

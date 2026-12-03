@@ -1,4 +1,4 @@
-//! Reading and changing `%APPDATA%\Kiradock\config.toml` from the settings window.
+//! Reading and changing `%APPDATA%\<app>\config.toml` from the settings window.
 //!
 //! The dock owns the file's format (see the dock's `src/config`). This side only touches the
 //! keys a page lets you change, through `toml_edit`, which keeps everything else exactly as
@@ -11,11 +11,11 @@ use std::path::PathBuf;
 
 use toml_edit::{DocumentMut, value};
 
-/// `%APPDATA%\Kiradock\config.toml` (the same place the dock reads).
+/// `%APPDATA%\<app>\config.toml` (the same place the dock reads).
 pub fn path() -> Option<PathBuf> {
     Some(
         PathBuf::from(std::env::var_os("APPDATA")?)
-            .join("Kiradock")
+            .join(crate::brand::ID)
             .join("config.toml"),
     )
 }

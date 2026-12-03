@@ -534,9 +534,9 @@ pub fn start_device() -> Option<PendingDevice> {
 }
 
 /// The GPU device. Falls back to WARP (Microsoft's CPU renderer) if there's no usable GPU.
-/// Set KIRADOCK_FORCE_WARP=1 to test the fallback.
+/// Set <ENV>_FORCE_WARP=1 to test the fallback.
 unsafe fn gpu_device() -> Result<ID3D11Device> {
-    if std::env::var_os("KIRADOCK_FORCE_WARP").is_some() {
+    if std::env::var_os(crate::brand::env("FORCE_WARP")).is_some() {
         return create_d3d_device(None, D3D_DRIVER_TYPE_WARP);
     }
     // On laptops with two GPUs, use the power-saving (integrated) one: a dock must never wake

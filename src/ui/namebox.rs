@@ -97,7 +97,7 @@ unsafe fn run(
 ) -> Result<Option<String>> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class = w!("KiradockNameBox");
+        let class = wide!(crate::brand::ID, "NameBox");
         let wc = WNDCLASSW {
             hInstance: instance.into(),
             lpszClassName: class,
@@ -126,7 +126,7 @@ unsafe fn run(
         let popup = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             class,
-            w!("Kiradock name"),
+            wide!(crate::brand::NAME, " name"),
             WS_POPUP,
             x,
             y,
