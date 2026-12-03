@@ -239,7 +239,7 @@ Repo stays **private** until this milestone is done.
 - ✅ 8.2 Scale and resolution changes on the main monitor (v1 = main monitor only; a second monitor or the main one
   changing can't be tested here — no second screen)
 - ✗ 8.3 Top-edge position — dropped (user, 2026-12-02: the top bar covers the top edge; the dock stays at the bottom)
-- ☐ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
+- ◐ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
 - ☐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar
 - ☐ 8.6 Final budget audit + README with screenshots
 - ☐ 8.7 Redraw only what changed (user, 5.3): dirty-rect presents, so a widget's once-a-second graph
@@ -1292,3 +1292,14 @@ Repo stays **private** until this milestone is done.
   apps dragged to a spot remember their section by number, so moving a section to the front in Settings pulled them
   into it. Now a config change matches spots to sections by name (`follow_sections`; renamed / deleted = forgotten,
   the app goes back to the running section); a test reproduces the bug. Idle 21.4 MB. User: "works".
+- 2026-12-03 — 8.4 part 1 (user away; debug dock on a config copy, real keys). Virtual desktops: dock and top bar
+  stay on every desktop, each shows only that desktop's windows (Windows' default), Calculator opened on desktop 2
+  left / came back with the switches, no open / close effects for windows changing desktops, closing desktop 2
+  fine. **Found:** every Store app closed without its smoke puff — Windows cloaks a closing Store app's frame
+  ("by the shell", the same value as another desktop) ~20 ms before hiding it, so it looked parked. Now a cloaked
+  window still on the current desktop (`IVirtualDesktopManager`, documented COM) isn't parked: Calculator and
+  Settings puff, desktop switches still don't. Store apps' icons and names (Calculator, Settings) right. Task View
+  vs Alt+Tab: same class, only the English title tells them apart; size does only while something reserves the
+  screen (Task View = whole monitor, Alt+Tab = work area) — left as is: on other languages the Task View look
+  just doesn't apply (cosmetic). Not done yet: Explorer restart (waits for the user's OK), admin windows (needs the
+  user: test input can't reach an elevated window, so it couldn't be closed; minimizing them is 8.8).
