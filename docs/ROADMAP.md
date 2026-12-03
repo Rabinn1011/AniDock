@@ -1303,3 +1303,7 @@ Repo stays **private** until this milestone is done.
   screen (Task View = whole monitor, Alt+Tab = work area) — left as is: on other languages the Task View look
   just doesn't apply (cosmetic). Not done yet: Explorer restart (waits for the user's OK), admin windows (needs the
   user: test input can't reach an elevated window, so it couldn't be closed; minimizing them is 8.8).
+- 2026-12-03 — 8.4 part 2, Explorer restart (user OK'd; no File Explorer windows open): Explorer killed, Windows
+  restarted the shell (new PID). After 10 s: Windows' taskbar hidden again, the work area still keeps the top bar's
+  strip, dock / top bar / corner up, watchdog alive, the bottom-edge reveal works, the dock still over maximized VS
+  Code (Keep dock up). Not checked: our own tray icon (it lives in the hidden taskbar's tray).
