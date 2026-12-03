@@ -5,6 +5,8 @@
 mod brand;
 #[path = "../tools/exe_icon.rs"]
 mod exe_icon;
+// Shared with the dock; the build uses only part of it.
+#[allow(dead_code)]
 #[path = "../src/ui/logo.rs"]
 mod logo;
 

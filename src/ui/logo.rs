@@ -2,10 +2,11 @@
 //! middle icon grown into a bubble — what the dock does. It replaced a four-point sparkle that
 //! read as a generic "AI assistant" glyph.
 //!
-//! The shape is described once here, as plain data: a few circles and one pill, layered. Two
-//! painters read it: the Start button (ui/dock/paint.rs, Direct2D shapes, made once) and the
-//! tray icon (shell/trayicon.rs, `pixels` below: no Direct2D there). A `Hole` really cuts
-//! through what's under it, so the bar or the tray behind shows in the gaps.
+//! The shape is described once here, as plain data: a few circles and one pill, layered. Three
+//! painters read it: the Start button (ui/dock/paint.rs, Direct2D shapes, made once), the tray
+//! icon (shell/trayicon.rs, `pixels` below: no Direct2D there) and, at build time, the exe's
+//! icon (tools/exe_icon.rs). A `Hole` really cuts through what's under it, so what's behind
+//! (the tray, the icon's plate) shows in the gaps.
 
 /// How a layer is painted.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -112,6 +113,14 @@ pub const LAYERS: [(Shape, Paint); 6] = [
 
 /// The highlight's colour (0xRRGGBB): white whatever the theme, it sits on the accent.
 pub const HIGHLIGHT: u32 = 0xFFFFFF;
+
+/// The app icon's mark colour (the default theme's accent): the exe's icon (tools/exe_icon.rs,
+/// on its navy plate), the Start button (user, 8.5: same colour, Start keeps its size and has
+/// no plate) and the tray icon on a dark taskbar.
+pub const MARK: u32 = 0x8AB4FF;
+/// The mark on a light background (the light one would fade into it): the Start button over a
+/// light backdrop or in a light theme, the tray icon on a light taskbar.
+pub const MARK_LIGHT: u32 = 0x2F55B8;
 
 /// The logo as `size`×`size` pixels, top row first, each 0xAARRGGBB (how Windows stores 32-bit
 /// images in memory), the logo filling `fill` of the width. Edges are smoothed by testing 4×4

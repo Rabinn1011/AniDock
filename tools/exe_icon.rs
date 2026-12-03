@@ -13,23 +13,11 @@
 
 use std::path::{Path, PathBuf};
 
-/// The icon's look (user's pick from the design canvas, 8.5).
-struct Look {
-    /// The mark's colour (0xRRGGBB).
-    mark: u32,
-    /// How much of the icon's width the mark fills.
-    fill: f32,
-    /// A rounded square behind the mark: colour and corner radius (share of the width).
-    plate: Option<(u32, f32)>,
-}
-
-/// "Navy plate" (user's pick of three: bare mark, navy plate, blue plate): the dock's accent on
-/// a deep navy rounded square — reads on light and dark, the white highlight stays.
-const LOOK: Look = Look {
-    mark: 0x8AB4FF,
-    fill: 0.72,
-    plate: Some((0x1C2541, 0.22)),
-};
+/// "Navy plate" (8.5, user's pick of three: bare mark, navy plate, blue plate): the mark on a
+/// rounded navy square, filling this much of its width. Corner radius: a share of the width.
+const PLATE: u32 = 0x1C2541;
+const PLATE_RADIUS: f32 = 0.22;
+const MARK_FILL: f32 = 0.72;
 
 /// The sizes Windows asks for: title bars and lists 16–24 (at 100–150%), Explorer and
 /// Alt+Tab 32–64, Explorer's large views and the Start menu 256.
@@ -119,13 +107,11 @@ fn pad4(v: &mut Vec<u8>) {
 }
 
 /// The icon at `size`×`size`: 0xAARRGGBB, top row first, plain (not premultiplied) colour.
+/// The mark in `logo::MARK` (the Start button's colour too) on a navy plate.
 fn icon_pixels(size: usize) -> Vec<u32> {
-    let mark = crate::logo::pixels(size, LOOK.mark, LOOK.fill);
-    let Some((colour, radius)) = LOOK.plate else {
-        return mark;
-    };
+    let mark = crate::logo::pixels(size, crate::logo::MARK, MARK_FILL);
     // The mark over the plate (its holes show the plate).
-    plate(size, colour, radius)
+    plate(size, PLATE, PLATE_RADIUS)
         .into_iter()
         .zip(mark)
         .map(|(under, over)| over_pixel(over, under))

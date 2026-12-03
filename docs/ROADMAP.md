@@ -1348,3 +1348,8 @@ Repo stays **private** until this milestone is done.
   "AniDock" / "AniDock Settings". Settings sets its title bar / Alt+Tab icons per DPI (WM_SETICON, again on
   WM_DPICHANGED). Checked by extracting the icon from the built exe at every size. +46 KB per exe; idle 20.0 +
   1.4 MB. 240 tests.
+- 2026-12-03 — Start button colour follows the new app icon (user). A navy plate on Start too was tried and made the
+  mark too small (user: no plate, keep the size, change only the colour). Now the mark is the icon's `#8AB4FF`, or
+  the deep blue `#2F55B8` while the dock's ink is dark (light backdrop or light theme) — no longer the theme's
+  accent. Both blues live in `ui/logo.rs` (`MARK`, `MARK_LIGHT`), shared with the tray icon and the exe icon.
+  User: works.

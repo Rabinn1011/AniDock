@@ -34,11 +34,11 @@ const ID: u32 = 1;
 /// Enter / Space on the icon (keyboard "click"). `NIN_SELECT | 1`, not in the windows crate.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
-/// The logo's colour: the default theme's accent on the dark flyout, a deep blue on the light
-/// one (the light accent would fade into it). The tray icon is the app's logo, so it doesn't
-/// follow the theme (6.1).
-const ACCENT: u32 = 0x8AB4FF;
-const ACCENT_LIGHT: u32 = 0x2F55B8;
+/// The logo's colour: the app icon's on the dark flyout, its deep blue on the light one (the
+/// light one would fade into it). The tray icon is the app's logo, so it doesn't follow the
+/// theme (6.1).
+const ACCENT: u32 = crate::ui::logo::MARK;
+const ACCENT_LIGHT: u32 = crate::ui::logo::MARK_LIGHT;
 /// How much of the icon's width the logo fills (it's wider than tall: use the width).
 const FILL: f32 = 0.98;
 

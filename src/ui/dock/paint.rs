@@ -49,7 +49,7 @@ impl Dock {
             // stay crisp and the dust reads as kicked up behind them.
             self.puffs.paint_gpu(dc, &brush);
 
-            // The Start button (3.1): the app's logo (ui/logo.rs) in the accent colour.
+            // The Start button (3.1): the app's logo (ui/logo.rs) in the app icon's colour.
             let s = self.start;
             let hover = self.start_hover.value();
             if hover > 0.0 && highlight {
@@ -664,8 +664,10 @@ pub(super) fn logo_parts(dc: &ID2D1DeviceContext) -> Result<Vec<(ID2D1Geometry, 
 /// small next to the square app icons).
 const LOGO_FILL: f32 = 1.0;
 
-/// Draw the logo centred in `rect`: the accent like a focused app's pill (it follows the theme
-/// and the light-backdrop colours), the highlight white.
+/// Draw the logo centred in `rect` in the app icon's colour (`logo::MARK`, whatever the theme),
+/// or its deep blue (`MARK_LIGHT`) while the dock's content is dark — over a light backdrop or
+/// in a light theme, where the light blue would fade (user, 8.5). The highlight white. No
+/// plate: on the plate the mark came out too small (user: only match the exe icon's colour).
 pub(super) fn draw_logo(
     dc: &ID2D1DeviceContext,
     brush: &ID2D1SolidColorBrush,
@@ -679,6 +681,17 @@ pub(super) fn draw_logo(
         (rect.top + rect.bottom) / 2.0,
     );
     let white = crate::render::rgba(logo::HIGHLIGHT, 0.95);
+    let ink = theme::rgb(theme::Role::Ink);
+    let channel = |shift: u32| ((ink >> shift) & 0xFF) as f32 / 255.0;
+    let light_behind = crate::render::ink::luminance([channel(16), channel(8), channel(0)]) < 0.5;
+    let mark = crate::render::rgba(
+        if light_behind {
+            logo::MARK_LIGHT
+        } else {
+            logo::MARK
+        },
+        1.0,
+    );
     unsafe {
         dc.SetTransform(&Matrix3x2 {
             M11: k,
@@ -691,7 +704,7 @@ pub(super) fn draw_logo(
         for (part, paint) in parts {
             match paint {
                 logo::Paint::Highlight => brush.SetColor(&white),
-                _ => brush.SetColor(&ink(PILL_FOCUSED.0, PILL_FOCUSED.1)),
+                _ => brush.SetColor(&mark),
             }
             dc.FillGeometry(part, brush, None);
         }
