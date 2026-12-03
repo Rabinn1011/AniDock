@@ -868,8 +868,9 @@ fn top_widget(x: f32, y: f32) -> Option<(usize, f32)> {
 }
 
 /// Right-click on the bar: "Remove from top bar" (on widget `on`), "Add widget to top bar ▸",
-/// then the app menu. Changes are saved to the config (whose reload then finds them the
-/// same: no second change).
+/// "Task Manager", then the app menu. Changes are saved to the config (whose reload then
+/// finds them the same: no second change). The menu opens downwards from the strip's bottom
+/// edge under the mouse (`at` = its x), never over the strip.
 fn top_menu(on: Option<usize>, at: POINT) {
     let menu = app_menu_with(|m| {
         if on.is_some() {
@@ -883,13 +884,22 @@ fn top_menu(on: Option<usize>, at: POINT) {
         }
         m.submenu("Add widget to top bar", add);
         m.separator();
+        task_manager_entry(m);
         Ok(())
     });
     let Ok(menu) = menu else {
         return;
     };
+    let strip = TOP.with(|t| t.borrow().as_ref()?.placed.map(|(strip, _)| strip));
+    let at = match strip {
+        Some(strip) => POINT {
+            x: at.x,
+            y: strip.bottom,
+        },
+        None => at,
+    };
     let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
-    run_app_menu(main, at, menu, |picked| {
+    run_app_menu(main, at, strip, menu, |picked| {
         let known = crate::widgets::KNOWN.len() as u32;
         let changed = match picked {
             CMD_TOP_REMOVE => on.is_some_and(|i| {

@@ -327,6 +327,8 @@ pub struct MenuFacts {
     pub app_id: String,
     /// An app (launch / pin / close items); false for widgets and folders.
     pub app: bool,
+    /// A widget ("Remove widget").
+    pub widget: bool,
     /// Its section's name, and whether that's collapsed ("Collapse Dev" / "Expand Dev").
     pub section: String,
     pub collapsed: bool,

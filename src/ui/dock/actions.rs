@@ -155,6 +155,7 @@ impl Dock {
         Some(MenuFacts {
             app_id: g.app_id.clone(),
             app: g.widget.is_none() && g.folder.is_none(),
+            widget: g.widget.is_some(),
             section: section.map_or_else(String::new, |s| s.name.clone()),
             collapsed: self.is_folded(g.section),
             can_expand: !self.auto_folded.contains(&g.section) || self.can_open(g.section),

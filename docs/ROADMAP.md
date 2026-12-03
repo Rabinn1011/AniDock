@@ -251,6 +251,11 @@ Repo stays **private** until this milestone is done.
   Today the click only moves the focus to the next window, which covers it (nothing visible when it's the
   only window). Fix: a tiny helper exe with `uiAccess="true"` in its manifest (must be signed and live in
   Program Files, so it ships with the installer, 8.5); the dock asks it to minimize. Keep it idle-free.
+- ☐ 8.9 Tips & tricks page (user, 2026-12-03): a list of the useful features nobody finds by themselves
+  (drag a widget or pin off the dock to remove it, Shift+click = new window, wheel on volume / brightness,
+  click the app name for the switcher, ...). Where it lives (Settings page, README, both) to decide.
+- ☐ 8.10 Start right-click (Win+X) menu covers the dock's icons (user, 2026-12-03). Tried in the 3.1
+  follow-up (a XAML popup that places itself; user then: leave it). **Brainstorm first, no code yet.**
 - Budget check: —
 
 ## After v1.0 — nice to have
@@ -1328,3 +1333,10 @@ Repo stays **private** until this milestone is done.
   rasterizes the same layers (4x4 samples per pixel). Accent on dark, deep blue on a light tray; highlight white.
   Sparkle code removed. User tuned by feel: "a bit more height, a tiny bit more width" → thicker bar and bigger
   bubble (+20% tall), fills the Start button's width (was 92%). Idle 20.5 MB. User: "looks perfect now".
+- 2026-12-03 — Three user fixes before 8.5. (1) The top bar's right-click menu opened with its first row under the
+  bar: every menu was bottom-aligned at the click (right for the dock), so in the bar Windows pushed it up to the
+  screen's top edge. The bar's menu now opens downwards from the strip's bottom (`Menu::show_below`, TPMPARAMS
+  keeps it off the strip). (2) "Remove widget" on a dock widget's menu (dragging it off was the only way) — shrinks
+  away like a drag-off; tips page for such features = new 8.9. (3) "Task Manager" (as on Windows' taskbar) in the
+  dock's menus (icon / widget, empty ends) and the top bar's; not the tray menu. Win+X menu over the dock icons =
+  new 8.10, brainstorm first. Idle 20.3 + 1.4 MB, ~0% CPU. 240 tests. User: all three work.

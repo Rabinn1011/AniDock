@@ -13,6 +13,12 @@ pub(super) const CMD_CLOSE: u32 = 4;
 pub(super) const CMD_GRAPH: u32 = 11;
 /// + i = drive i of `widgets::disk::available_drives()` on a disk widget (5.5).
 pub(super) const CMD_DRIVE: u32 = 500;
+/// "Remove widget" on a widget (user, after 8.4: dragging it off the dock was the only way,
+/// and nothing tells you that).
+pub(super) const CMD_REMOVE_WIDGET: u32 = 13;
+/// "Task Manager", as on the Windows taskbar's menu (user, after 8.4): the dock's and the top
+/// bar's menus.
+pub(super) const CMD_TASK_MANAGER: u32 = 109;
 pub(super) const CMD_EXIT: u32 = 100;
 pub(super) const CMD_BOOT: u32 = 101;
 /// Theme → Open themes folder (6.1).
@@ -160,6 +166,9 @@ fn theme_label(name: &str) -> String {
 pub(super) fn app_command(picked: Option<u32>) {
     match picked {
         Some(CMD_SETTINGS) => open_settings(""),
+        // Through the shell: Task Manager runs as administrator, which a plain process start
+        // can't do (the shell asks Windows to elevate it, without a prompt for an admin).
+        Some(CMD_TASK_MANAGER) => winops::launch("taskmgr.exe", ""),
         Some(cmd) if (CMD_MODE..CMD_MODE + config::DockMode::ALL.len() as u32).contains(&cmd) => {
             let picked = config::DockMode::ALL[(cmd - CMD_MODE) as usize];
             want_mode(picked);
@@ -307,6 +316,10 @@ pub(super) fn icon_menu(
         }
         m.separator();
     }
+    if facts.widget {
+        m.item(CMD_REMOVE_WIDGET, "Remove widget");
+        m.separator();
+    }
     if let Some(on) = facts.graph {
         m.check_item(CMD_GRAPH, "Show graph", on);
         m.separator();
@@ -326,8 +339,16 @@ pub(super) fn icon_menu(
     }
     section_entries(&mut m, facts)?;
     m.separator();
+    task_manager_entry(&m);
     m.submenu(crate::brand::NAME, app_menu()?);
     Ok(m)
+}
+
+/// The "Task Manager" entry, then a separator (the dock's and the top bar's menus; not the
+/// tray icon's, which is only about the dock).
+pub(super) fn task_manager_entry(m: &menu::Menu) {
+    m.item(CMD_TASK_MANAGER, "Task Manager");
+    m.separator();
 }
 
 /// Right-click on the dock: show the menu, then do what was picked.
@@ -353,7 +374,11 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
         });
     let built = match &facts {
         Some(facts) => icon_menu(facts, jump.as_ref()),
-        None => app_menu(),
+        // The dock's empty ends, like the Windows taskbar's empty space: Task Manager first.
+        None => app_menu_with(|m| {
+            task_manager_entry(m);
+            Ok(())
+        }),
     };
     let Ok(menu) = built else {
         return;
@@ -461,6 +486,12 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
                     f.windows.iter().copied().for_each(winops::close);
                 }
             }
+            CMD_REMOVE_WIDGET => {
+                let sections = DOCK.with(|d| d.try_borrow_mut().ok()?.remove_widget(i));
+                if let Some(sections) = sections {
+                    config::save_sections(&sections);
+                }
+            }
             CMD_GRAPH => {
                 let sections = DOCK.with(|d| d.try_borrow_mut().ok()?.toggle_graph(i));
                 if let Some(sections) = sections {
@@ -522,14 +553,16 @@ pub(super) fn show_tray_menu(hwnd: HWND, at: POINT) {
     let Ok(menu) = app_menu() else {
         return;
     };
-    run_app_menu(hwnd, at, menu, |_| false);
+    run_app_menu(hwnd, at, None, menu, |_| false);
 }
 
 /// Show the app menu (maybe with the caller's own entries) at `at` and do what's picked:
-/// `ours` gets the pick first and says whether it was one of its entries.
+/// `ours` gets the pick first and says whether it was one of its entries. With `below`, it
+/// opens downwards and stays off that rect (the top bar's strip); else upwards.
 pub(super) fn run_app_menu(
     hwnd: HWND,
     at: POINT,
+    below: Option<RECT>,
     menu: menu::Menu,
     ours: impl FnOnce(u32) -> bool,
 ) {
@@ -537,7 +570,10 @@ pub(super) fn run_app_menu(
     let previous = unsafe { GetForegroundWindow() };
     MENU_OPEN.set(true);
     settle_for_menu(hwnd);
-    let picked = menu.show(hwnd, at);
+    let picked = match below {
+        Some(strip) => menu.show_below(hwnd, at, strip),
+        None => menu.show(hwnd, at),
+    };
     menu_closed(hwnd);
     drop(menu);
     if cfg!(debug_assertions) {
