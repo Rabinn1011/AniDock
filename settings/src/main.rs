@@ -40,7 +40,7 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegG
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, GetDpiForWindow,
-    MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
+    GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PCWSTR, Result, w};
@@ -166,8 +166,8 @@ unsafe fn create_window() -> Result<HWND> {
             hInstance: instance.into(),
             lpszClassName: CLASS,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            // The dock's own icon from its exe would be nicer; the default app icon for now.
-            hIcon: LoadIconW(None, IDI_APPLICATION)?,
+            // The app's icon, built into this exe (build.rs); `set_icons` picks the sizes.
+            hIcon: LoadIconW(Some(instance.into()), ICON)?,
             ..Default::default()
         };
         RegisterClassW(&class);
@@ -206,7 +206,41 @@ unsafe fn create_window() -> Result<HWND> {
             None,
         )?;
         style_frame(hwnd);
+        set_icons(hwnd);
         Ok(hwnd)
+    }
+}
+
+/// The app icon's resource number in this exe (build.rs writes it).
+const ICON: PCWSTR = PCWSTR(1 as _);
+
+/// The title bar's and Alt+Tab's icons at the window's scale, each drawn for its size (the
+/// class icon alone gets shrunk, blurry). Again when the window moves to another scale.
+fn set_icons(hwnd: HWND) {
+    unsafe {
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
+        for (which, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+            let side = GetSystemMetricsForDpi(metric, dpi);
+            let Ok(icon) = LoadImageW(
+                Some(instance.into()),
+                ICON,
+                IMAGE_ICON,
+                side,
+                side,
+                LR_SHARED,
+            ) else {
+                continue;
+            };
+            let _ = SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(which as usize)),
+                Some(LPARAM(icon.0 as isize)),
+            );
+        }
     }
 }
 
@@ -507,6 +541,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // Dragged to a monitor with another scale: take the size Windows suggests.
             WM_DPICHANGED => {
+                set_icons(hwnd);
                 let r = &*(lparam.0 as *const RECT);
                 let _ = SetWindowPos(
                     hwnd,

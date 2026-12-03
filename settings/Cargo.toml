@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 description = "AniDock's settings window: runs only while it's open"
 
+# Build time only (build.rs): compresses the exe icon's 256 px image (PNG). Not in the program.
+[build-dependencies]
+miniz_oxide = "0.8"
+
 [dependencies]
 # Format-preserving TOML: change one key in config.toml and leave everything else (the
 # sections, the header comments) exactly as it was.

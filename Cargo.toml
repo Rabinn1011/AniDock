@@ -89,6 +89,10 @@ windows = { version = "0.62.2", features = [
     "Win32_Media_MediaFoundation",
 ] }
 
+# Build time only (build.rs): compresses the exe icon's 256 px image (PNG). Not in the program.
+[build-dependencies]
+miniz_oxide = "0.8"
+
 # Release builds: smallest + fastest binary. Lightweight is the project's top priority.
 [profile.release]
 lto = true          # optimize across all crates as one unit

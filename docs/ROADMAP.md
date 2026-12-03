@@ -240,7 +240,7 @@ Repo stays **private** until this milestone is done.
   changing can't be tested here — no second screen)
 - ✗ 8.3 Top-edge position — dropped (user, 2026-12-02: the top bar covers the top edge; the dock stays at the bottom)
 - ✅ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
-- ☐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar
+- ◐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar (✅ exe icon + version info)
 - ☐ 8.6 Final budget audit + README with screenshots
 - ☐ 8.7 Redraw only what changed (user, 5.3): dirty-rect presents, so a widget's once-a-second graph
   doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off). 6.0a measured: what's
@@ -1340,3 +1340,11 @@ Repo stays **private** until this milestone is done.
   away like a drag-off; tips page for such features = new 8.9. (3) "Task Manager" (as on Windows' taskbar) in the
   dock's menus (icon / widget, empty ends) and the top bar's; not the tray menu. Win+X menu over the dock icons =
   new 8.10, brainstorm first. Idle 20.3 + 1.4 MB, ~0% CPU. 240 tests. User: all three work.
+- 2026-12-03 — 8.5 part 1, the exe icon (Explorer, Task Manager and the Settings title bar showed Windows' default).
+  Three looks on a design canvas (bare mark / navy plate / blue plate); user: "navy plate is perfect" — the accent
+  mark with its highlight on a #1C2541 rounded square. `tools/exe_icon.rs`, shared by both `build.rs`: draws it from
+  `ui/logo.rs` at 16–256 px (bitmaps, 256 as PNG via the build-only dep miniz_oxide) and writes a `.res` (icons +
+  version info) by hand that the MSVC linker takes as is — no resource compiler. Task Manager now names them
+  "AniDock" / "AniDock Settings". Settings sets its title bar / Alt+Tab icons per DPI (WM_SETICON, again on
+  WM_DPICHANGED). Checked by extracting the icon from the built exe at every size. +46 KB per exe; idle 20.0 +
+  1.4 MB. 240 tests.

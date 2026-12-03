@@ -29,7 +29,7 @@ fn windows_are_listed_under_apps_with_several() {
 fn too_tall_drops_the_window_rows_then_apps() {
     let counts = [3, 3, 3];
     let full = height(&rows(&counts, true));
-    assert_eq!(fit(&counts, full).1, true);
+    assert!(fit(&counts, full).1);
     // A bit less room: one row per app.
     let (r, listed) = fit(&counts, full - 1.0);
     assert!(!listed);
