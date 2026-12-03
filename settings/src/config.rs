@@ -57,6 +57,8 @@ pub struct Dock {
     pub hover_trail: bool,
     /// "reserve", "dodge" or "auto-hide" (7.1b).
     pub mode: String,
+    /// "Keep dock up": Dodge / Auto-hide never slide the dock away (user, after 8.2).
+    pub keep_up: bool,
     /// The dock's size in Dodge / Auto-hide (7.1b) and in Reserve space (7.2), × 100%.
     pub overlay_size: f64,
     pub reserve_size: f64,
@@ -96,6 +98,7 @@ impl Dock {
                 .filter(|m| MODES.contains(m))
                 .unwrap_or("reserve")
                 .to_owned(),
+            keep_up: get("keep_up").and_then(|v| v.as_bool()).unwrap_or(false),
             overlay_size: get("overlay_size").and_then(number).unwrap_or(1.25),
             reserve_size: get("reserve_size").and_then(number).unwrap_or(1.0),
             taskbar: get("taskbar")
@@ -147,7 +150,7 @@ pub fn set(key: &str, text: &str) -> Result<(), String> {
             let x: f64 = text.parse().map_err(|_| format!("Not a number: {text}"))?;
             Some(value((x.clamp(1.0, 1.5) * 100.0).round() / 100.0))
         }
-        "hover_trail" | "top_bar" | "top_bar_trail" | "top_bar_effects" => {
+        "hover_trail" | "keep_up" | "top_bar" | "top_bar_trail" | "top_bar_effects" => {
             Some(value(text == "true"))
         }
         "top_bar_clock" if CLOCK.contains(&text) => Some(value(text)),

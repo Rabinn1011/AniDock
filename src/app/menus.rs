@@ -26,6 +26,8 @@ pub(super) const CMD_TOP_BAR: u32 = 104;
 pub(super) const CMD_TOP_TRAIL: u32 = 105;
 pub(super) const CMD_TOP_FX: u32 = 106;
 pub(super) const CMD_TOP_CLOCK: u32 = 107;
+/// Dock mode → Keep dock up (user, after 8.2).
+pub(super) const CMD_KEEP_UP: u32 = 108;
 /// Appearance → Top bar → Same as the dock (+ 0), or look i of `Look::ALL` (+ 1 + i).
 pub(super) const CMD_TOP_LOOK: u32 = 110;
 /// Theme → theme number i of `theme::names()` (6.1).
@@ -122,6 +124,9 @@ pub(super) fn kiradock_menu_with(
     for (i, each) in config::DockMode::ALL.into_iter().enumerate() {
         modes.check_item(CMD_MODE + i as u32, each.label(), each == mode());
     }
+    modes.separator();
+    // Counts in Dodge windows / Auto-hide only; kept as is while reserving.
+    modes.check_item(CMD_KEEP_UP, "Keep dock up", keep_up_wanted());
     m.submenu("Dock mode", modes);
     // Top bar (8.0a): on / off, and its own effect switches.
     let top = menu::Menu::new()?;
@@ -159,6 +164,11 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
             let picked = config::DockMode::ALL[(cmd - CMD_MODE) as usize];
             want_mode(picked);
             config::save_mode(picked);
+        }
+        Some(CMD_KEEP_UP) => {
+            let on = !keep_up_wanted();
+            want_keep_up(on);
+            config::save_keep_up(on);
         }
         Some(CMD_TOP_BAR) => {
             let on = !top_bar_wanted();

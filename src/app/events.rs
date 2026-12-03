@@ -127,9 +127,10 @@ pub(super) fn is_taskbar(hwnd: HWND) -> bool {
 /// event of its own, only "window moved", and that event fires for every mouse movement too
 /// (the cursor counts as a moving object). Without such a look we don't need to know.
 pub(super) fn watch_locations() {
-    // Dodge windows (7.1b) needs to know when a window moves over the dock, too.
+    // Dodge windows (7.1b) needs to know when a window moves over the dock, too — unless
+    // "Keep dock up" holds it up anyway.
     let wanted = look::overrides().get(look::State::Maximized).is_some()
-        || mode() == config::DockMode::Dodge;
+        || (mode() == config::DockMode::Dodge && !stays_up());
     let hook = LOCATION_HOOK.get();
     if wanted == hook.is_some() {
         return;

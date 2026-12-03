@@ -16,6 +16,9 @@
 //!   The top bar does the same (user, after 8.2): resting on it brings the dock up too.
 //! - `AWAY_TIMER`, while it's up over windows: the mouse has left it for `AWAY_ROUNDS` checks
 //!   (≈ 1.5 s) → away.
+//! - "Keep dock up" (user, after 8.2): in either floating mode the dock never goes away; it
+//!   floats over maximized windows with the "Maximized window" look. Only a fullscreen app
+//!   still hides it (`check_fullscreen`, as in every mode).
 //! - 7.1c: an app starting to flash for attention peeks the away dock for ≈ 3 s (`peek`), and
 //!   Win+Shift+D shows / hides it (`hotkey`). (Polling a few times a second only while the mouse is somewhere near the dock in these
 //!   modes, instead of chasing WM_MOUSELEAVE across the dock, its previews and its menus.)
@@ -31,6 +34,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 
 thread_local! {
     static MODE: Cell<DockMode> = const { Cell::new(DockMode::Reserve) };
+    /// The "Keep dock up" setting (config `keep_up`); counts only in the floating modes.
+    static KEEP_UP: Cell<bool> = const { Cell::new(false) };
     /// The dock's size in the floating modes (config `overlay_size`) and in Reserve space
     /// (`reserve_size`, 7.2).
     static OVERLAY_SIZE: Cell<f32> = const { Cell::new(1.25) };
@@ -111,6 +116,23 @@ pub(super) fn want_taskbar(setting: config::TaskbarSetting) {
     if TASKBAR_MODE.replace(mode) != mode {
         post_mode_msg();
     }
+}
+
+/// "Keep dock up" from the config or the menu. Applied like a mode change.
+pub(super) fn want_keep_up(on: bool) {
+    if KEEP_UP.replace(on) != on {
+        post_mode_msg();
+    }
+}
+
+/// The "Keep dock up" setting (for the menu's checkmark), whatever the mode.
+pub(super) fn keep_up_wanted() -> bool {
+    KEEP_UP.get()
+}
+
+/// Does the dock stay up no matter what covers it ("Keep dock up" in a floating mode)?
+pub(super) fn stays_up() -> bool {
+    KEEP_UP.get() && !reserving()
 }
 
 /// Before the taskbar is taken over, `take_over_taskbar` uses the new values anyway.
@@ -220,6 +242,7 @@ pub(super) fn mode_changed(hwnd: HWND) {
 pub(super) fn reconsider(hwnd: HWND) {
     let away = match mode() {
         DockMode::Reserve => false,
+        _ if stays_up() => false,
         DockMode::AutoHide => !keep_up(hwnd),
         DockMode::Dodge => match covered(hwnd) {
             Some(covered) => covered && !keep_up(hwnd),
@@ -241,7 +264,7 @@ pub(super) fn reconsider(hwnd: HWND) {
         go_away(hwnd);
     } else if AWAY.get() {
         come_back(hwnd);
-    } else if mode() != DockMode::Reserve && !WATCHING.get() && keep_up(hwnd) {
+    } else if mode() != DockMode::Reserve && !stays_up() && !WATCHING.get() && keep_up(hwnd) {
         // Up with the mouse on it: mind the mouse leaving. (Up because nothing covers it, the
         // mouse elsewhere: no countdown — a window maximized later hides it at once.)
         watch_mouse(hwnd);
@@ -278,6 +301,7 @@ pub(super) fn reveal_check(hwnd: HWND) {
 /// `AWAY_TIMER`: up over windows — slide away once the mouse has been elsewhere for a moment.
 pub(super) fn away_check(hwnd: HWND) {
     let still_needed = !AWAY.get()
+        && !stays_up()
         && match mode() {
             DockMode::Reserve => false,
             DockMode::AutoHide => true,
@@ -370,7 +394,9 @@ fn come_back(hwnd: HWND) {
     }
     let ms = if animations_enabled() { IN_MS } else { 0 };
     slide(hwnd, false, ms);
-    watch_mouse(hwnd);
+    if !stays_up() {
+        watch_mouse(hwnd);
+    }
 }
 
 /// `window` started flashing for attention (7.1c): an away dock slides up for a few seconds so
@@ -426,7 +452,8 @@ pub(super) fn register_hotkey(hwnd: HWND) {
 /// Win+Shift+D: an away dock comes up (like an alert peek); an up one goes away — unless
 /// nothing covers it in Dodge windows (it would only come straight back).
 pub(super) fn hotkey(hwnd: HWND) {
-    if reserving() || FULLSCREEN.get() {
+    // Kept up: it's there already, and going away would undo the setting.
+    if reserving() || stays_up() || FULLSCREEN.get() {
         return;
     }
     if AWAY.get() {

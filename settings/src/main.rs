@@ -272,13 +272,14 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
     };
     // The page reads its starting values from `window.kd` (set before any of its own script runs).
     let init = format!(
-        "window.kd = {{ magnification: {}, hover_trail: {}, mode: \"{}\", overlay_size: {}, \
-         reserve_size: {}, taskbar: \"{}\", start_with_windows: {}, top_bar: {}, \
+        "window.kd = {{ magnification: {}, hover_trail: {}, mode: \"{}\", keep_up: {}, \
+         overlay_size: {}, reserve_size: {}, taskbar: \"{}\", start_with_windows: {}, top_bar: {}, \
          top_bar_trail: {}, top_bar_effects: {}, top_bar_clock: \"{}\", sections: {sections}, \
          sections_problem: {problem}, drives: {}, system_drive: {}, page: {} }};",
         dock.magnification,
         dock.hover_trail,
         dock.mode,
+        dock.keep_up,
         dock.overlay_size,
         dock.reserve_size,
         dock.taskbar,

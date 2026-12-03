@@ -390,6 +390,14 @@
     </select>
   </div>
 
+  <div class="card" id="keepup-card">
+    <div class="what">
+      <div>Keep dock up</div>
+      <div class="hint">Dodge windows and Auto-hide only: the dock never slides away and floats over maximized windows too, with the "Maximized window" look from the Theme page. A fullscreen app still hides it.</div>
+    </div>
+    <label class="switch"><input type="checkbox" id="keepup" aria-label="Keep dock up"><span></span></label>
+  </div>
+
   <div class="card" id="reserve-card">
     <div class="what">
       <div>Size in Reserve space</div>
@@ -489,7 +497,7 @@
 </main>
 <script>
   const kd = window.kd || {
-    magnification: 1.75, hover_trail: true, mode: "reserve", overlay_size: 1.25,
+    magnification: 1.75, hover_trail: true, mode: "reserve", keep_up: false, overlay_size: 1.25,
     reserve_size: 1, taskbar: "hide", start_with_windows: false,
     top_bar: false, top_bar_trail: false, top_bar_effects: false, top_bar_clock: "right",
   };
@@ -537,10 +545,12 @@
   // Each size applies in its own mode(s): the other one is dimmed (still usable).
   const reserveCard = document.getElementById("reserve-card");
   const overlayCard = document.getElementById("overlay-card");
+  const keepUpCard = document.getElementById("keepup-card");
   const showMode = () => {
     modeHint.textContent = hints[mode.value];
     reserveCard.classList.toggle("off", mode.value !== "reserve");
     overlayCard.classList.toggle("off", mode.value === "reserve");
+    keepUpCard.classList.toggle("off", mode.value === "reserve");
   };
   mode.value = kd.mode;
   showMode();
@@ -548,6 +558,10 @@
     showMode();
     send("mode", mode.value);
   });
+
+  const keepUp = document.getElementById("keepup");
+  keepUp.checked = kd.keep_up;
+  keepUp.addEventListener("change", () => send("keep_up", keepUp.checked));
 
   const trail = document.getElementById("trail");
   trail.checked = kd.hover_trail;

@@ -248,6 +248,10 @@ pub struct DockSettings {
     /// Reserve the bottom edge, or float over windows and slide away (7.1b).
     #[serde(default)]
     pub mode: DockMode,
+    /// "Keep dock up" (user, after 8.2): in Dodge windows / Auto-hide the dock never slides
+    /// away — it floats over maximized windows too. Only a fullscreen app still hides it.
+    #[serde(default)]
+    pub keep_up: bool,
     /// How big the dock is in Dodge windows / Auto-hide, × the reserved size (user, 7.1b):
     /// it floats over windows there, so it needn't stay as thin as Windows' taskbar.
     /// 1.0 = the same; clamped to 1.0–1.5.
@@ -363,6 +367,7 @@ impl Default for DockSettings {
             effects: None,
             look_when: Default::default(),
             mode: DockMode::Reserve,
+            keep_up: false,
             overlay_size: default_overlay_size(),
             reserve_size: default_reserve_size(),
             taskbar: TaskbarSetting::Hide,
@@ -435,7 +440,9 @@ const HEADER: &str = "\
 #        mode = 'reserve' (maximized windows stop above the dock), 'dodge' (windows fill the
 #        screen; the dock slides away while a maximized or snapped window is over it — rest the
 #        mouse on the bottom edge to bring it back) or 'auto-hide' (hidden until the mouse rests
-#        on the bottom edge; Win+Shift+D shows / hides it too). overlay_size = how big the dock is in those two modes (1.0 = as in
+#        on the bottom edge; Win+Shift+D shows / hides it too). keep_up = true: in 'dodge' and
+#        'auto-hide' the dock never slides away, it floats over maximized windows too (also in
+#        the Kiradock menu → Dock mode). overlay_size = how big the dock is in those two modes (1.0 = as in
 #        'reserve', up to 1.5); reserve_size = the same for 'reserve' (1.0 = Windows' taskbar
 #        height). taskbar = 'hide' (Windows' taskbar is hidden while Kiradock runs) or
 #        'auto-hide' (only auto-hidden: it can slide up at the screen edge).
@@ -601,6 +608,11 @@ pub fn save_effects(effects: Option<crate::theme::Preset>) {
 /// Save the dock mode (picked in the Kiradock menu, 7.1b).
 pub fn save_mode(mode: DockMode) {
     modify(|config| config.dock.mode = mode);
+}
+
+/// Save "Keep dock up" (Kiradock menu → Dock mode).
+pub fn save_keep_up(on: bool) {
+    modify(|config| config.dock.keep_up = on);
 }
 
 /// Save the top bar switch (Kiradock menu, 8.0a).

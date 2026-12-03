@@ -1281,3 +1281,8 @@ Repo stays **private** until this milestone is done.
   295 in the log), so a gesture is a touchpad when any of its pieces isn't a whole notch (mouse wheels move in 120s;
   the touchpad in 3, 4, 39...), sticky until a 300 ms pause; then, with that setting, its direction is flipped.
   A free-spinning high-resolution mouse wheel would count as a touchpad (accepted). User: "works perfectly".
+- 2026-12-03 — "Keep dock up" (user ask before 8.4): in Dodge windows / Auto-hide the dock never slides away, it
+  floats over maximized windows with the existing "Maximized window" look (user picked reusing it over a forced
+  Tinted). Config `keep_up`, a check item under Kiradock menu → Dock mode and a General card in Settings (dimmed in
+  Reserve space; user picked these over a top-bar widget or a hotkey). A fullscreen app still hides it; Win+Shift+D
+  does nothing while it's on; Dodge with it on drops the window-move hook. Idle 20.2 MB. User: "works".
