@@ -30,7 +30,7 @@ pub enum Role {
     Ink,
     /// The bar's fill.
     Bar,
-    /// The focused app's pill, the Start sparkle.
+    /// The focused app's pill, the Start logo.
     Accent,
     /// Graphs, a charging battery.
     Good,

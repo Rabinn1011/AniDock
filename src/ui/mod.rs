@@ -7,6 +7,7 @@ pub mod corner;
 pub mod debug_overlay;
 pub mod dock;
 pub mod ghost;
+pub mod logo;
 pub mod menu;
 pub mod namebox;
 pub mod preview;

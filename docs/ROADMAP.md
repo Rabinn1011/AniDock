@@ -81,7 +81,7 @@ in the phase's "Budget check" line.
 ## Milestone — go public as FOSS (after Phase 3, when v0.1 is a daily driver)
 Repo stays **private** until this milestone is done.
 - ☐ P.1 Pick license (MIT/Apache-2.0 = permissive; GPL-3.0 = forks must stay open) and add LICENSE
-- ☐ P.1b App icon redesign (user, 3.4): the four-point sparkle reads as a generic "AI assistant" glyph.
+- ✅ P.1b App icon redesign → **Lens** (2026-12-03; the .exe / installer icon comes with 8.5) (user, 3.4): the four-point sparkle reads as a generic "AI assistant" glyph.
   Design our own Kiradock mark; it's used by the Start button (dock.rs `sparkle_geometry`) and the tray
   icon (trayicon.rs `sparkle_outline`), plus the future .exe/installer icon.
 - ✅ P.2 **Rename the app** → **AniDock** (2026-12-03) (user, 3.7b): "KiraDock" is already taken — a Mac-style magnifying dock launcher by
@@ -1320,3 +1320,11 @@ Repo stays **private** until this milestone is done.
   runs. Tried on the user's setup: both folders moved, config byte-identical, Run value → anidock.exe, dock +
   watchdog + top bar up, Settings titled and labelled AniDock reading the moved config; idle 20.6 MB. The repo
   and the project folder keep their old names for now.
+- 2026-12-03 — P.1b logo (user: the sparkle "looks exactly like some AI model, like Galaxy's Bixby"). Four original
+  marks as a design canvas (Lens, Pow, Neko, Dash: tray at 16-32 px dark / light, Start at rest and magnified);
+  user picked **Lens**: a dock bar with its middle icon grown into a bubble, a ring and two small icons cut out.
+  Described once as data in `ui/logo.rs` (one pill + circles, layered, holes cut through); the Start button builds
+  Direct2D geometries from it once (holes via CombineWithGeometry, so the bar shows through), the tray icon
+  rasterizes the same layers (4x4 samples per pixel). Accent on dark, deep blue on a light tray; highlight white.
+  Sparkle code removed. User tuned by feel: "a bit more height, a tiny bit more width" → thicker bar and bigger
+  bubble (+20% tall), fills the Start button's width (was 92%). Idle 20.5 MB. User: "looks perfect now".

@@ -1,8 +1,9 @@
-//! Drawing the bar: Start sparkle, Search pill, dividers, icons, pills, glows, widgets,
+//! Drawing the bar: Start logo, Search pill, dividers, icons, pills, glows, widgets,
 //! folders.
 
 use super::*;
 use crate::render::scale_about;
+use crate::ui::logo;
 
 impl Dock {
     /// Draw the bar and its icons at the bottom centre of the surface (the space above is
@@ -48,7 +49,7 @@ impl Dock {
             // stay crisp and the dust reads as kicked up behind them.
             self.puffs.paint_gpu(dc, &brush);
 
-            // The Start button (3.1): our own "kira" sparkle in the accent colour.
+            // The Start button (3.1): the app's logo (ui/logo.rs) in the accent colour.
             let s = self.start;
             let hover = self.start_hover.value();
             if hover > 0.0 && highlight {
@@ -65,13 +66,11 @@ impl Dock {
                 };
                 dc.FillRoundedRectangle(&hover, &brush);
             }
-            if self.sparkle.is_none() {
-                self.sparkle = sparkle_geometry(dc).ok();
+            if self.logo.is_empty() {
+                self.logo = logo_parts(dc).unwrap_or_default();
             }
-            if let Some(sparkle) = &self.sparkle {
-                let (l, t, r, b) = s.squashed();
-                draw_sparkle(dc, &brush, sparkle, &at(l, t, r, b));
-            }
+            let (l, t, r, b) = s.squashed();
+            draw_logo(dc, &brush, &self.logo, &at(l, t, r, b));
             self.paint_search(dc, &brush, ox, oy);
 
             // Accent pill while Windows' Start menu is open, like a focused app's.
@@ -598,71 +597,104 @@ pub(super) fn blend(ca: D2D1_COLOR_F, cb: D2D1_COLOR_F, t: f32) -> D2D1_COLOR_F 
     }
 }
 
-/// How far in the sparkle's curves are pulled: smaller = thinner, sharper points. (Shared with
-/// the tray icon, trayicon.rs, which draws the same shape without Direct2D.)
-pub const SPARKLE_PINCH: f32 = 0.16;
-
-/// The Start button's shape: a four-point sparkle ("kira") in a unit box (−1..1). Each side
-/// is a curve pulled in towards the centre, which pinches the points sharp — the classic
-/// twinkle of manga/anime highlights, built from plain curves (no image).
-pub(super) fn sparkle_geometry(dc: &ID2D1DeviceContext) -> Result<ID2D1PathGeometry> {
+/// The logo's parts as Direct2D shapes (ui/logo.rs), each with how it's painted: holes are
+/// cut out of the parts before them, so they don't appear themselves. Unit size, made once.
+pub(super) fn logo_parts(dc: &ID2D1DeviceContext) -> Result<Vec<(ID2D1Geometry, logo::Paint)>> {
+    use windows::core::Interface;
     use windows_numerics::Vector2;
-    const PINCH: f32 = SPARKLE_PINCH;
-    let point = |x: f32, y: f32| Vector2 { X: x, Y: y };
+    // Curves become short straight lines when cut: this fine (the shapes are in −1..1 units
+    // and drawn ~20–80 px big).
+    const TOLERANCE: f32 = 0.001;
     unsafe {
-        let geometry = dc.GetFactory()?.CreatePathGeometry()?;
-        let sink = geometry.Open()?;
-        sink.BeginFigure(point(0.0, -1.0), D2D1_FIGURE_BEGIN_FILLED);
-        // Top → right → bottom → left → back to top.
-        let tips = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
-        let controls = [
-            (PINCH, -PINCH),
-            (PINCH, PINCH),
-            (-PINCH, PINCH),
-            (-PINCH, -PINCH),
-        ];
-        for ((x, y), (cx, cy)) in tips.into_iter().zip(controls) {
-            sink.AddQuadraticBezier(&D2D1_QUADRATIC_BEZIER_SEGMENT {
-                point1: point(cx, cy),
-                point2: point(x, y),
-            });
+        let factory = dc.GetFactory()?;
+        let mut parts: Vec<(ID2D1Geometry, logo::Paint)> = Vec::new();
+        for (shape, paint) in logo::LAYERS {
+            let geometry: ID2D1Geometry = match shape {
+                logo::Shape::Pill {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                } => {
+                    let r = (bottom - top) / 2.0;
+                    let pill = D2D1_ROUNDED_RECT {
+                        rect: D2D_RECT_F {
+                            left,
+                            top,
+                            right,
+                            bottom,
+                        },
+                        radiusX: r,
+                        radiusY: r,
+                    };
+                    factory.CreateRoundedRectangleGeometry(&pill)?.cast()?
+                }
+                logo::Shape::Circle { x, y, r } => {
+                    let circle = D2D1_ELLIPSE {
+                        point: Vector2 { X: x, Y: y },
+                        radiusX: r,
+                        radiusY: r,
+                    };
+                    factory.CreateEllipseGeometry(&circle)?.cast()?
+                }
+            };
+            if paint != logo::Paint::Hole {
+                parts.push((geometry, paint));
+                continue;
+            }
+            for (part, _) in &mut parts {
+                let cut = factory.CreatePathGeometry()?;
+                let sink = cut.Open()?;
+                part.CombineWithGeometry(
+                    &geometry,
+                    D2D1_COMBINE_MODE_EXCLUDE,
+                    None,
+                    TOLERANCE,
+                    &sink,
+                )?;
+                sink.Close()?;
+                *part = cut.cast()?;
+            }
         }
-        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-        sink.Close()?;
-        Ok(geometry)
+        Ok(parts)
     }
 }
 
-/// Draw the Start sparkle filling `rect`: a big accent sparkle, a little low-left, and a small
-/// white one twinkling at its top right.
-pub(super) fn draw_sparkle(
+/// How much of the Start button's width the logo fills (it's wider than tall; user: 92% looked
+/// small next to the square app icons).
+const LOGO_FILL: f32 = 1.0;
+
+/// Draw the logo centred in `rect`: the accent like a focused app's pill (it follows the theme
+/// and the light-backdrop colours), the highlight white.
+pub(super) fn draw_logo(
     dc: &ID2D1DeviceContext,
     brush: &ID2D1SolidColorBrush,
-    sparkle: &ID2D1PathGeometry,
+    parts: &[(ID2D1Geometry, logo::Paint)],
     rect: &D2D_RECT_F,
 ) {
     use windows_numerics::Matrix3x2;
-    let r = (rect.right - rect.left) / 2.0;
+    let k = (rect.right - rect.left) / 2.0 * LOGO_FILL;
     let (cx, cy) = (
         (rect.left + rect.right) / 2.0,
         (rect.top + rect.bottom) / 2.0,
     );
-    // Scale the unit shape by `k`, centred on (x, y).
-    let place = |k: f32, x: f32, y: f32| Matrix3x2 {
-        M11: k,
-        M12: 0.0,
-        M21: 0.0,
-        M22: k,
-        M31: x,
-        M32: y,
-    };
+    let white = crate::render::rgba(logo::HIGHLIGHT, 0.95);
     unsafe {
-        dc.SetTransform(&place(r * 0.86, cx - r * 0.12, cy + r * 0.12));
-        brush.SetColor(&ink(PILL_FOCUSED.0, PILL_FOCUSED.1));
-        dc.FillGeometry(sparkle, brush, None);
-        dc.SetTransform(&place(r * 0.34, cx + r * 0.6, cy - r * 0.6));
-        brush.SetColor(&ink(Role::Ink, 0.95));
-        dc.FillGeometry(sparkle, brush, None);
+        dc.SetTransform(&Matrix3x2 {
+            M11: k,
+            M12: 0.0,
+            M21: 0.0,
+            M22: k,
+            M31: cx,
+            M32: cy,
+        });
+        for (part, paint) in parts {
+            match paint {
+                logo::Paint::Highlight => brush.SetColor(&white),
+                _ => brush.SetColor(&ink(PILL_FOCUSED.0, PILL_FOCUSED.1)),
+            }
+            dc.FillGeometry(part, brush, None);
+        }
         dc.SetTransform(&Matrix3x2::identity());
     }
 }

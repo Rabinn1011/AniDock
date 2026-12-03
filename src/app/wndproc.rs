@@ -160,7 +160,7 @@ pub(super) extern "system" fn wndproc(
                 if is_taskbar(GetForegroundWindow()) && !tray::busy() {
                     // Win+X menu (or another taskbar popup) open: it keeps the focus on the
                     // hidden taskbar while it's up — taking it would close the menu (found
-                    // 3.4: right-click on the sparkle, menu vanished after 600 ms). Look
+                    // 3.4: right-click on the Start button, menu vanished after 600 ms). Look
                     // again later; cheap, and only while the hidden taskbar has the focus.
                     let open = taskbar_popup_open();
                     if open {
