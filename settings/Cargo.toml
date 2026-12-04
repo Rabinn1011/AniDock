@@ -3,6 +3,7 @@ name = "anidock-settings"
 version = "0.1.0"
 edition = "2024"
 description = "AniDock's settings window: runs only while it's open"
+license = "MIT"
 
 # Build time only (build.rs): compresses the exe icon's 256 px image (PNG). Not in the program.
 [build-dependencies]

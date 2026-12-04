@@ -80,7 +80,7 @@ in the phase's "Budget check" line.
 
 ## Milestone — go public as FOSS (after Phase 3, when v0.1 is a daily driver)
 Repo stays **private** until this milestone is done.
-- ☐ P.1 Pick license (MIT/Apache-2.0 = permissive; GPL-3.0 = forks must stay open) and add LICENSE
+- ✅ P.1 License → **MIT** (2026-12-04; LICENSE + `license` in both Cargo.toml)
 - ✅ P.1b App icon redesign → **Lens** (2026-12-03; the .exe / installer icon comes with 8.5) (user, 3.4): the four-point sparkle reads as a generic "AI assistant" glyph.
   Design our own Kiradock mark; it's used by the Start button (dock.rs `sparkle_geometry`) and the tray
   icon (trayicon.rs `sparkle_outline`), plus the future .exe/installer icon.
@@ -89,8 +89,11 @@ Repo stays **private** until this milestone is done.
   everywhere: crate + exe, window classes (`KiradockBar`, ...), mutex `Local\Kiradock.Dock`, `%APPDATA%\Kiradock`
   + `%LOCALAPPDATA%\Kiradock` (migrate the old folders), HKCU Run value, tray icon tooltip, menus, docs.
 - ☐ P.3 Budget proof: measured idle RAM/CPU, side-by-side with Seelen UI / stock taskbar
-- ☐ P.4 README: screenshots + GIF, install, "how to restore the taskbar" note, contributing basics
-- ☐ P.5 Release build + GitHub Release; flip repo to public
+- ◐ P.4 README: screenshots + GIF, install, "how to restore the taskbar" note, contributing basics
+  (✅ 2026-12-04 text: status, features, budget, taskbar restore, building, SmartScreen note; screenshots + GIF
+  + install steps still to come with 8.5/8.6)
+- ◐ P.5 Release build + GitHub Release; flip repo to public (✅ 2026-12-04 repo renamed to AniDock and public;
+  release with 8.5. Code signing: none — user won't pay; maybe SignPath / Microsoft Store later)
 
 ## Phase 4 — Sections & widget framework
 - ✅ 4.1 Layout model: dock → sections → items (apps or widgets), stored in config
@@ -1353,3 +1356,8 @@ Repo stays **private** until this milestone is done.
   the deep blue `#2F55B8` while the dock's ink is dark (light backdrop or light theme) — no longer the theme's
   accent. Both blues live in `ui/logo.rs` (`MARK`, `MARK_LIGHT`), shared with the tray icon and the exe icon.
   User: works.
+- 2026-12-04 — Going public (user): MIT license (P.1), README rewritten for visitors (P.4 text part), GitHub repo
+  renamed kiradock → AniDock and made public (P.5 part). History checked first: no secrets, images or personal
+  paths; the user chose to keep their commit email as is. Before that, a RAM scare (40 MB in Task Manager after
+  ~3.7 h): scripted tests of every feature twice + 2 h of logged real use (fullscreen video, a game) found no leak —
+  each feature costs a little once (Windows DLLs loaded on demand), steady state ~28–31 MB with the top bar.
