@@ -9,18 +9,20 @@
 //!
 //! Nothing runs while idle: no polling, no timers.
 
+use std::cell::OnceCell;
 use std::ffi::c_void;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
-use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PropVariantToStringAlloc};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::Shell::{IVirtualDesktopManager, VirtualDesktopManager};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PWSTR, w};
 
@@ -224,9 +226,32 @@ pub fn is_cloaked(hwnd: HWND) -> bool {
 
 /// Still alive but out of sight on another virtual desktop (or suspended): it left the dock
 /// without closing (6.5: no smoke puff for it, and none when it comes back).
+///
+/// 8.4: a Store app being closed is cloaked just the same for a moment (Calculator: cloak
+/// "by the shell", as for another desktop, ~20 ms before it's hidden and destroyed), so every
+/// Store app closed without its puff. It's still on this desktop, though: ask Windows.
 pub fn is_parked(hwnd: HWND) -> bool {
     let visible = unsafe { IsWindow(Some(hwnd)).as_bool() && IsWindowVisible(hwnd).as_bool() };
-    visible && is_cloaked(hwnd)
+    visible && is_cloaked(hwnd) && on_current_desktop(hwnd) != Some(true)
+}
+
+thread_local! {
+    /// Windows' virtual desktop manager (documented COM), made on first use; `None` if that
+    /// failed. Per thread: COM objects belong to the thread (apartment) that made them.
+    static DESKTOPS: OnceCell<Option<IVirtualDesktopManager>> = const { OnceCell::new() };
+}
+
+/// Is `hwnd` on the virtual desktop shown now? `None` = can't tell.
+fn on_current_desktop(hwnd: HWND) -> Option<bool> {
+    DESKTOPS.with(|d| {
+        let manager = d
+            .get_or_init(|| unsafe {
+                CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER).ok()
+            })
+            .as_ref()?;
+        let here = unsafe { manager.IsWindowOnCurrentVirtualDesktop(hwnd) }.ok()?;
+        Some(here.as_bool())
+    })
 }
 
 /// Does the window still exist?

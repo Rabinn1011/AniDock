@@ -236,6 +236,18 @@ impl Widget for Brightness {
         self.update() // show it now, not when Windows' notice arrives
     }
 
+    /// The sun and the number (no level ring in the bar); dim where it can't be changed.
+    fn compact(&self) -> Vec<super::Piece> {
+        let tone = (
+            crate::theme::Role::Ink,
+            if self.shown.is_some() { 0.9 } else { 0.35 },
+        );
+        vec![
+            super::Piece::new(SUN, super::Text::Icon, 16.0).tinted(tone),
+            super::Piece::new(super::percent(self.shown), super::Text::Value, 32.0).tinted(tone),
+        ]
+    }
+
     fn click(&self, _x: f32) -> Option<Action> {
         Some(Action::Launch {
             target: "ms-settings:display".into(),

@@ -7,7 +7,7 @@ impl Popup {
     pub(super) fn new() -> Result<Self> {
         unsafe {
             let instance = GetModuleHandleW(None)?;
-            let class_name = w!("KiradockPreview");
+            let class_name = wide!(crate::brand::ID, "Preview");
             let wc = WNDCLASSW {
                 hInstance: instance.into(),
                 lpszClassName: class_name,
@@ -21,7 +21,7 @@ impl Popup {
             let hwnd = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 class_name,
-                w!("Kiradock preview"),
+                wide!(crate::brand::NAME, " preview"),
                 WS_POPUP,
                 0,
                 0,
@@ -151,7 +151,14 @@ impl Popup {
         let margin = (SCREEN_MARGIN * scale) as i32;
         let left =
             (facts.x - w / 2).clamp(left_edge + margin, (right_edge - margin - w).max(left_edge));
-        self.at = (left, facts.bottom - h);
+        self.at = (
+            left,
+            if facts.below {
+                facts.bottom
+            } else {
+                facts.bottom - h
+            },
+        );
         self.size = size;
         let rescale = scale != self.scale;
         self.scale = scale;

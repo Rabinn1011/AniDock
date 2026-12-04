@@ -3,7 +3,7 @@
 //!
 //! Themes are read the way the dock reads them (the dock's `src/theme/file.rs`): the built-in
 //! ones are the same TOML files, compiled into this exe too; your own are
-//! `%APPDATA%\Kiradock\themes\<name>.toml`, laid over the theme in their `based_on` ("default"
+//! `%APPDATA%\<app>\themes\<name>.toml`, laid over the theme in their `based_on` ("default"
 //! when left out). Only what the preview draws is picked out; the dock remains the judge of
 //! whether a theme file is valid (it tells the user itself when one isn't).
 //!
@@ -55,7 +55,7 @@ pub const STATES: [&str; 5] = [
     "energy_saver",
 ];
 
-/// `%APPDATA%\Kiradock\themes`.
+/// `%APPDATA%\<app>\themes`.
 pub fn dir() -> Option<PathBuf> {
     config::path().map(|p| p.with_file_name("themes"))
 }
@@ -245,8 +245,15 @@ pub fn page_json() -> String {
         })
         .collect();
     let themes: Vec<String> = names.iter().map(|n| entry(n)).collect();
+    // The top bar's own look (8.0d; left out = the dock's), and whether the bar is on at all.
+    let top_look = pick("top_bar_look", &LOOKS).unwrap_or_else(|| "null".into());
+    let top_bar = dock
+        .and_then(|d| d.get("top_bar"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     format!(
-        "{{themes:[{}],theme:{theme},effects:{effects},look:{look},lookWhen:{{{}}},animations:{}}}",
+        "{{themes:[{}],theme:{theme},effects:{effects},look:{look},lookWhen:{{{}}},animations:{},\
+         topLook:{top_look},topBar:{top_bar}}}",
         themes.join(","),
         look_when.join(","),
         animations_on(),

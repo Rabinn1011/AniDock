@@ -124,6 +124,13 @@ impl Widget for Cpu {
         canvas.readout("CPU", self.percent, graph, rect);
     }
 
+    fn compact(&self) -> Vec<super::Piece> {
+        vec![
+            super::Piece::new("CPU", super::Text::Label, 26.0),
+            super::Piece::new(super::percent(self.percent), super::Text::Value, 32.0),
+        ]
+    }
+
     fn take_alarm(&mut self) -> bool {
         std::mem::take(&mut self.spike.pending)
     }

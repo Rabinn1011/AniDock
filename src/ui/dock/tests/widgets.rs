@@ -211,6 +211,23 @@ fn dragging_a_widget_off_removes_it_in_a_poof() {
 }
 
 #[test]
+fn remove_widget_from_the_menu_takes_only_that_widget() {
+    // User, after 8.4: dragging it off was the only way. The menu says it's a widget; an
+    // app's menu doesn't offer it, and removing an app tile does nothing.
+    let mut dock = dock_with_system(vec![widget("cpu"), widget("ram")], &[]);
+    assert!(dock.menu_facts(2).expect("cpu").widget);
+    assert!(!dock.menu_facts(0).expect("pin a").widget);
+    assert!(dock.remove_widget(0).is_none(), "not a widget");
+    let saved = dock.remove_widget(2).expect("removed");
+    assert_eq!(saved[1].items, [widget("ram")]);
+    assert_eq!(saved[0].items, [Item::App(pin("a")), Item::App(pin("b"))]);
+    // It shrinks away like a closed app, then it's gone.
+    settle(&mut dock);
+    dock.update(&tracker(&[]));
+    assert_eq!(&ids(&dock)[2..], ["widget:ram"]);
+}
+
+#[test]
 fn the_drag_window_draws_a_dragged_widget() {
     let mut dock = dock_with_system(vec![widget("cpu")], &[]);
     dock.widget_fonts = crate::widgets::Fonts::new().ok();

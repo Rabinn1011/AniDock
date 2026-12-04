@@ -9,6 +9,80 @@ fn next_minute_is_within_a_minute() {
     assert!((50..=60_050).contains(&ms), "{ms}");
 }
 
+#[test]
+fn day_or_month_first() {
+    assert!(!day_first("M/d/yyyy")); // US
+    assert!(day_first("dd.MM.yyyy")); // Turkish, German
+    assert!(day_first("dd/MM/yyyy")); // UK
+    assert!(!day_first("yyyy-MM-dd")); // ISO: month before day
+    assert!(day_first("'d'yyyy d MMMM")); // quoted text doesn't count... the first real one does
+    assert!(day_first("yyyy")); // neither: day first
+}
+
+#[test]
+fn top_bar_form() {
+    let mut s = island();
+    let island_rect = s.rect();
+    let bar = Form::Bar {
+        height: 28.0,
+        centre: false,
+    };
+    assert!(s.set_form(bar));
+    assert!(!s.set_form(bar), "no change, no redraw");
+    s.set_surface(D2D_SIZE_F {
+        width: 1536.0,
+        height: 84.0, // the strip and the effects' room under it
+    });
+    let r = s.rect();
+    // The right end of the bar, its full height.
+    assert_eq!((r.top, r.bottom), (0.0, 28.0));
+    assert_eq!(r.right, 1536.0 - BAR_RIGHT_GAP);
+    // The clock is one line: date and time side by side, so the items are wider than the island.
+    assert!(r.right - r.left > island_rect.right - island_rect.left);
+    // Clicks: the clock at the right end, the `^` at the left.
+    assert_eq!(s.hit(r.right - 10.0, 14.0), Some(Part::Clock));
+    assert_eq!(s.hit(r.left + 12.0, 14.0), Some(Part::Tray));
+    assert_eq!(s.hit(r.right - 10.0, 40.0), None, "below the bar");
+    assert_eq!(s.leftmost(), r.left);
+    // Labels hang below the bar.
+    if let Some((_, y)) = s.speaker_label_spot() {
+        assert_eq!(y, 28.0 + 8.0);
+    }
+    // And back.
+    assert!(s.set_form(Form::Island));
+    assert!(!s.on_top());
+}
+
+#[test]
+fn top_bar_clock_in_the_centre() {
+    let mut s = island();
+    s.set_form(Form::Bar {
+        height: 28.0,
+        centre: false,
+    });
+    s.set_surface(D2D_SIZE_F {
+        width: 1536.0,
+        height: 84.0,
+    });
+    let with_clock = s.rect();
+    assert!(s.set_form(Form::Bar {
+        height: 28.0,
+        centre: true,
+    }));
+    let r = s.rect();
+    // The group at the right is narrower by the clock, and still ends at the right.
+    assert_eq!(r.right, with_clock.right);
+    assert!(r.right - r.left < with_clock.right - with_clock.left);
+    // Its right end is Quick Settings now; the middle of the bar is the clock.
+    assert_eq!(s.hit(r.right - 3.0, 14.0), Some(Part::Quick));
+    assert_eq!(s.hit(768.0, 14.0), Some(Part::Clock));
+    assert_eq!(s.hit(500.0, 14.0), None);
+    // The app name stops short of the clock, not the group at the right.
+    assert!(s.leftmost() < 768.0);
+    let (fx_x, _) = s.fx_spot(Part::Clock, 0.0);
+    assert!((fx_x - 768.0).abs() < 1.0);
+}
+
 fn island() -> Status {
     let mut s = Status::default();
     assert!(s.refresh(), "first read changes the text");

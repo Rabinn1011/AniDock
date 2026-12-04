@@ -213,6 +213,25 @@ impl Bounce {
     }
 }
 
+impl super::Dock {
+    /// The name of the pin `win` belongs to, if its app is pinned (8.0b: the top bar shows the
+    /// same name as the dock).
+    pub fn pinned_name(&self, win: &AppWindow) -> Option<String> {
+        self.tiles
+            .iter()
+            .find(|t| t.pin.is_some() && t.owns(win))
+            .and_then(|t| t.pin.as_ref().map(|p| p.name.clone()))
+    }
+
+    /// The icon of the tile showing window `hwnd` (the app switcher's rows, 8.0f).
+    pub fn pixels_of(&self, hwnd: HWND) -> Option<Pixels> {
+        self.tiles
+            .iter()
+            .find(|t| t.windows.contains(&hwnd))
+            .and_then(|t| t.pixels.clone())
+    }
+}
+
 /// A pin's identity in the dock: its AppUserModelID, or for apps without one its exe
 /// (lowercased, like the app IDs of windows that have none).
 pub(super) fn pin_id(pin: &Pin) -> String {

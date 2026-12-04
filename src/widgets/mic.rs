@@ -187,6 +187,15 @@ impl Widget for Mic {
         canvas.text_tinted(icon, Text::Button, colour, rect);
     }
 
+    fn compact(&self) -> Vec<super::Piece> {
+        let (icon, colour) = match &self.shown {
+            None => (MIC, NONE),
+            Some((true, _)) => (MIC_OFF, MUTED),
+            Some((false, _)) => (MIC, ON),
+        };
+        vec![super::Piece::new(icon, Text::Button, 18.0).tinted(colour)]
+    }
+
     /// Mutes itself (a call into Windows that returns at once); Windows then reports the change
     /// and the widget redraws.
     fn click(&self, _x: f32) -> Option<Action> {

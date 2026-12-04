@@ -1,8 +1,9 @@
 [package]
-name = "kiradock"
+name = "anidock"
 version = "0.1.0"
 edition = "2024"
 description = "A featherweight, customizable taskbar replacement for Windows"
+license = "MIT"
 
 # The settings window (Phase 7) is its own small program in settings/, built alongside the dock
 # (`cargo build` builds both). Its browser engine never loads into the dock's process.
@@ -88,6 +89,10 @@ windows = { version = "0.62.2", features = [
     # Privacy indicators: which apps stream from a camera (sensor activity monitor)
     "Win32_Media_MediaFoundation",
 ] }
+
+# Build time only (build.rs): compresses the exe icon's 256 px image (PNG). Not in the program.
+[build-dependencies]
+miniz_oxide = "0.8"
 
 # Release builds: smallest + fastest binary. Lightweight is the project's top priority.
 [profile.release]

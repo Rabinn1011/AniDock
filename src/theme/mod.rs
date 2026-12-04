@@ -2,8 +2,8 @@
 //! small set of named values ("tokens").
 //!
 //! **Built-in themes** live inside the exe (`default.toml` here; the anime theme joins in
-//! 6.8). **Your own** are files in `%APPDATA%\Kiradock\themes\<name>.toml`; config.toml picks
-//! one with `theme = "<name>"` under `[dock]`, or the Kiradock menu → Theme does. A theme file
+//! 6.8). **Your own** are files in `%APPDATA%\<app>\themes\<name>.toml`; config.toml picks
+//! one with `theme = "<name>"` under `[dock]`, or the app menu → Theme does. A theme file
 //! lists only what it changes: `based_on = "default"` (the default) supplies the rest. Saving
 //! a theme file applies it at once (the config folder's live reload, app/reload.rs).
 //!
@@ -30,7 +30,7 @@ pub enum Role {
     Ink,
     /// The bar's fill.
     Bar,
-    /// The focused app's pill, the Start sparkle.
+    /// The focused app's pill, the Start logo.
     Accent,
     /// Graphs, a charging battery.
     Good,

@@ -293,6 +293,8 @@ thread_local! {
     static ANIMATE: Cell<bool> = const { Cell::new(true) };
     /// This Windows can blur the wallpaper (Windows 11; told by the renderer at startup).
     static WALLPAPER_OK: Cell<bool> = const { Cell::new(true) };
+    /// Windows allows blur now (transparency effects on, no energy saver): as of `refresh`.
+    static BLUR_ALLOWED: Cell<bool> = const { Cell::new(true) };
 }
 
 /// What to draw this frame.
@@ -303,6 +305,12 @@ pub fn style() -> Style {
         Some((from, t)) => mix(from, target, 1.0 - (1.0 - t) * (1.0 - t)),
         None => target,
     }
+}
+
+/// What to draw for `look` as it is, without states or fades (the top bar's own look, 8.0a) —
+/// still Tinted when Windows has blur off.
+pub fn style_of(look: Look) -> Style {
+    drawable(look, BLUR_ALLOWED.get(), WALLPAPER_OK.get()).style()
 }
 
 /// Move a fade along. Returns true while it's still going (= keep drawing frames).
@@ -370,7 +378,9 @@ pub fn set_wallpaper_supported(ok: bool) {
 pub fn refresh() -> bool {
     let saver = energy_saver_on();
     let wanted = resolve(CHOSEN.get(), &OVERRIDES.get(), SCENE.get(), saver);
-    let now = drawable(wanted, transparency_on() && !saver, WALLPAPER_OK.get());
+    let blur_allowed = transparency_on() && !saver;
+    BLUR_ALLOWED.set(blur_allowed);
+    let now = drawable(wanted, blur_allowed, WALLPAPER_OK.get());
     if CURRENT.get() == now {
         return false;
     }

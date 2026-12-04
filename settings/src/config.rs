@@ -1,4 +1,4 @@
-//! Reading and changing `%APPDATA%\Kiradock\config.toml` from the settings window.
+//! Reading and changing `%APPDATA%\<app>\config.toml` from the settings window.
 //!
 //! The dock owns the file's format (see the dock's `src/config`). This side only touches the
 //! keys a page lets you change, through `toml_edit`, which keeps everything else exactly as
@@ -11,11 +11,11 @@ use std::path::PathBuf;
 
 use toml_edit::{DocumentMut, value};
 
-/// `%APPDATA%\Kiradock\config.toml` (the same place the dock reads).
+/// `%APPDATA%\<app>\config.toml` (the same place the dock reads).
 pub fn path() -> Option<PathBuf> {
     Some(
         PathBuf::from(std::env::var_os("APPDATA")?)
-            .join("Kiradock")
+            .join(crate::brand::ID)
             .join("config.toml"),
     )
 }
@@ -57,17 +57,27 @@ pub struct Dock {
     pub hover_trail: bool,
     /// "reserve", "dodge" or "auto-hide" (7.1b).
     pub mode: String,
+    /// "Keep dock up": Dodge / Auto-hide never slide the dock away (user, after 8.2).
+    pub keep_up: bool,
     /// The dock's size in Dodge / Auto-hide (7.1b) and in Reserve space (7.2), × 100%.
     pub overlay_size: f64,
     pub reserve_size: f64,
     /// Windows' taskbar: "hide" or "auto-hide" (7.2).
     pub taskbar: String,
+    /// The top bar (8.0a) and its switches: hover trail, click effects, the clock's place
+    /// ("right" or "center", 8.0b). Its look is on the Theme page (themes.rs).
+    pub top_bar: bool,
+    pub top_bar_trail: bool,
+    pub top_bar_effects: bool,
+    pub top_bar_clock: String,
 }
 
 /// The dock modes the page offers, as the file spells them (the dock's `DockMode`).
 const MODES: [&str; 3] = ["reserve", "dodge", "auto-hide"];
 /// What can happen to Windows' taskbar (the dock's `TaskbarSetting`).
 const TASKBAR: [&str; 2] = ["hide", "auto-hide"];
+/// Where the top bar's clock can sit (the dock's `ClockPlace`).
+const CLOCK: [&str; 2] = ["right", "center"];
 
 /// A number in the file: `1` and `1.5` are both fine (an integer or a float).
 fn number(v: &toml_edit::Item) -> Option<f64> {
@@ -88,12 +98,25 @@ impl Dock {
                 .filter(|m| MODES.contains(m))
                 .unwrap_or("reserve")
                 .to_owned(),
+            keep_up: get("keep_up").and_then(|v| v.as_bool()).unwrap_or(false),
             overlay_size: get("overlay_size").and_then(number).unwrap_or(1.25),
             reserve_size: get("reserve_size").and_then(number).unwrap_or(1.0),
             taskbar: get("taskbar")
                 .and_then(|v| v.as_str())
                 .filter(|t| TASKBAR.contains(t))
                 .unwrap_or("hide")
+                .to_owned(),
+            top_bar: get("top_bar").and_then(|v| v.as_bool()).unwrap_or(false),
+            top_bar_trail: get("top_bar_trail")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            top_bar_effects: get("top_bar_effects")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            top_bar_clock: get("top_bar_clock")
+                .and_then(|v| v.as_str())
+                .filter(|c| CLOCK.contains(c))
+                .unwrap_or("right")
                 .to_owned(),
         }
     }
@@ -127,7 +150,13 @@ pub fn set(key: &str, text: &str) -> Result<(), String> {
             let x: f64 = text.parse().map_err(|_| format!("Not a number: {text}"))?;
             Some(value((x.clamp(1.0, 1.5) * 100.0).round() / 100.0))
         }
-        "hover_trail" => Some(value(text == "true")),
+        "hover_trail" | "keep_up" | "top_bar" | "top_bar_trail" | "top_bar_effects" => {
+            Some(value(text == "true"))
+        }
+        "top_bar_clock" if CLOCK.contains(&text) => Some(value(text)),
+        // The top bar's own look (Theme page); empty = the same as the dock's.
+        "top_bar_look" if text.is_empty() => None,
+        "top_bar_look" if LOOKS.contains(&text) => Some(value(text)),
         "mode" if MODES.contains(&text) => Some(value(text)),
         "taskbar" if TASKBAR.contains(&text) => Some(value(text)),
         // The Theme page (7.4).

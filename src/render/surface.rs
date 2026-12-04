@@ -114,6 +114,36 @@ pub fn paint(dc: &ID2D1DeviceContext, brush: &ID2D1SolidColorBrush, rect: D2D_RE
     }
 }
 
+/// Paint the top bar's strip (8.0a): the same fill as the bar, edge to edge with square corners,
+/// and the look's thin line (or the theme's ink edge) along the bottom only. No screentone or
+/// cel shade: the strip is all text and small icons, and it stays calm (readability first).
+/// `look`: the top bar's style (its own look, or the dock's).
+pub fn paint_strip(
+    dc: &ID2D1DeviceContext,
+    brush: &ID2D1SolidColorBrush,
+    rect: D2D_RECT_F,
+    look: crate::render::look::Style,
+) {
+    let s = theme::surface();
+    unsafe {
+        let mut fill = look.fill;
+        fill.a = fill.a.max(s.fill);
+        brush.SetColor(&fill);
+        dc.FillRectangle(&rect, brush);
+        let (colour, width) = if s.edge_width > 0.0 {
+            (rgba(s.edge, 1.0), s.edge_width.min(2.0))
+        } else {
+            (look.outline, 1.0)
+        };
+        brush.SetColor(&colour);
+        let edge = D2D_RECT_F {
+            top: rect.bottom - width,
+            ..rect
+        };
+        dc.FillRectangle(&edge, brush);
+    }
+}
+
 /// The screentone strip as a brush, made (or re-made) for a bar `height` tall.
 fn tone_brush(dc: &ID2D1DeviceContext, height: f32) -> Option<ID2D1BitmapBrush1> {
     let (mut dpi, mut _y) = (96.0, 96.0);

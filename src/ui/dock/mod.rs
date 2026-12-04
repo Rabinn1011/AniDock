@@ -62,7 +62,6 @@ mod tests;
 mod tile;
 
 pub use effects::{DockFx, FxSpot, Press};
-pub use paint::SPARKLE_PINCH;
 pub use sections::NAME_MAX;
 // Shared with the other dock files (they all `use super::*`).
 use tile::{pin_id, pin_runs};
@@ -328,6 +327,8 @@ pub struct MenuFacts {
     pub app_id: String,
     /// An app (launch / pin / close items); false for widgets and folders.
     pub app: bool,
+    /// A widget ("Remove widget").
+    pub widget: bool,
     /// Its section's name, and whether that's collapsed ("Collapse Dev" / "Expand Dev").
     pub section: String,
     pub collapsed: bool,
@@ -455,8 +456,8 @@ pub struct Dock {
     start_pill: Spring,
     start_hover: Tween,
     start_squash: Squash,
-    /// The sparkle shape, made once on first paint (Direct2D geometry, unit size).
-    sparkle: Option<ID2D1PathGeometry>,
+    /// The logo's shapes (ui/logo.rs), made once on first paint (Direct2D, unit size).
+    logo: Vec<(ID2D1Geometry, crate::ui::logo::Paint)>,
     /// The Search pill: left edge as drawn (bar coordinates; slides as Start magnifies),
     /// hover highlight, and the font for its label (made on first paint).
     search_left: f32,
@@ -560,7 +561,7 @@ impl Default for Dock {
             start_pill: Spring::snappy(0.0, PX),
             start_hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
             start_squash: Squash::default(),
-            sparkle: None,
+            logo: Vec::new(),
             search_left: SIDE_PAD + SLOT,
             search_hover: Tween::new(0.0, HOVER_FADE, ease_out_cubic),
             search_squash: Squash::default(),

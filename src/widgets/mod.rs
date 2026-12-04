@@ -25,6 +25,7 @@
 //!   media/      now playing + previous / play-pause / next (5.6)
 //!   mic.rs      microphone mute: icon, click to toggle (5.12)
 //!   net.rs      network up / down speed of the active connection (5.3)
+//!   pin.rs      Keep dock up: a pin, click to toggle (user, 2026-12-03)
 //!   ram.rs      RAM usage (5.2)
 //!   volume.rs   output volume: level line, scroll to change, click to mute (5.7)
 //!   unknown.rs  stands in for a widget name this version doesn't know (a typo in the config)
@@ -39,6 +40,7 @@ mod level;
 mod media;
 mod mic;
 mod net;
+pub mod pin;
 mod ram;
 mod unknown;
 mod volume;
@@ -113,6 +115,57 @@ pub trait Widget {
     }
     /// Show drive `letter` ("" = the Windows drive), from the config or the menu.
     fn set_drive(&mut self, _letter: &str) {}
+    /// Its one-line form in the top bar (8.0c, user: "toned down" — no graph, no plate, no
+    /// magnification): a few pieces left to right, e.g. "CPU" + "7%". Fixed widths, so the bar
+    /// doesn't twitch as numbers change.
+    fn compact(&self) -> Vec<Piece> {
+        vec![Piece::new("?", Text::Value, 14.0)]
+    }
+    /// A click on the one-line form at `x` (from its left edge). Most widgets do what a click on
+    /// their dock tile does; the media widget's single button is told apart here.
+    fn compact_click(&self, _x: f32) -> Option<Action> {
+        self.click(self.width() / 2.0)
+    }
+}
+
+/// One piece of a widget's one-line form (8.0c): text in a shared style, maybe in its own
+/// colour, in a box `width` logical px wide.
+pub struct Piece {
+    pub text: String,
+    pub style: Text,
+    pub tone: Option<Tone>,
+    pub width: f32,
+}
+
+impl Piece {
+    pub fn new(text: impl Into<String>, style: Text, width: f32) -> Self {
+        Self {
+            text: text.into(),
+            style,
+            tone: None,
+            width,
+        }
+    }
+
+    /// The same in another colour (a low battery in amber, a muted mic in red).
+    pub fn tinted(mut self, tone: Tone) -> Self {
+        self.tone = Some(tone);
+        self
+    }
+}
+
+/// Space between the pieces of a one-line form.
+pub const PIECE_GAP: f32 = 4.0;
+
+/// How wide a one-line form is.
+pub fn compact_width(pieces: &[Piece]) -> f32 {
+    let gaps = pieces.len().saturating_sub(1) as f32 * PIECE_GAP;
+    pieces.iter().map(|p| p.width).sum::<f32>() + gaps
+}
+
+/// "7%", or "–" before the first reading.
+pub fn percent(p: Option<u32>) -> String {
+    p.map_or_else(|| "–".to_owned(), |p| format!("{p}%"))
 }
 
 /// Added to the hover label of widgets the scroll wheel changes (user, after 6.5).
@@ -131,6 +184,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("mic", "Microphone mute"),
     ("awake", "Keep awake"),
     ("brightness", "Screen brightness"),
+    ("pin", "Keep dock up"),
 ];
 
 /// How wide the widget `name` starts out (graphs off, one Bluetooth column) — for "Add
@@ -154,10 +208,11 @@ pub fn create(name: &str) -> Box<dyn Widget> {
         "mic" => Box::new(mic::Mic::default()),
         "awake" => Box::new(awake::Awake::default()),
         "brightness" => Box::new(brightness::Brightness::default()),
+        "pin" => Box::new(pin::Pin::default()),
         _ => {
             eprintln!(
                 "unknown widget {name:?} in the config \
-                 (known: cpu, ram, net, disk, bluetooth, media, volume, mic, awake, brightness)"
+                 (known: cpu, ram, net, disk, bluetooth, media, volume, mic, awake, brightness, pin)"
             );
             Box::new(unknown::Unknown)
         }
@@ -292,6 +347,22 @@ pub struct Fonts {
 
 impl Fonts {
     pub fn new() -> Result<Self> {
+        Self::build(false)
+    }
+
+    /// The top bar's (8.0c): one size up to match its clock, and text starts at the left of its
+    /// box (numbers line up after their label) — icons stay centred.
+    pub fn bar() -> Result<Self> {
+        Self::build(true)
+    }
+
+    fn build(bar: bool) -> Result<Self> {
+        let sizes: [f32; 6] = if bar {
+            [11.0, 12.0, 12.0, 11.0, 13.0, 12.0]
+        } else {
+            [9.0, 13.0, 11.0, 10.5, 13.0, 11.0]
+        };
+        let [label, value, icon, small, button, line] = sizes;
         unsafe {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             // Windows 11's icon font; Windows 10 has the same icons under another name.
@@ -319,7 +390,7 @@ impl Fonts {
             // The theme's text font (6.1); the icon font is Windows' own.
             let font = crate::theme::font();
             let text = PCWSTR(font.as_ptr()); // borrows `font`, which lives to the end
-            let line = format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.0)?;
+            let line = format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, line)?;
             line.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
             let ellipsis = dwrite.CreateEllipsisTrimmingSign(&line)?;
             let trimming = DWRITE_TRIMMING {
@@ -328,14 +399,20 @@ impl Fonts {
                 delimiterCount: 0,
             };
             line.SetTrimming(&trimming, &ellipsis)?;
-            Ok(Self {
-                label: format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 9.0)?,
-                value: format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0)?,
-                icon: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 11.0)?,
-                small: format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5)?,
-                button: format(icons, DWRITE_FONT_WEIGHT_NORMAL, 13.0)?,
+            let fonts = Self {
+                label: format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, label)?,
+                value: format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, value)?,
+                icon: format(icons, DWRITE_FONT_WEIGHT_NORMAL, icon)?,
+                small: format(text, DWRITE_FONT_WEIGHT_SEMI_BOLD, small)?,
+                button: format(icons, DWRITE_FONT_WEIGHT_NORMAL, button)?,
                 line,
-            })
+            };
+            if bar {
+                for f in [&fonts.label, &fonts.value, &fonts.small] {
+                    f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+                }
+            }
+            Ok(fonts)
         }
     }
 }
@@ -378,6 +455,13 @@ impl Canvas<'_> {
     pub fn text_tinted(&self, text: &str, style: Text, colour: Tone, rect: D2D_RECT_F) {
         let (format, _) = self.style(style);
         self.text_in(text, format, ink(colour.0, colour.1), rect);
+    }
+
+    /// One piece of a widget's one-line form (8.0c) in `rect`.
+    pub fn piece(&self, piece: &Piece, rect: D2D_RECT_F) {
+        let (format, usual) = self.style(piece.style);
+        let (role, a) = piece.tone.unwrap_or(usual);
+        self.text_in(&piece.text, format, ink(role, a), rect);
     }
 
     /// A style's font and its usual colour.

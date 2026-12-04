@@ -22,7 +22,7 @@ const EXAMPLE: &str = "example";
 /// How deep `based_on` may chain (a → b → c ...): guards against a file based on itself.
 const MAX_CHAIN: usize = 8;
 
-/// `%APPDATA%\Kiradock\themes`.
+/// `%APPDATA%\<app>\themes`.
 pub fn themes_dir() -> Option<PathBuf> {
     Some(config_dir()?.join("themes"))
 }
@@ -64,7 +64,7 @@ pub fn load(name: &str) -> Result<Theme, Problem> {
     let mut chain = Vec::new();
     let value = resolve(name, &mut chain)?;
     value.try_into::<Theme>().map_err(|e| Problem {
-        title: format!("Kiradock couldn't use the theme \"{name}\""),
+        title: format!("{} couldn't use the theme \"{name}\"", crate::brand::NAME),
         text: format!(
             "{}. Using the default theme meanwhile.",
             e.message().trim_end()
@@ -75,7 +75,7 @@ pub fn load(name: &str) -> Result<Theme, Problem> {
 /// The theme `name` as one merged TOML table. `chain` = the names on the way here.
 fn resolve(name: &str, chain: &mut Vec<String>) -> Result<toml::Value, Problem> {
     let problem = |text: String| Problem {
-        title: format!("Kiradock couldn't use the theme \"{name}\""),
+        title: format!("{} couldn't use the theme \"{name}\"", crate::brand::NAME),
         text: format!("{text} Using the default theme meanwhile."),
     };
     if name == "default" {
@@ -149,17 +149,18 @@ pub fn write_example() {
         })
         .collect();
     let text = format!(
-        "# An example Kiradock theme: every value of the default theme.\n\
+        "# An example {app} theme: every value of the default theme.\n\
          #\n\
          # To make your own: copy this file in this folder, rename the copy (e.g. mine.toml),\n\
          # remove the '# ' in front of the values you want to change, and change them. Pick it\n\
-         # in the Kiradock menu → Theme (or theme = \"mine\" under [dock] in config.toml).\n\
+         # in the app menu → Theme (or theme = \"mine\" under [dock] in config.toml).\n\
          # Saving the file updates the dock at once. Values left out come from the theme named\n\
          # in based_on (\"default\" if left out). This file itself isn't offered as a theme.\n\
          \n\
          # based_on = \"default\"\n\
          \n\
-         {commented}"
+         {commented}",
+        app = crate::brand::NAME,
     );
     let written = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, text));
     if let Err(e) = written {

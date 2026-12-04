@@ -7,7 +7,7 @@ use crate::anim::fx;
 use crate::theme::{self, Preset};
 
 thread_local! {
-    /// The effect level picked in the Kiradock menu (6.3); `None` = the theme's preset.
+    /// The effect level picked in the app menu (6.3); `None` = the theme's preset.
     static EFFECTS_SETTING: Cell<Option<Preset>> = const { Cell::new(None) };
     /// The theme config.toml names (6.1).
     static THEME_NAME: RefCell<String> = RefCell::new("default".into());
@@ -34,10 +34,15 @@ pub(super) fn apply_settings(dock: &mut Dock, settings: config::DockSettings) {
     THEME_NAME.with(|n| *n.borrow_mut() = settings.theme);
     want_sizes(settings.reserve_size, settings.overlay_size);
     want_taskbar(settings.taskbar);
-    want_mode(settings.mode); // (both applied from the message loop)
+    want_keep_up(settings.keep_up);
+    want_mode(settings.mode); // (all three applied from the message loop)
+    want_top_bar(settings.top_bar); // (this one too, 8.0a)
+    want_top_bar_fx(settings.top_bar_trail, settings.top_bar_effects);
+    want_top_bar_look(settings.top_bar_look);
+    want_top_bar_clock(settings.top_bar_clock);
 }
 
-/// The effect level (anim/fx): the user's pick in the Kiradock menu, else the theme's preset —
+/// The effect level (anim/fx): the user's pick in the app menu, else the theme's preset —
 /// and none at all while Windows' "Animation effects" are off (the user asked for less motion).
 fn effect_level() -> Preset {
     if !animations_enabled() {
@@ -166,6 +171,7 @@ pub(super) fn reload_config(hwnd: HWND) {
                 apply_settings(&mut dock, config.dock);
                 dock.replace_sections(config.sections)
             });
+            want_top_bar_widgets(config.top_bar.widgets()); // (8.0c)
             if cfg!(debug_assertions) {
                 eprintln!("{} config: reloaded ({change:?})", log_time());
             }

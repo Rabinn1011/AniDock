@@ -133,6 +133,29 @@ impl Widget for Bluetooth {
         }
     }
 
+    /// Each device's sign and its lowest battery, side by side ("🎧 80%"); none: a dim sign.
+    fn compact(&self) -> Vec<super::Piece> {
+        use super::Piece;
+        if self.devices.is_empty() {
+            return vec![
+                Piece::new(Kind::Other.glyph(), Text::Icon, 15.0).tinted(DIM),
+                Piece::new("–", Text::Label, 10.0),
+            ];
+        }
+        let mut pieces = Vec::new();
+        for device in self.devices.iter().take(MAX_SHOWN) {
+            pieces.push(Piece::new(device.kind.glyph(), Text::Icon, 15.0));
+            let level = device.lowest();
+            let value = Piece::new(format!("{level}%"), Text::Value, 32.0);
+            pieces.push(match level {
+                0..=10 => value.tinted(RED),
+                11..=20 => value.tinted(AMBER),
+                _ => value,
+            });
+        }
+        pieces
+    }
+
     fn hover(&self) -> Option<String> {
         if self.devices.is_empty() {
             return Some("No connected Bluetooth device reports its battery".into());

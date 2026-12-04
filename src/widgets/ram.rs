@@ -75,6 +75,13 @@ impl Widget for Ram {
         canvas.readout("RAM", self.percent, graph, rect);
     }
 
+    fn compact(&self) -> Vec<super::Piece> {
+        vec![
+            super::Piece::new("RAM", super::Text::Label, 28.0),
+            super::Piece::new(super::percent(self.percent), super::Text::Value, 32.0),
+        ]
+    }
+
     fn hover(&self) -> Option<String> {
         self.percent?;
         Some(format!(

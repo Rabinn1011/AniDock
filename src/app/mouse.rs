@@ -39,16 +39,67 @@ pub(super) fn wheel_point(hwnd: HWND, lparam: LPARAM) -> (f32, f32) {
 thread_local! {
     /// Wheel movement not yet worth a whole notch (touchpads scroll in small pieces).
     static WHEEL_REST: Cell<i32> = const { Cell::new(0) };
+    /// A touchpad scroll is going on until then (see `from_touchpad`).
+    static TOUCHPAD_UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
 }
+
+/// Wheel messages this close together belong to one scroll gesture (ms).
+const GESTURE_GAP_MS: u64 = 300;
 
 /// Whole wheel notches in a WM_MOUSEWHEEL (positive = away from you = up), keeping the
 /// leftover for the next one. A notch is WHEEL_DELTA (120) of the signed high word of `wparam`.
+///
+/// From a touchpad, positive = fingers moving *up* (user: swiping down raised the volume —
+/// with Windows' default touchpad setting, "down motion scrolls up", a swipe down arrives as
+/// wheel-up). So for a touchpad set that way the sign is turned round; a mouse wheel, or a
+/// touchpad set to "down motion scrolls down", is left as it is.
 pub(super) fn wheel_notches(wparam: WPARAM) -> i32 {
     const WHEEL_DELTA: i32 = 120;
-    let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+    let mut delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+    if from_touchpad(delta) && touchpad_scrolls_naturally() {
+        delta = -delta;
+    }
     let total = WHEEL_REST.get() + delta;
     WHEEL_REST.set(total % WHEEL_DELTA); // `%` keeps the sign: -130 → -1 notch, -10 left
     total / WHEEL_DELTA
+}
+
+/// Is this wheel message (`delta`) part of a touchpad scroll? Windows doesn't say:
+/// `GetCurrentInputMessageSource` called every two-finger scroll "not a touchpad" (tried
+/// live). But a mouse wheel moves in whole notches (120) and a touchpad in small pieces
+/// (3, 4, 39, ... in the log) — so a gesture with any piece that isn't a whole notch is a
+/// touchpad, and stays one until the scrolling pauses (a flick also sends an exact 120 now and
+/// then). A free-spinning, high-resolution mouse wheel would count as a touchpad too.
+fn from_touchpad(delta: i32) -> bool {
+    let now = Instant::now();
+    let going = TOUCHPAD_UNTIL.get().is_some_and(|until| now < until);
+    if going || delta % 120 != 0 {
+        TOUCHPAD_UNTIL.set(Some(now + Duration::from_millis(GESTURE_GAP_MS)));
+        true
+    } else {
+        false
+    }
+}
+
+/// Windows' touchpad "Scrolling direction" (Settings → Bluetooth & devices → Touchpad):
+/// `ScrollDirection` 0 (or never set) = "down motion scrolls up", the default — content follows
+/// the fingers, so a swipe down arrives as wheel-up. 1 = "down motion scrolls down".
+fn touchpad_scrolls_naturally() -> bool {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\PrecisionTouchPad"),
+            w!("ScrollDirection"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut value as *mut u32 as *mut _),
+            Some(&mut size),
+        )
+    };
+    read.is_err() || value == 0
 }
 
 /// Has the mouse moved far enough from where the button went down to count as a drag?
@@ -78,7 +129,7 @@ pub(super) fn start_drag(hwnd: HWND, index: usize, lparam: LPARAM) {
         eprintln!("{} drag icon {index}", log_time());
     }
     // Made after the dock borrow ends: creating a window sends messages.
-    match ghost::Ghost::new(pixels.as_ref(), dock_dpi(unsafe { GetDpiForWindow(hwnd) })) {
+    match ghost::Ghost::new(pixels.as_ref(), dock_dpi(screen_dpi(hwnd))) {
         Ok(g) => GHOST.with(|cell| *cell.borrow_mut() = Some(g)),
         Err(e) => eprintln!("drag window failed: {e}"), // the drag still works, unseen
     }
@@ -139,8 +190,12 @@ pub(super) fn update_ghost(dock: &Dock) {
     });
 }
 
-/// Which part of the status island is at (`x`, `y`) (window coordinates, logical px)?
+/// Which part of the status island is at (`x`, `y`) (the dock window's coordinates, logical
+/// px)? None while the status items are in the top bar (8.0a: its own window handles them).
 pub(super) fn status_part(x: f32, y: f32) -> Option<status::Part> {
+    if status_on_top() {
+        return None;
+    }
     STATUS.with(|s| s.try_borrow().ok()?.hit(x, y))
 }
 
@@ -264,14 +319,33 @@ pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
             x,
             bottom,
         })
+    } else if let Some(i) = app_id.strip_prefix(WIDGET_KEY) {
+        // A widget of the top bar's (8.0c): its label, read now, under it.
+        let i: usize = i.parse().ok()?;
+        bar_widget_label(i).map(|(name, x, top)| dock::PreviewFacts {
+            name,
+            windows: Vec::new(),
+            pixels: None,
+            x,
+            bottom: top,
+        })
     } else {
         DOCK.with(|d| Some(d.try_borrow().ok()?.preview_facts(app_id)))?
     };
-    let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
-    let dpi = dock_dpi(unsafe { GetDpiForWindow(main) });
+    // A status item's label while they're in the top bar (8.0a): measured from the bar's
+    // window, at the screen's own scale, hanging below it. The bar's widgets' too (8.0c).
+    let status_key = app_id.starts_with("status:") || app_id.starts_with(WIDGET_KEY);
+    let top = TOP_HWND.load(Ordering::SeqCst);
+    let (window, dpi, below) = if status_key && status_on_top() && top != 0 {
+        let top = HWND(top as *mut _);
+        (top, unsafe { GetDpiForWindow(top) }, true)
+    } else {
+        let main = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+        (main, dock_dpi(screen_dpi(main)), false)
+    };
     let scale = dpi as f32 / 96.0;
     let mut r = RECT::default();
-    unsafe { GetWindowRect(main, &mut r).ok()? };
+    unsafe { GetWindowRect(window, &mut r).ok()? };
     Some(facts.map(|f| preview::Facts {
         app_id: app_id.to_owned(),
         name: f.name,
@@ -280,5 +354,6 @@ pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
         x: r.left + (f.x * scale).round() as i32,
         bottom: r.top + (f.bottom * scale).round() as i32,
         dpi,
+        below,
     }))
 }

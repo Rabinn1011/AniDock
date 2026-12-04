@@ -12,7 +12,7 @@ use std::cell::Cell;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Result, w};
+use windows::core::Result;
 
 /// Posted to the dock when the mouse moves onto the strip.
 pub const MOUSE_MSG: u32 = WM_APP + 14;
@@ -33,7 +33,7 @@ fn create(bar: HWND) -> Result<HWND> {
     }
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class_name = w!("KiradockEdgeReveal");
+        let class_name = wide!(crate::brand::ID, "EdgeReveal");
         let wc = WNDCLASSW {
             hInstance: instance.into(),
             lpszClassName: class_name,
@@ -47,7 +47,7 @@ fn create(bar: HWND) -> Result<HWND> {
         let hwnd = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class_name,
-            w!("Kiradock edge reveal"),
+            wide!(crate::brand::NAME, " edge reveal"),
             WS_POPUP,
             0,
             0,
@@ -102,7 +102,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 LRESULT(0)
             }
-            // Asked to close (e.g. .NET's CloseMainWindow picked us): that means "quit Kiradock",
+            // Asked to close (e.g. .NET's CloseMainWindow picked us): that means "quit the dock",
             // so pass it to the dock, as the edge guard does.
             WM_CLOSE => {
                 if let Some(bar) = BAR.get() {

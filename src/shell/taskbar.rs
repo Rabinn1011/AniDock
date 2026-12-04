@@ -1,4 +1,4 @@
-//! The real Windows taskbar: get it out of the way while Kiradock runs, and always put it back.
+//! The real Windows taskbar: get it out of the way while the dock runs, and always put it back.
 //!
 //! Two modes:
 //!  - `Hidden` (default): auto-hide *and* hide the taskbar windows outright. Every exit path
@@ -127,13 +127,13 @@ pub fn restore() {
         show_taskbars(SW_SHOWNA);
     }
     set_state(ORIGINAL.load(Ordering::SeqCst));
-    // Delete the file only if it's still ours (another Kiradock may have taken it over).
+    // Delete the file only if it's still ours (another dock may have taken it over).
     if read_saved().is_some_and(|s| s.owner == Some(std::process::id())) {
         delete_saved();
     }
 }
 
-/// Escape hatch for `kiradock --restore-taskbar`: undo a previous run that died.
+/// Escape hatch for `<exe> --restore-taskbar`: undo a previous run that died.
 /// Returns false if there was nothing saved (taskbar windows are re-shown either way).
 pub fn restore_saved() -> bool {
     show_taskbars(SW_SHOWNA);
@@ -142,7 +142,7 @@ pub fn restore_saved() -> bool {
 
 /// Restore from the saved-setting file, if there is one — used once a dock has died (a clean
 /// exit deletes the file). With `owner`, only a file written by that process counts: a
-/// watchdog must never act on a file belonging to a *different*, still-running Kiradock
+/// watchdog must never act on a file belonging to a *different*, still-running dock
 /// (found in 1.9: a slow-exiting dock's watchdog "restored" the next dock's file mid-run, and
 /// when that dock was then killed, its own watchdog found nothing to restore).
 /// Returns whether it restored anything.
@@ -264,18 +264,18 @@ unsafe extern "system" fn on_explorer_show(
 
 // --- Saved-setting file --------------------------------------------------------------------
 
-/// `%LOCALAPPDATA%\Kiradock\taskbar-state.txt`
+/// `%LOCALAPPDATA%\<app>\taskbar-state.txt`
 fn state_file_path() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA")?;
     Some(
         PathBuf::from(base)
-            .join("Kiradock")
+            .join(crate::brand::ID)
             .join("taskbar-state.txt"),
     )
 }
 
 /// Contents of the saved-setting file: the user's original taskbar flags, and the process ID
-/// of the Kiradock that wrote it. Format: `<state> <pid>` (older files: just `<state>`).
+/// of the dock that wrote it. Format: `<state> <pid>` (older files: just `<state>`).
 struct Saved {
     state: u32,
     owner: Option<u32>,

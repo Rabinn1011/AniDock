@@ -14,7 +14,7 @@
 //! let it show.
 //!
 //! **Effect level** (`set_level`): none / subtle / anime / manga — the theme's preset, or the user's
-//! pick in the Kiradock menu → Effects, and *none* whenever Windows' "Animation effects" are off
+//! pick in the app menu → Effects, and *none* whenever Windows' "Animation effects" are off
 //! (Settings → Accessibility → Visual effects: the user asked for less motion). Each effect says
 //! which level it needs; the hover trail and the unpin poof need *subtle*. Functional motion —
 //! magnification, slides, pop-ins, the launch bounce — isn't an effect and always plays.

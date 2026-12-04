@@ -6,7 +6,7 @@
 //! reveals it if the mouse is actually over that sliver, so a topmost window of ours covering
 //! the edge blocks the reveal (measured in 1.3).
 //!
-//! Nice property: if Kiradock dies, this window dies with it and the edge reveals the taskbar
+//! Nice property: if the dock dies, this window dies with it and the edge reveals the taskbar
 //! again — exactly the safe failure we chose auto-hide for.
 //!
 //! Like the bar, it has no redirection bitmap and we never draw into it, so it's fully see-
@@ -17,7 +17,7 @@ use std::cell::Cell;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Result, w};
+use windows::core::Result;
 
 thread_local! {
     static GUARD: Cell<Option<HWND>> = const { Cell::new(None) };
@@ -38,7 +38,7 @@ pub fn create(bar: HWND) -> Result<()> {
     }
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class_name = w!("KiradockEdgeGuard");
+        let class_name = wide!(crate::brand::ID, "EdgeGuard");
         let wc = WNDCLASSW {
             hInstance: instance.into(),
             lpszClassName: class_name,
@@ -52,7 +52,7 @@ pub fn create(bar: HWND) -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class_name,
-            w!("Kiradock edge guard"),
+            wide!(crate::brand::NAME, " edge guard"),
             WS_POPUP,
             0,
             0,
@@ -101,7 +101,7 @@ pub fn hide() {
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         // Someone asked the guard to close — e.g. .NET's `CloseMainWindow`, which picks the
-        // topmost unowned window, i.e. us. That should mean "quit Kiradock" (so the taskbar
+        // topmost unowned window, i.e. us. That should mean "quit the dock" (so the taskbar
         // gets restored), not "silently drop the guard". Pass it to the bar.
         // The guard sits on the screen's bottom edge too: tell the dock the mouse is there, as
         // the edge reveal strip would (7.1b; it may be under the guard).

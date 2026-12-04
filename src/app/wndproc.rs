@@ -18,14 +18,20 @@ pub(super) extern "system" fn wndproc(
                 taskbar::apply();
                 appbar::register(hwnd);
                 trayicon::add(hwnd); // the new Explorer has an empty tray
-                relayout(hwnd, GetDpiForWindow(hwnd));
+                relayout(hwnd, screen_dpi(hwnd));
+                reclaim_top_bar(); // the top bar's edge too (8.0a)
+                LRESULT(0)
+            }
+            // The top bar setting changed (8.0a): make / remove / re-place it.
+            TOP_MSG => {
+                sync_top_bar();
                 LRESULT(0)
             }
             // The shell says something changed on our edge (e.g. the taskbar moved/resized).
             appbar::CALLBACK_MSG => {
                 match wparam.0 as u32 {
                     ABN_POSCHANGED => {
-                        relayout(hwnd, GetDpiForWindow(hwnd));
+                        relayout(hwnd, screen_dpi(hwnd));
                     }
                     // A fullscreen app opened or closed (lparam = which). Only a nudge: we
                     // check for ourselves (see fullscreen.rs).
@@ -42,6 +48,17 @@ pub(super) extern "system" fn wndproc(
             // A system setting changed — maybe "Animation effects" (Settings → Accessibility →
             // Visual effects). Cheap to re-check whatever it was.
             WM_SETTINGCHANGE => {
+                if cfg!(debug_assertions) {
+                    // Which announcement it was (the wallpaper fix found Settings' timing so).
+                    let name = if lparam.0 != 0 {
+                        windows::core::PCWSTR(lparam.0 as *const u16)
+                            .to_string()
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    eprintln!("{} settingchange: action {} {name:?}", log_time(), wparam.0);
+                }
                 menu::follow_dark_mode(); // maybe the app colour mode (light/dark) changed
                 look::set_animate(animations_enabled());
                 trayicon::refresh(hwnd); // maybe the Windows mode (light/dark) changed
@@ -49,13 +66,23 @@ pub(super) extern "system" fn wndproc(
                     request_frame(); // transparency effects switched: blur on/off
                 }
                 tick_clock(hwnd); // maybe the time/date format changed
+                if wparam.0 == SPI_SETLOGICALDPIOVERRIDE.0 as usize {
+                    // The display scale changed (8.2): the dock window may never get
+                    // WM_DPICHANGED (see `screen_dpi`), so lay it out at the screen's DPI now.
+                    relayout(hwnd, screen_dpi(hwnd));
+                }
+                crate::shell::behind::forget_wallpaper(); // (Mica's measure reads it afresh)
                 want_backdrop(); // maybe the wallpaper changed (6.2b)
+                measure_top_ink(); // the top bar judges its wallpaper band again (8.0b)
+                // ...and both again a little later: the new wallpaper may not be in place yet.
+                WALLPAPER_CHECKS.set(WALLPAPER_RECHECK_MS.len());
+                SetTimer(Some(hwnd), WALLPAPER_TIMER, WALLPAPER_RECHECK_MS[0], None);
                 apply_effect_level(); // maybe "Animation effects" went off: effects off
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             // Screen resolution changed.
             WM_DISPLAYCHANGE => {
-                relayout(hwnd, GetDpiForWindow(hwnd));
+                relayout(hwnd, screen_dpi(hwnd));
                 LRESULT(0)
             }
             // Scaling changed (Settings → Display → Scale). New DPI = low 16 bits of wparam.
@@ -133,7 +160,7 @@ pub(super) extern "system" fn wndproc(
                 if is_taskbar(GetForegroundWindow()) && !tray::busy() {
                     // Win+X menu (or another taskbar popup) open: it keeps the focus on the
                     // hidden taskbar while it's up — taking it would close the menu (found
-                    // 3.4: right-click on the sparkle, menu vanished after 600 ms). Look
+                    // 3.4: right-click on the Start button, menu vanished after 600 ms). Look
                     // again later; cheap, and only while the hidden taskbar has the focus.
                     let open = taskbar_popup_open();
                     if open {
@@ -188,6 +215,23 @@ pub(super) extern "system" fn wndproc(
                 update_scene();
                 LRESULT(0)
             }
+            WM_TIMER if wparam.0 == WALLPAPER_TIMER => {
+                let left = WALLPAPER_CHECKS.get().saturating_sub(1);
+                WALLPAPER_CHECKS.set(left);
+                match WALLPAPER_RECHECK_MS.get(WALLPAPER_RECHECK_MS.len() - left) {
+                    Some(&ms) if left > 0 => {
+                        SetTimer(Some(hwnd), WALLPAPER_TIMER, ms, None);
+                    }
+                    _ => {
+                        let _ = KillTimer(Some(hwnd), WALLPAPER_TIMER);
+                    }
+                }
+                // The same file can hold a new picture (Windows' own copy of it): read afresh.
+                crate::shell::behind::forget_wallpaper();
+                want_backdrop();
+                measure_top_ink();
+                LRESULT(0)
+            }
             WM_TIMER if wparam.0 == BEHIND_TIMER => {
                 measure_backdrop(hwnd);
                 LRESULT(0)
@@ -203,6 +247,11 @@ pub(super) extern "system" fn wndproc(
             // Dock modes (7.1b): see hiding.rs.
             MODE_MSG => {
                 mode_changed(hwnd);
+                LRESULT(0)
+            }
+            // A pin widget was clicked (dock or top bar): flip "Keep dock up".
+            widgets::pin::TOGGLE_MSG => {
+                toggle_keep_up();
                 LRESULT(0)
             }
             WM_HOTKEY if wparam.0 as i32 == HOTKEY_ID => {
@@ -243,6 +292,7 @@ pub(super) extern "system" fn wndproc(
                         d.try_borrow_mut()
                             .is_ok_and(|mut d| d.devices_changed(soon))
                     });
+                    let any = bar_widgets_due_by(soon, true) | any; // the top bar's (8.0c)
                     if any {
                         tick_widgets(hwnd); // re-arms the widget timer for `soon`
                     }
@@ -287,21 +337,24 @@ pub(super) extern "system" fn wndproc(
                     start_drag(hwnd, i, lparam);
                     return LRESULT(0);
                 }
-                // Over the status island: highlight it, and the dock isn't hovered.
+                // Over the status island: highlight it, and the dock isn't hovered. (Not while
+                // the status items are in the top bar, 8.0a: then the top bar handles them.)
                 let (x, y) = (mouse_x(hwnd, lparam), mouse_y(hwnd, lparam));
                 let part = status_part(x, y);
-                let changed = STATUS.with(|s| {
-                    s.try_borrow_mut().is_ok_and(|mut s| {
-                        // `|` (not `||`): do both.
-                        s.set_hover(part) | s.set_pointer(Some((x, y)))
-                    })
-                });
+                let island_here = !status_on_top();
+                let changed = island_here
+                    && STATUS.with(|s| {
+                        s.try_borrow_mut().is_ok_and(|mut s| {
+                            // `|` (not `||`): do both.
+                            s.set_hover(part) | s.set_pointer(Some((x, y)))
+                        })
+                    });
                 if changed {
                     request_frame();
                 }
                 // On the battery or the speaker: its hover label (5.4, 5.7).
                 let label = STATUS.with(|s| {
-                    let s = s.try_borrow().ok()?;
+                    let s = s.try_borrow().ok().filter(|_| island_here)?;
                     if s.on_battery(x, y) {
                         Some(BATTERY_KEY)
                     } else if s.on_speaker(x, y) {
@@ -332,10 +385,11 @@ pub(super) extern "system" fn wndproc(
                 release_squash();
                 set_pointer(None);
                 backdrop_if_due(); // waited for the pointer to leave (6.2b)
-                let changed = STATUS.with(|s| {
-                    s.try_borrow_mut()
-                        .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
-                });
+                let changed = !status_on_top()
+                    && STATUS.with(|s| {
+                        s.try_borrow_mut()
+                            .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
+                    });
                 if changed {
                     request_frame();
                 }
@@ -343,6 +397,7 @@ pub(super) extern "system" fn wndproc(
             }
             WM_LBUTTONDOWN => {
                 preview::hide(); // a click on the dock closes the preview, as on the taskbar
+                crate::ui::switcher::close(); // and the app switcher (8.0f)
                 // The click that just closed this icon's menu (see `show_menu`): not a click.
                 if SWALLOW_PRESS
                     .take()
@@ -428,7 +483,8 @@ pub(super) extern "system" fn wndproc(
                                 let (_, window_top, ..) = LAST_PLACEMENT.get();
                                 let scale = dock_scale(hwnd);
                                 let bar_top = window_top + (dock::HEADROOM * scale) as i32;
-                                tray::toggle(TRAY_WAS_OPEN.get(), bar_top - (8.0 * scale) as i32)
+                                let place = tray::Place::Above(bar_top - (8.0 * scale) as i32);
+                                tray::toggle(TRAY_WAS_OPEN.get(), place)
                             }
                             status::Part::Clock => winops::press_keys(&[VK_LWIN, VK_N]),
                             status::Part::Quick => winops::press_keys(&[VK_LWIN, VK_A]),
@@ -523,7 +579,7 @@ pub(super) extern "system" fn wndproc(
                 }
                 LRESULT(0)
             }
-            // Our tray icon was clicked (left or right): the Kiradock menu.
+            // Our tray icon was clicked (left or right): the app menu.
             trayicon::CALLBACK_MSG => {
                 if let Some(at) = trayicon::menu_at(wparam, lparam) {
                     show_tray_menu(hwnd, at);
@@ -571,6 +627,7 @@ pub(super) extern "system" fn wndproc(
                     d.try_borrow_mut()
                         .is_ok_and(|mut d| d.widgets_woken(Instant::now()))
                 });
+                let any = bar_widgets_due_by(Instant::now(), false) | any; // the top bar's
                 if any {
                     tick_widgets(hwnd);
                 }
@@ -612,7 +669,7 @@ pub(super) extern "system" fn wndproc(
                 LRESULT(0)
             }
             RELAYOUT_LATER_MSG => {
-                relayout(hwnd, GetDpiForWindow(hwnd));
+                relayout(hwnd, screen_dpi(hwnd));
                 LRESULT(0)
             }
             LAUNCH_FAILED_MSG => {
@@ -621,10 +678,11 @@ pub(super) extern "system" fn wndproc(
                 LRESULT(0)
             }
             // Temporary way to quit until we have a menu.
-            // Right-click: the icon's menu, or the Kiradock menu on the bar's empty ends.
+            // Right-click: the icon's menu, or the app menu on the bar's empty ends.
             // On the Start button: Windows' own Win+X menu (Power User menu), as on the taskbar.
             WM_RBUTTONUP => {
                 preview::hide();
+                crate::ui::switcher::close();
                 if on_start(hwnd, lparam) {
                     winops::press_keys(&[VK_LWIN, VK_X]);
                 } else if !DRAGGING.get() {
@@ -636,6 +694,7 @@ pub(super) extern "system" fn wndproc(
             WM_ENDSESSION => {
                 if wparam.0 != 0 {
                     appbar::unregister(hwnd);
+                    release_top_bar();
                     trayicon::remove(hwnd);
                     taskbar::restore();
                 }
@@ -643,6 +702,7 @@ pub(super) extern "system" fn wndproc(
             }
             WM_DESTROY => {
                 appbar::unregister(hwnd); // give the screen edge back first
+                release_top_bar(); // and the top bar's (8.0a)
                 trayicon::remove(hwnd);
                 taskbar::restore(); // then the user's own taskbar setting
                 // Then release GPU objects (if busy, they're freed when the thread ends).

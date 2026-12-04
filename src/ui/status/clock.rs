@@ -43,7 +43,52 @@ pub(super) fn format_date(t: &SYSTEMTIME) -> String {
     String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
 }
 
-pub(super) fn clock_font(dwrite: &IDWriteFactory) -> Result<IDWriteTextFormat> {
+/// The top bar's date (8.0a): weekday, day and short month — "Wed 2 Dec" or "Wed Dec 2",
+/// whichever order the user's short date puts day and month in. The names come from Windows
+/// in the user's language ("Çar 2 Ara").
+pub(super) fn format_bar_date(t: &SYSTEMTIME) -> String {
+    let picture = if day_first(&short_date_pattern()) {
+        w!("ddd d MMM")
+    } else {
+        w!("ddd MMM d")
+    };
+    let mut buf = [0u16; 64];
+    let n = unsafe {
+        GetDateFormatEx(
+            PCWSTR::null(),
+            Default::default(), // no flags: the picture says it all
+            Some(t),
+            picture,
+            Some(&mut buf),
+            PCWSTR::null(),
+        )
+    };
+    String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
+}
+
+/// The user's short-date pattern, e.g. "M/d/yyyy" or "dd.MM.yyyy".
+fn short_date_pattern() -> String {
+    let mut buf = [0u16; 80];
+    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SSHORTDATE, Some(&mut buf)) };
+    String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
+}
+
+/// Does `pattern` (a Windows date pattern) put the day before the month? Text in quotes
+/// ('de') doesn't count. No day or no month → day first.
+pub(super) fn day_first(pattern: &str) -> bool {
+    let mut quoted = false;
+    for c in pattern.chars() {
+        match c {
+            '\'' => quoted = !quoted,
+            'd' if !quoted => return true,
+            'M' if !quoted => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+pub(super) fn clock_font(dwrite: &IDWriteFactory, size: f32) -> Result<IDWriteTextFormat> {
     unsafe {
         let font = dwrite.CreateTextFormat(
             &crate::theme::font(), // the theme's text font (6.1)
@@ -51,7 +96,7 @@ pub(super) fn clock_font(dwrite: &IDWriteFactory) -> Result<IDWriteTextFormat> {
             DWRITE_FONT_WEIGHT_NORMAL,
             DWRITE_FONT_STYLE_NORMAL,
             DWRITE_FONT_STRETCH_NORMAL,
-            FONT_SIZE,
+            size,
             w!(""),
         )?;
         font.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;

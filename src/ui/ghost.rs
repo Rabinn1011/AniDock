@@ -23,7 +23,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Result, w};
+use windows::core::Result;
 
 use crate::anim::dust::Puffs;
 use crate::apps::icons::Pixels;
@@ -131,7 +131,7 @@ impl Ghost {
 
             // 3) The window: borderless, see-through to the mouse, never activated, on top.
             let instance = GetModuleHandleW(None)?;
-            let class_name = w!("KiradockGhost");
+            let class_name = wide!(crate::brand::ID, "Ghost");
             let wc = WNDCLASSW {
                 hInstance: instance.into(),
                 lpszClassName: class_name,
@@ -147,7 +147,7 @@ impl Ghost {
                     | WS_EX_TOPMOST
                     | WS_EX_NOACTIVATE,
                 class_name,
-                w!("Kiradock drag"),
+                wide!(crate::brand::NAME, " drag"),
                 WS_POPUP,
                 0,
                 0,

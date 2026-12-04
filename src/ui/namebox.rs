@@ -18,7 +18,6 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Result, w};
@@ -98,7 +97,7 @@ unsafe fn run(
 ) -> Result<Option<String>> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
-        let class = w!("KiradockNameBox");
+        let class = wide!(crate::brand::ID, "NameBox");
         let wc = WNDCLASSW {
             hInstance: instance.into(),
             lpszClassName: class,
@@ -108,7 +107,7 @@ unsafe fn run(
         };
         RegisterClassW(&wc); // fails harmlessly the second time (already registered)
 
-        let scale = GetDpiForWindow(owner) as f32 / 96.0;
+        let scale = crate::app::screen_dpi(owner) as f32 / 96.0;
         let px = |v: f32| (v * scale).round() as i32;
         let (w, h) = (px(WIDTH), px(HEIGHT));
         // Centred above `at`, kept on its monitor.
@@ -127,7 +126,7 @@ unsafe fn run(
         let popup = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
             class,
-            w!("Kiradock name"),
+            wide!(crate::brand::NAME, " name"),
             WS_POPUP,
             x,
             y,

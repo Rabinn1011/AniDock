@@ -1,4 +1,4 @@
-// Kiradock — a magnifying dock replacing the Windows taskbar: pinned + running apps; click to
+// The dock: a magnifying dock replacing the Windows taskbar: pinned + running apps; click to
 // launch / focus / minimize / cycle, drag to reorder / pin / unpin. The bar reserves the bottom edge, moves the real taskbar
 // aside, and a panic hook + watchdog process put the taskbar back even if the dock crashes.
 //
@@ -12,6 +12,9 @@
 // In release builds the "windows" subsystem means no console pops up.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// The app's name (brand.rs), first: its `wide!` macro is used everywhere below.
+#[macro_use]
+mod brand;
 // The code is grouped by area, one folder each (see each folder's mod.rs):
 mod anim; // springs, tweens, dust effect
 mod app; // the dock process: startup, window messages, frames, mouse, menus
@@ -28,6 +31,11 @@ use windows::core::Result;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // After a rename, the old name's settings move over (once) before anything reads them.
+    // (The watchdog is started by a dock that has done it already.)
+    if !args.iter().any(|a| a == "--watchdog") {
+        shell::migrate::run();
+    }
     if args.iter().any(|a| a == "--restore-taskbar") {
         if taskbar::restore_saved() {
             println!("Taskbar setting restored.");

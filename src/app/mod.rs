@@ -3,11 +3,12 @@
 //!   wndproc.rs  every window message, handed to the parts below
 //!   frame.rs    drawing frames, the window region and placement, the clock tick
 //!   mouse.rs    hover, clicks, previews, dragging
-//!   menus.rs    right-click / Kiradock / tray menus
+//!   menus.rs    right-click / app / tray menus
 //!   sections.rs the menus' section entries: add widget, new / rename / move / delete (4.4c)
 //!   reload.rs   live config reload (4.5)
 //!   events.rs   window events, flashing, desktop state, fullscreen, re-sync
 //!   hiding.rs   dock modes: reserve the edge, or slide away over windows (7.1b)
+//!   topbar.rs   the top bar: the status items in a strip along the top of the screen (8.0a)
 
 mod behind;
 mod events;
@@ -19,6 +20,7 @@ mod mouse;
 pub(crate) mod profile;
 mod reload;
 mod sections;
+mod topbar;
 mod wndproc;
 
 // The app's files call each other's functions; these make them all visible in every
@@ -32,6 +34,7 @@ use menus::*;
 use mouse::*;
 use reload::*;
 use sections::*;
+use topbar::*;
 use wndproc::*;
 
 use crate::apps::{jumplist, tracker, winops};
@@ -57,8 +60,8 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, DeleteObject, MONITOR_DEFAULTTONULL, MonitorFromRect, RGN_OR,
-    ScreenToClient, SetWindowRgn,
+    CombineRgn, CreateRectRgn, DeleteObject, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
+    MonitorFromRect, MonitorFromWindow, RGN_OR, ScreenToClient, SetWindowRgn,
 };
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
@@ -70,7 +73,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, GetDpiForWindow,
+    MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
@@ -263,6 +267,33 @@ const CONFIG_TIMER: usize = 8;
 const FULLSCREEN_TIMER: usize = 9;
 const FULLSCREEN_RECHECK_MS: u32 = 250;
 const FULLSCREEN_RECHECKS: u8 = 4;
+/// Timer ID (fix after 8.0f, user: back on a dark wallpaper the top bar kept dark text): look at
+/// the wallpaper again 1 s and 3 s after a setting changed. Windows 11's Settings sends ONE
+/// announcement ("WindowsThemeElement") *before* the new picture is in place — measured at once,
+/// it still found the old one — and nothing after.
+const WALLPAPER_TIMER: usize = 14;
+const WALLPAPER_RECHECK_MS: [u32; 2] = [1000, 2000];
+
+thread_local! {
+    /// The wallpaper re-checks still to come (`WALLPAPER_TIMER`).
+    static WALLPAPER_CHECKS: Cell<usize> = const { Cell::new(0) };
+}
+
+/// The DPI of the screen `hwnd` is on, read from the monitor (8.2). Windows doesn't reliably
+/// tell the dock window its DPI changed: after Settings → Display → Scale the top bar and the
+/// corner got WM_DPICHANGED, the dock window never did (only WM_DISPLAYCHANGE), and
+/// `GetDpiForWindow` kept the old value — the dock stayed at the old size and reserved the old
+/// strip. The monitor's own DPI is always current.
+pub(crate) fn screen_dpi(hwnd: HWND) -> u32 {
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+        let (mut x, mut y) = (0, 0);
+        match GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) {
+            Ok(()) if x > 0 => x,
+            _ => GetDpiForWindow(hwnd),
+        }
+    }
+}
 
 /// Shell hook codes (wParam of the "SHELLHOOK" message) for flashing (3.10): `HSHELL_FLASH`
 /// = `HSHELL_REDRAW | HSHELL_HIGHBIT` (the `windows` crate only has the parts).
@@ -277,9 +308,9 @@ pub fn run(args: &[String]) -> Result<()> {
     // succeeds but reports ERROR_ALREADY_EXISTS. Windows frees it when we exit (crash
     // included), so a stale one can't block the next start. `Local\` = this sign-in session.
     // The handle is never closed: it has to live as long as the process.
-    let _single = unsafe { CreateMutexW(None, false, w!(r"Local\Kiradock.Dock")) };
+    let _single = unsafe { CreateMutexW(None, false, wide!("Local\\", crate::brand::ID, ".Dock")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        println!("Kiradock is already running.");
+        println!("{} is already running.", crate::brand::NAME);
         return Ok(());
     }
     // Default: hide the taskbar completely. Auto-hide alone lets Windows pop the taskbar up
@@ -307,6 +338,10 @@ pub fn run(args: &[String]) -> Result<()> {
             appbar::unregister(HWND(raw as *mut _));
             trayicon::remove(HWND(raw as *mut _));
         }
+        let top = TOP_HWND.load(Ordering::SeqCst);
+        if top != 0 {
+            appbar::unregister(HWND(top as *mut _)); // the top bar's strip too (8.0a)
+        }
         default_hook(info);
         unsafe {
             let _ = TerminateProcess(GetCurrentProcess(), 101);
@@ -331,7 +366,7 @@ pub fn run(args: &[String]) -> Result<()> {
         menu::follow_dark_mode();
 
         let instance = GetModuleHandleW(None)?;
-        let class_name = w!("KiradockBar");
+        let class_name = wide!(crate::brand::ID, "Bar");
         let wc = WNDCLASSW {
             hInstance: instance.into(),
             lpszClassName: class_name,
@@ -352,7 +387,7 @@ pub fn run(args: &[String]) -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             class_name,
-            w!("Kiradock"),
+            wide!(crate::brand::NAME),
             WS_POPUP,
             0,
             0,
@@ -398,6 +433,7 @@ pub fn run(args: &[String]) -> Result<()> {
             apply_settings(&mut dock, config.dock);
             dock.update(&tracker);
         });
+        want_top_bar_widgets(config.top_bar.widgets()); // (8.0c)
         // The theme config.toml names (6.1), and an example theme file to start from.
         crate::theme::write_example();
         refresh_theme();
@@ -406,7 +442,7 @@ pub fn run(args: &[String]) -> Result<()> {
 
         // Place the bar where its strip will be (reserved once the taskbar is out of the way),
         // then the renderer (its GPU device should be ready by now), and draw once.
-        let dpi = GetDpiForWindow(hwnd);
+        let dpi = screen_dpi(hwnd);
         let (width, height, _) = place_bar(hwnd, dpi, false)?;
         let renderer = Renderer::new(
             hwnd,
@@ -451,8 +487,9 @@ pub fn run(args: &[String]) -> Result<()> {
         if args.iter().any(|a| a == "--test-panic") {
             SetTimer(Some(hwnd), TEST_PANIC_TIMER, 2000, None);
         }
+        let app = crate::brand::NAME;
         println!(
-            "Kiradock bar up: {width}x{height}px at DPI {dpi}, taskbar {mode:?}. Quit: right-click → Kiradock → Exit, or Ctrl+C."
+            "{app} bar up: {width}x{height}px at DPI {dpi}, taskbar {mode:?}. Quit: right-click → {app} → Exit, or Ctrl+C."
         );
 
         // The loop: handle messages; draw frames only when something changed or is animating.
@@ -468,17 +505,32 @@ pub fn run(args: &[String]) -> Result<()> {
                 RENDERER.with(|r| r.try_borrow().ok()?.as_ref().map(Renderer::frame_waitable));
             let mut handles: Vec<HANDLE> = waitable.filter(|_| want_frame).into_iter().collect();
             let frame = !handles.is_empty();
-            // The config folder's change handle (4.5) is always waited on, after the frame's.
+            // The top bar's frames (8.0a), on its own swap chain's signal, after the dock's.
+            let top = top_waitable();
+            handles.extend(top);
+            // The config folder's change handle (4.5) is always waited on, after the frames'.
             let watch = CONFIG_WATCH.with(|w| w.borrow().as_ref().map(config::Watch::handle));
             handles.extend(watch);
+            let timeout = if frame || top.is_some() {
+                FRAME_WAIT_MS
+            } else {
+                INFINITE
+            };
             let woke = MsgWaitForMultipleObjectsEx(
                 Some(&handles),
-                if frame { FRAME_WAIT_MS } else { INFINITE },
+                timeout,
                 QS_ALLINPUT,
                 MWMO_INPUTAVAILABLE,
             );
-            if watch.is_some() && woke.0 == WAIT_OBJECT_0.0 + frame as u32 {
+            let top_index = WAIT_OBJECT_0.0 + frame as u32;
+            let watch_index = top_index + top.is_some() as u32;
+            if watch.is_some() && woke.0 == watch_index {
                 config_folder_changed(hwnd);
+                continue;
+            }
+            // The top bar is ready for its frame (or it didn't signal in time: draw anyway).
+            if top.is_some() && (woke.0 == top_index || (woke == WAIT_TIMEOUT && !frame)) {
+                render_top();
                 continue;
             }
             // Safety net (found in 2.4): now and then the swap chain's "ready" signal never

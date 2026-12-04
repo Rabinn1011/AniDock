@@ -1,7 +1,7 @@
 [colours]
 # Text, glyphs, lines, highlights, the bar's edge — each use sets its own strength.
 ink = "#FFFFFF"
-# The bar's fill. How much of it shows is the look (Kiradock menu → Appearance).
+# The bar's fill. How much of it shows is the look (app menu → Appearance).
 bar = "#1E1E2A"
 # The focused app's pill, the Start sparkle.
 accent = "#8AB4FF"
@@ -30,7 +30,7 @@ font = "Segoe UI"
 [effects]
 # "none" (no effects), "subtle" (dust trail, unpin poof), "anime" (plus the anime
 # effects: an impact on every click) or "manga" (plus sound-effect lettering).
-# Also in the Kiradock menu → Effects.
+# Also in the app menu → Effects.
 preset = "subtle"
 # The dust clouds (hover trail, unpin poof): their light top, their shaded underside, and
 # the outline around the whole cloud.

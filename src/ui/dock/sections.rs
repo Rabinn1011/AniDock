@@ -150,6 +150,18 @@ impl Dock {
         Some(self.to_save())
     }
 
+    /// "Remove widget" (user, after 8.4): the widget at `index` goes, as when it's dragged off
+    /// the dock — it shrinks away (a `leaving` tile isn't saved). Returns the sections to save.
+    pub fn remove_widget(&mut self, index: usize) -> Option<Vec<Section>> {
+        let t = self.tiles.get_mut(index).filter(|t| t.widget.is_some())?;
+        t.leaving = true;
+        let id = t.app_id.clone();
+        self.sections_from_tiles();
+        self.forget_spot(&id);
+        self.rebuild();
+        Some(self.to_save())
+    }
+
     /// "Show graph" on a CPU / RAM widget (5.3): switch its mini graph on or off. Saved with
     /// the widget (`graph = true`). Returns the sections to save.
     pub fn toggle_graph(&mut self, index: usize) -> Option<Vec<Section>> {

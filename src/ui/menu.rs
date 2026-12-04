@@ -9,7 +9,7 @@
 //! been stable since Windows 10 1903 and widely used (Notepad++, Firefox, ...). If it ever
 //! disappears, `GetProcAddress` finds nothing and menus are simply light — nothing breaks.
 
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateDIBSection, DIB_RGB_COLORS, DeleteObject, HBITMAP,
 };
@@ -117,12 +117,38 @@ impl Menu {
     /// While it's open, Windows runs its own message loop: our window procedure keeps getting
     /// messages, so never call this while borrowing the dock.
     pub fn show(&self, hwnd: HWND, at: POINT) -> Option<u32> {
+        self.track(hwnd, at, TPM_BOTTOMALIGN | TPM_CENTERALIGN, None)
+    }
+
+    /// Show the menu opening *downwards* from `at` (its top-left corner there, as most
+    /// right-click menus), never over `keep_clear` (screen px) — the top bar's strip. Opened
+    /// with `show` from the bar, it had no room above the click, so Windows pushed it up to
+    /// the screen's top edge, where the bar (topmost too) covered its first row (user, after
+    /// 8.4). Same waiting and result as `show`.
+    pub fn show_below(&self, hwnd: HWND, at: POINT, keep_clear: RECT) -> Option<u32> {
+        // TPM_VERTICAL: if it must move to fit, it moves up or down, staying off `keep_clear`.
+        let avoid = TPMPARAMS {
+            cbSize: size_of::<TPMPARAMS>() as u32,
+            rcExclude: keep_clear,
+        };
+        let flags = TPM_TOPALIGN | TPM_LEFTALIGN | TPM_VERTICAL;
+        self.track(hwnd, at, flags, Some(&avoid))
+    }
+
+    fn track(
+        &self,
+        hwnd: HWND,
+        at: POINT,
+        place: TRACK_POPUP_MENU_FLAGS,
+        avoid: Option<&TPMPARAMS>,
+    ) -> Option<u32> {
         unsafe {
             // A menu only closes when you click elsewhere if its owner is the foreground
             // window (documented quirk). We got the right-click, so we're allowed to take it.
             let _ = SetForegroundWindow(hwnd);
-            let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_CENTERALIGN;
-            let picked = TrackPopupMenuEx(self.0, flags.0, at.x, at.y, hwnd, None);
+            let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | place;
+            let avoid = avoid.map(|a| a as *const TPMPARAMS);
+            let picked = TrackPopupMenuEx(self.0, flags.0, at.x, at.y, hwnd, avoid);
             // The other half of the quirk: make the window process one more message, or the
             // next menu may open and close at once.
             let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));

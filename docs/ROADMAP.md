@@ -1,4 +1,4 @@
-# Kiradock — Roadmap
+# AniDock — Roadmap
 
 Source of truth for **what's next**. Build one increment per sitting; each one should end in
 something you can run and see. The "why" lives in [PROJECT_SCOPE.md](PROJECT_SCOPE.md).
@@ -80,17 +80,20 @@ in the phase's "Budget check" line.
 
 ## Milestone — go public as FOSS (after Phase 3, when v0.1 is a daily driver)
 Repo stays **private** until this milestone is done.
-- ☐ P.1 Pick license (MIT/Apache-2.0 = permissive; GPL-3.0 = forks must stay open) and add LICENSE
-- ☐ P.1b App icon redesign (user, 3.4): the four-point sparkle reads as a generic "AI assistant" glyph.
+- ✅ P.1 License → **MIT** (2026-12-04; LICENSE + `license` in both Cargo.toml)
+- ✅ P.1b App icon redesign → **Lens** (2026-12-03; the .exe / installer icon comes with 8.5) (user, 3.4): the four-point sparkle reads as a generic "AI assistant" glyph.
   Design our own Kiradock mark; it's used by the Start button (dock.rs `sparkle_geometry`) and the tray
   icon (trayicon.rs `sparkle_outline`), plus the future .exe/installer icon.
-- ☐ P.2 **Rename the app** (user, 3.7b): "KiraDock" is already taken — a Mac-style magnifying dock launcher by
+- ✅ P.2 **Rename the app** → **AniDock** (2026-12-03) (user, 3.7b): "KiraDock" is already taken — a Mac-style magnifying dock launcher by
   haga-sys.jp in the Microsoft Store. Pick a new name (check GitHub / Store / trademarks), then rename
   everywhere: crate + exe, window classes (`KiradockBar`, ...), mutex `Local\Kiradock.Dock`, `%APPDATA%\Kiradock`
   + `%LOCALAPPDATA%\Kiradock` (migrate the old folders), HKCU Run value, tray icon tooltip, menus, docs.
 - ☐ P.3 Budget proof: measured idle RAM/CPU, side-by-side with Seelen UI / stock taskbar
-- ☐ P.4 README: screenshots + GIF, install, "how to restore the taskbar" note, contributing basics
-- ☐ P.5 Release build + GitHub Release; flip repo to public
+- ◐ P.4 README: screenshots + GIF, install, "how to restore the taskbar" note, contributing basics
+  (✅ 2026-12-04 text: status, features, budget, taskbar restore, building, SmartScreen note; screenshots + GIF
+  + install steps still to come with 8.5/8.6)
+- ◐ P.5 Release build + GitHub Release; flip repo to public (✅ 2026-12-04 repo renamed to AniDock and public;
+  release with 8.5. Code signing: none — user won't pay; maybe SignPath / Microsoft Store later)
 
 ## Phase 4 — Sections & widget framework
 - ✅ 4.1 Layout model: dock → sections → items (apps or widgets), stored in config
@@ -219,11 +222,28 @@ Repo stays **private** until this milestone is done.
   accepted in Phase 6). target/ cleaned 3.38 → 0.79 GB
 
 ## Phase 8 — Polish & ship (→ v1.0)
-- ☐ 8.1 Multi-monitor: dock per monitor or primary only (setting)
-- ☐ 8.2 Mixed-DPI and resolution-change handling
-- ☐ 8.3 Top-edge position support
-- ☐ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
-- ☐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar
+- 8.0 **Top bar** (user's idea, 2026-12-02, after clickable mockups; they picked "Bar + left island" and then made
+  it flexible): a thin strip along the top of the screen with the status items, so the clock and battery stay in
+  sight while the dock is away. Its own switch, works with every dock mode
+  - ✅ 8.0a The bar: reserved top strip (28 px, fixed — user: 34 was "too thick", no height setting), status island's
+    items move up (one-line clock "Wed 2 Dec 17:59", date dimmer); labels and the tray flyout hang under it; own look
+    (Appearance → Top bar, or the dock's), own hover-trail / click-effect switches (off by default)
+  - ✅ 8.0b Active app name at the left end; clock at the right or in the center (user, a menu switch)
+  - ✅ 8.0c Widgets in the bar: any widget, duplicates of the left island's allowed, a compact one-line form (icon +
+    number; no graph, no plate, no magnification), right of the clock before `^` (user); media = play/pause + title
+    (user); right-click → Add / Remove, greyed out when it wouldn't fit; drag to reorder (user)
+  - ✅ 8.0d Settings: a Top bar group on General (switch, clock place, trail, click effects), Top bar look on Theme,
+    a Top bar card on Sections (add / remove / drag, widgets to and from sections; ones without room marked) (user)
+  - ✅ 8.0e Budget check of the whole bar (polish left for later: user found no obvious issues in daily use)
+  - ✅ 8.0f App switcher (user, 2026-12-02): click the app name → the running apps, click one to switch to it;
+    exists only while open. User picked "C" from clickable mockups (list / cards / list + preview): a list with
+    each app's windows under it and a live picture of the row under the mouse
+- ✗ 8.1 Multi-monitor — moved after v1.0 (user, 2026-12-02: v1 ships on the main monitor only) → A.6
+- ✅ 8.2 Scale and resolution changes on the main monitor (v1 = main monitor only; a second monitor or the main one
+  changing can't be tested here — no second screen)
+- ✗ 8.3 Top-edge position — dropped (user, 2026-12-02: the top bar covers the top edge; the dock stays at the bottom)
+- ✅ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
+- ◐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar (✅ exe icon + version info)
 - ☐ 8.6 Final budget audit + README with screenshots
 - ☐ 8.7 Redraw only what changed (user, 5.3): dirty-rect presents, so a widget's once-a-second graph
   doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off). 6.0a measured: what's
@@ -234,6 +254,11 @@ Repo stays **private** until this milestone is done.
   Today the click only moves the focus to the next window, which covers it (nothing visible when it's the
   only window). Fix: a tiny helper exe with `uiAccess="true"` in its manifest (must be signed and live in
   Program Files, so it ships with the installer, 8.5); the dock asks it to minimize. Keep it idle-free.
+- ☐ 8.9 Tips & tricks page (user, 2026-12-03): a list of the useful features nobody finds by themselves
+  (drag a widget or pin off the dock to remove it, Shift+click = new window, wheel on volume / brightness,
+  click the app name for the switcher, ...). Where it lives (Settings page, README, both) to decide.
+- ☐ 8.10 Start right-click (Win+X) menu covers the dock's icons (user, 2026-12-03). Tried in the 3.1
+  follow-up (a XAML popup that places itself; user then: leave it). **Brainstorm first, no code yet.**
 - Budget check: —
 
 ## After v1.0 — nice to have
@@ -245,6 +270,8 @@ Repo stays **private** until this milestone is done.
 - ☐ A.5 Dock size setting (user, 2026-11-29): one scale for the whole dock and island — bar height, icons,
   widgets, text, island all grow together (and the reserved strip / window with them). Why: widget labels
   ("CPU", "RAM") and small glyphs like the Bluetooth icon are hard to read at today's size
+- ☐ A.6 Multi-monitor (was 8.1; user: not for v1): dock per monitor or primary only (setting); whether the top bar
+  goes on every screen; each dock showing its own screen's windows or all
 
 ---
 
@@ -1171,3 +1198,166 @@ Repo stays **private** until this milestone is done.
   modes run force-killed the copied test docks *with their watchdog*, so nothing put Windows' taskbar back until the
   user's dock was started again (its taskbar-state file kept the original setting). Test docks are now only ever closed
   with WM_CLOSE; the restore paths themselves were fine.
+- 2026-12-02 — 8.0a done (`app/topbar.rs`, `status::Form`): `[dock] top_bar` (+ `top_bar_trail`, `top_bar_effects`,
+  `top_bar_look`; Kiradock menu → Top bar, Appearance → Top bar). A second window of ours, an appbar on the top edge
+  (only the strip is reserved; the window reaches 56 px lower, click-through by window region, so click effects can
+  draw there for their half second). Drawn by a sibling renderer: the dock's GPU device, **Direct2D device** and
+  compositor — found live: with its own Direct2D factory every dock frame failed ("objects must be created from the
+  same factory": shared caches), the dock's ends showed stale frames and hover died. Its frames come through the same
+  loop, waiting on its own swap chain. The status island's code draws and hit-tests it in `Form::Bar`; the bottom-right
+  island is gone meanwhile and the dock has its room. Date = "ddd d MMM" or "ddd MMM d" by the user's short-date order
+  (locale names). Fullscreen hides it; Explorer restart re-claims it; exit / panic / end of session give the edge back.
+  Height: user saw 34 live ("too thick is really ugly") → 28 fixed, no setting. Budget (release, Reserve space, user's
+  config, same exe A/B 4 rounds): idle 0.059% → 0.061% CPU (noise), 18.6 → 19.0 MB, threads 30 = 30; sweeps over its
+  items 0.69–0.83% (trail off) / 1.43–1.99% (trail on); 6 clicks with effects peak 20.0 MB. 220 tests.
+- 2026-12-02 — 8.0b done (`apps/names.rs`, `ui/appname.rs`): the app in front at the bar's left end, semibold, "…"
+  past 40% of the bar or 16 px before the status items. Name = the pin's (as on the dock, `Dock::pinned_name`), else
+  the Apps folder's (`shell:AppsFolder\<AUMID>`: Store apps — Calculator showed "Calculator"), else the exe's file
+  description, else its file name; cached per app ID. Updated from `resync` (focus changes come through there);
+  Progman / WorkerW in front = "Desktop", other untracked windows keep the last name. Clock in the center (user's ask,
+  `top_bar_clock = "center"`, Kiradock menu → Top bar): `Form::Bar { centre }` — the clock gets its own rect, hit and
+  squash in the middle, drawn outside the cached picture; the right group ends at the battery. 223 tests.
+- 2026-12-02 — Fix (user): in Dodge windows a maximized white page under the revealed dock flipped its ink to dark
+  while the "Maximized" look, Mica, showed the dark *wallpaper* — dark on dark. The 6.2b measurement read the screen
+  next to the bar, which only matched Mica while windows stopped above the strip (Reserve space). Now Mica is judged
+  by the wallpaper itself: shell/behind.rs asks the shell for a 64 px thumbnail of the wallpaper file
+  (`IShellItemImageFactory`, no image decoder of ours, no new `windows` features), averages its bottom 15 % (top 10 %
+  for the top bar), cached per file until a setting changes; solid colour = `COLOR_BACKGROUND`. Log: 0.1 ms per
+  measurement after the first. The **top bar** no longer follows the dock's flip (user: it never floats over windows)
+  — it decides from the wallpaper's top band (`ink::with_dark` around its drawing; user's white wallpaper 0.35 → dark
+  ink, readable with Clear). Also: the bar's hover trail now plays over the centred clock too.
+- 2026-12-02 — 8.0c done (`ui/barwidgets.rs`, `Widget::compact`): `[[top_bar.item]]` widgets (same item format as a
+  section's; the dock's sections and the Settings model untouched until 8.0d). Each widget describes its one-line
+  form as pieces (label / icon + value, own colour, fixed widths — `widgets::Piece`), drawn with bar-sized fonts
+  (`Fonts::bar`); CPU "CPU 7%", net "↓ / ↑", disk "C: 45 GB", Bluetooth sign + %, volume / brightness icon + %, mic /
+  keep awake icon, media ▷ + title (180 px, play/pause anywhere, user's pick). The row ends left of the status items;
+  it never passes the centred clock and the app name keeps 150 px. Its own copies of the widgets (duplicates fine),
+  updated on the one widget timer — they keep going while the dock is away, pause for fullscreen. Hover highlight +
+  label under the bar, click / scroll like the dock tile. Right-click: Remove from top bar / Add widget to top bar ▸
+  (greyed out when it wouldn't fit — user: adding past the room pushed the oldest out) + the Kiradock menu
+  (`kiradock_menu_with`, `run_kiradock_menu`). Drag to reorder (user): Windows' drag threshold, the widget rides on a
+  bar-coloured plate, neighbours swap as its middle passes theirs, saved on drop. User also asked: the hover trail
+  over the whole bar, click effects on widgets (both behind the bar's switches). Budget (release, user's config,
+  Dodge with the dock away, A/B 4 rounds): bar without widgets 0.022% CPU / 19.3 MB vs the user's 6 (media, mic, CPU,
+  Bluetooth, volume, keep awake) 0.057% / 19.7 MB, +1 thread, GPU ~0.1% — the CPU widget's 2 s redraw. 227 tests.
+- 2026-12-02 — 8.0d done: Settings for the top bar (user's picks: a group on General, a simple card on Sections, adding
+  allowed with a "no room" mark). General: Top bar switch + clock place / trail / click effects (dimmed while off).
+  Theme: Top bar look (Same as dock + the five). Sections: a Top bar card above the left island, in the same model /
+  undo / "changed meanwhile" as the sections (`[top]` in the layout, `from = [-1, n]`); widgets drag between it and
+  sections, apps are refused. The settings exe asks the bar (`TOP_FIT_MSG`, SendMessageTimeout 300 ms) how many
+  widgets it had no room for; the card marks the leftmost ones. Tested on a scratch config via DevTools (add past the
+  room → 7 of 12 marked, screenshot showed exactly the other 5; drags; refusals; undo; switches live). 229 tests.
+- 2026-12-02 — 8.0e done: budget check of the whole top bar; the user skipped a polish pass (used it all day, nothing
+  obvious — polish later). Release, user's config (Dodge, bar on, clock centre, trail + effects, 6 widgets), same exe
+  A/B on config copies, 4 alternating rounds × 30 s: bar off 0.028% CPU / 18.6 MB / 29 threads / GPU ~0% vs bar on
+  0.064% / 19.5 MB / 32 threads / GPU 0.05% ✅. Hover sweeps along the bar (one pass a second, 3 × 8 s) 1.70–1.78%
+  (< 3% ✅); 4 clicks on the clock with effects peak 23.0 MB ✅. Settings with the 8.0d additions, per page: General
+  53 / Sections 59 / Pin apps 67 / Theme 54 MB (Phase 7: 52 / 58 / 66 / 55 — noise), nothing left after closing.
+- 2026-12-02 — 8.0f done (`ui/switcher/`): the app switcher, the user's pick "C" from three clickable mockups (A list,
+  B cards with live previews, C list + a preview of the hovered row). Click the top bar's app name (now a button: a
+  plate + ⌄ under the mouse or while open) → apps in Windows' stacking order (read on open — close to most recently
+  used, nothing tracked while closed), each app's windows listed under it when it has several (they collapse to "3
+  windows" if the list wouldn't fit the screen), the window in front marked with an accent bar. The row under the
+  mouse / the keys gets ONE DWM thumbnail on the right (minimized: its icon + "Minimized"). Click / Enter switches
+  (restores minimized), Esc goes back, ↑↓ Tab Home End move; it takes the focus while open and closes when it loses
+  it, on a click on the bar or dock, a fullscreen app, or the name again. Built like the previews: layered window
+  drawn on the CPU (`preview::Surface` shared), bitmap freed on close. Idle unchanged (release, user's config:
+  0.054% CPU / 19.3 MB vs 8.0e's 0.064% / 19.5 MB); exe 2.0 MB. 231 tests.
+- 2026-12-02 — Two follow-ups to 8.0f (user): the ⌄ after the app name always shows (the plate only on hover / while
+  open). Fix: back on their dark wallpaper the top bar kept dark text. Windows 11's Settings sends one announcement
+  ("WindowsThemeElement") before the new picture is in place, so measuring at once found the old wallpaper (log:
+  0.35 at once, 0.05 a second later) and nothing came after. Now the wallpaper is read again 1 s and 3 s after any
+  setting change (top bar ink and the dock's Mica); no idle cost. Tested both ways live.
+- 2026-12-02 — 8.1 multi-monitor moved after v1.0 (user: v1 ships for the main monitor only) → A.6.
+- 2026-12-02 — 8.2 done (user: "most monitors are 125%, no?" — no: 100% on most desktop 1080p screens, so we
+  checked). Scale switched live (the Settings → Scale call, `DisplayConfigSetDeviceInfo`) to 100 / 150 / 175% and the
+  resolution to 1366×768. Found: the top bar and the corner followed, the **dock didn't** — Windows never sent its
+  window WM_DPICHANGED (only WM_DISPLAYCHANGE) and `GetDpiForWindow` kept 120, so it stayed at the old size and
+  reserved the old strip. Fix: `app::screen_dpi` reads the monitor's own DPI (`GetDpiForMonitor`) for the dock, and a
+  scale change (`SPI_SETLOGICALDPIOVERRIDE`) lays it out at once. After: dock reserves 50 / 62 / 76 / 88 px at
+  100 / 125 / 150 / 175% (50 logical), top bar 28 / 35 / 42 / 49; screenshots of the bar, a hover label, the switcher
+  and the revealed Dodge dock all right at each scale; 1366×768 (Windows picked 100%) and back fine. Not tested: a
+  second monitor plugged in / the main monitor changing (no second screen).
+- 2026-12-02 — 8.3 top-edge dock dropped (user: we already have the top bar).
+- 2026-12-02 — Two user asks before 8.4. (1) Dodge / Auto-hide: resting on the top bar brings the away dock up too,
+  like the bottom edge (same 250 ms; it stays while the mouse is on the bar or the dock — `mouse_near` already
+  counted every window of ours — and goes ~1.5 s after it left both; a quick pass to browser tabs doesn't summon
+  it). Scripted check: rest → up, leave → away after 1.8 s, 100 ms pass → stays away. (2) Volume / brightness by
+  two-finger touchpad scroll went the wrong way (swipe down raised it; Windows' own 4-finger gesture lowers it).
+  Windows' default touchpad setting ("down motion scrolls up", `PrecisionTouchPad\ScrollDirection` 0) sends a
+  swipe down as wheel-up. `GetCurrentInputMessageSource` called every two-finger scroll "not a touchpad" (295 of
+  295 in the log), so a gesture is a touchpad when any of its pieces isn't a whole notch (mouse wheels move in 120s;
+  the touchpad in 3, 4, 39...), sticky until a 300 ms pause; then, with that setting, its direction is flipped.
+  A free-spinning high-resolution mouse wheel would count as a touchpad (accepted). User: "works perfectly".
+- 2026-12-03 — "Keep dock up" (user ask before 8.4): in Dodge windows / Auto-hide the dock never slides away, it
+  floats over maximized windows with the existing "Maximized window" look (user picked reusing it over a forced
+  Tinted). Config `keep_up`, a check item under Kiradock menu → Dock mode and a General card in Settings (dimmed in
+  Reserve space; user picked these over a top-bar widget or a hotkey). A fullscreen app still hides it; Win+Shift+D
+  does nothing while it's on; Dodge with it on drops the window-move hook. Idle 20.2 MB. User: "works".
+- 2026-12-03 — Pin widget (user ask): `widget = "pin"` in a section or the top bar flips "Keep dock up" with one
+  click (filled + accent = on, outline = off, faint in Reserve space). The app owns the setting: it tells the pins
+  (`pin::show`, a wake) and a click posts `TOGGLE_MSG`; no timers. Settings lists it too. Found while testing: open
+  apps dragged to a spot remember their section by number, so moving a section to the front in Settings pulled them
+  into it. Now a config change matches spots to sections by name (`follow_sections`; renamed / deleted = forgotten,
+  the app goes back to the running section); a test reproduces the bug. Idle 21.4 MB. User: "works".
+- 2026-12-03 — 8.4 part 1 (user away; debug dock on a config copy, real keys). Virtual desktops: dock and top bar
+  stay on every desktop, each shows only that desktop's windows (Windows' default), Calculator opened on desktop 2
+  left / came back with the switches, no open / close effects for windows changing desktops, closing desktop 2
+  fine. **Found:** every Store app closed without its smoke puff — Windows cloaks a closing Store app's frame
+  ("by the shell", the same value as another desktop) ~20 ms before hiding it, so it looked parked. Now a cloaked
+  window still on the current desktop (`IVirtualDesktopManager`, documented COM) isn't parked: Calculator and
+  Settings puff, desktop switches still don't. Store apps' icons and names (Calculator, Settings) right. Task View
+  vs Alt+Tab: same class, only the English title tells them apart; size does only while something reserves the
+  screen (Task View = whole monitor, Alt+Tab = work area) — left as is: on other languages the Task View look
+  just doesn't apply (cosmetic). Not done yet: Explorer restart (waits for the user's OK), admin windows (needs the
+  user: test input can't reach an elevated window, so it couldn't be closed; minimizing them is 8.8).
+- 2026-12-03 — 8.4 part 2, Explorer restart (user OK'd; no File Explorer windows open): Explorer killed, Windows
+  restarted the shell (new PID). After 10 s: Windows' taskbar hidden again, the work area still keeps the top bar's
+  strip, dock / top bar / corner up, watchdog alive, the bottom-edge reveal works, the dock still over maximized VS
+  Code (Keep dock up). Not checked: our own tray icon (it lives in the hidden taskbar's tray).
+- 2026-12-03 — 8.4 done: admin windows tested by the user (Task Manager, elevated): shows in the dock with its icon
+  and hover preview, clicking its icon brings it to the front, the dock magnifies and responds while it's in
+  front. Minimizing it is still 8.8.
+- 2026-12-03 — P.2 rename: **AniDock** (anime / animated + dock; user's pick after rounds of Japanese and English
+  blends; web searches found no app by that name — near-misses anny-dock (Linux Hyprland), AmiDock (AmigaOS)). The
+  name lives in one file, `src/brand.rs` (display name, ID for folders / Run value / locks / window classes, exe
+  names, debug env prefix, old IDs), also compiled into the settings program; `wide!` builds UTF-16 names from it
+  at compile time. Code and comments say "the dock" / "the app menu". Tests: exe names = Cargo package names, no
+  old name left in src/ or settings/src, folder move. `shell/migrate.rs` moves `%APPDATA%` / `%LOCALAPPDATA%`
+  folders and the startup value (+ Task Manager's switch) from each old ID once, skipped while an old-name dock
+  runs. Tried on the user's setup: both folders moved, config byte-identical, Run value → anidock.exe, dock +
+  watchdog + top bar up, Settings titled and labelled AniDock reading the moved config; idle 20.6 MB. The repo
+  and the project folder keep their old names for now.
+- 2026-12-03 — P.1b logo (user: the sparkle "looks exactly like some AI model, like Galaxy's Bixby"). Four original
+  marks as a design canvas (Lens, Pow, Neko, Dash: tray at 16-32 px dark / light, Start at rest and magnified);
+  user picked **Lens**: a dock bar with its middle icon grown into a bubble, a ring and two small icons cut out.
+  Described once as data in `ui/logo.rs` (one pill + circles, layered, holes cut through); the Start button builds
+  Direct2D geometries from it once (holes via CombineWithGeometry, so the bar shows through), the tray icon
+  rasterizes the same layers (4x4 samples per pixel). Accent on dark, deep blue on a light tray; highlight white.
+  Sparkle code removed. User tuned by feel: "a bit more height, a tiny bit more width" → thicker bar and bigger
+  bubble (+20% tall), fills the Start button's width (was 92%). Idle 20.5 MB. User: "looks perfect now".
+- 2026-12-03 — Three user fixes before 8.5. (1) The top bar's right-click menu opened with its first row under the
+  bar: every menu was bottom-aligned at the click (right for the dock), so in the bar Windows pushed it up to the
+  screen's top edge. The bar's menu now opens downwards from the strip's bottom (`Menu::show_below`, TPMPARAMS
+  keeps it off the strip). (2) "Remove widget" on a dock widget's menu (dragging it off was the only way) — shrinks
+  away like a drag-off; tips page for such features = new 8.9. (3) "Task Manager" (as on Windows' taskbar) in the
+  dock's menus (icon / widget, empty ends) and the top bar's; not the tray menu. Win+X menu over the dock icons =
+  new 8.10, brainstorm first. Idle 20.3 + 1.4 MB, ~0% CPU. 240 tests. User: all three work.
+- 2026-12-03 — 8.5 part 1, the exe icon (Explorer, Task Manager and the Settings title bar showed Windows' default).
+  Three looks on a design canvas (bare mark / navy plate / blue plate); user: "navy plate is perfect" — the accent
+  mark with its highlight on a #1C2541 rounded square. `tools/exe_icon.rs`, shared by both `build.rs`: draws it from
+  `ui/logo.rs` at 16–256 px (bitmaps, 256 as PNG via the build-only dep miniz_oxide) and writes a `.res` (icons +
+  version info) by hand that the MSVC linker takes as is — no resource compiler. Task Manager now names them
+  "AniDock" / "AniDock Settings". Settings sets its title bar / Alt+Tab icons per DPI (WM_SETICON, again on
+  WM_DPICHANGED). Checked by extracting the icon from the built exe at every size. +46 KB per exe; idle 20.0 +
+  1.4 MB. 240 tests.
+- 2026-12-03 — Start button colour follows the new app icon (user). A navy plate on Start too was tried and made the
+  mark too small (user: no plate, keep the size, change only the colour). Now the mark is the icon's `#8AB4FF`, or
+  the deep blue `#2F55B8` while the dock's ink is dark (light backdrop or light theme) — no longer the theme's
+  accent. Both blues live in `ui/logo.rs` (`MARK`, `MARK_LIGHT`), shared with the tray icon and the exe icon.
+  User: works.
+- 2026-12-04 — Going public (user): MIT license (P.1), README rewritten for visitors (P.4 text part), GitHub repo
+  renamed kiradock → AniDock and made public (P.5 part). History checked first: no secrets, images or personal
+  paths; the user chose to keep their commit email as is. Before that, a RAM scare (40 MB in Task Manager after
+  ~3.7 h): scripted tests of every feature twice + 2 h of logged real use (fullscreen video, a game) found no leak —
+  each feature costs a little once (Windows DLLs loaded on demand), steady state ~28–31 MB with the top bar.

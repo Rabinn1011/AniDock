@@ -1,4 +1,4 @@
-//! Menus: an icon's right-click menu (with its jump list), the Kiradock menu (settings),
+//! Menus: an icon's right-click menu (with its jump list), the app menu (settings),
 //! the tray icon's menu, and what their commands do.
 
 use super::*;
@@ -13,6 +13,12 @@ pub(super) const CMD_CLOSE: u32 = 4;
 pub(super) const CMD_GRAPH: u32 = 11;
 /// + i = drive i of `widgets::disk::available_drives()` on a disk widget (5.5).
 pub(super) const CMD_DRIVE: u32 = 500;
+/// "Remove widget" on a widget (user, after 8.4: dragging it off the dock was the only way,
+/// and nothing tells you that).
+pub(super) const CMD_REMOVE_WIDGET: u32 = 13;
+/// "Task Manager", as on the Windows taskbar's menu (user, after 8.4): the dock's and the top
+/// bar's menus.
+pub(super) const CMD_TASK_MANAGER: u32 = 109;
 pub(super) const CMD_EXIT: u32 = 100;
 pub(super) const CMD_BOOT: u32 = 101;
 /// Theme → Open themes folder (6.1).
@@ -21,6 +27,15 @@ pub(super) const CMD_THEMES_FOLDER: u32 = 102;
 pub(super) const CMD_SETTINGS: u32 = 103;
 /// Dock mode → mode i of `DockMode::ALL` (7.1b).
 pub(super) const CMD_MODE: u32 = 800;
+/// Top bar → Show top bar / Hover trail / Click effects (8.0a).
+pub(super) const CMD_TOP_BAR: u32 = 104;
+pub(super) const CMD_TOP_TRAIL: u32 = 105;
+pub(super) const CMD_TOP_FX: u32 = 106;
+pub(super) const CMD_TOP_CLOCK: u32 = 107;
+/// Dock mode → Keep dock up (user, after 8.2).
+pub(super) const CMD_KEEP_UP: u32 = 108;
+/// Appearance → Top bar → Same as the dock (+ 0), or look i of `Look::ALL` (+ 1 + i).
+pub(super) const CMD_TOP_LOOK: u32 = 110;
 /// Theme → theme number i of `theme::names()` (6.1).
 pub(super) const CMD_THEME: u32 = 600;
 /// At most this many themes in the menu.
@@ -35,11 +50,20 @@ pub(super) const CMD_LOOK: u32 = 200;
 /// + 1 + i = look i of `Look::ALL`.
 pub(super) const CMD_STATE_LOOK: u32 = 300;
 
-/// The Kiradock menu (like TranslucentTB's tray menu: the dock's own settings; just Exit
+/// The app menu (like TranslucentTB's tray menu: the dock's own settings; just Exit
 /// for now — "Open at boot", looks per state etc. join it in Phase 3). Opened from our tray
 /// icon, the bar's empty ends, and as a submenu of every icon's menu.
-pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
+pub(super) fn app_menu() -> windows::core::Result<menu::Menu> {
+    app_menu_with(|_| Ok(()))
+}
+
+/// The app menu with entries of the caller's first (`first` adds them; the top bar's
+/// widget entries, 8.0c).
+pub(super) fn app_menu_with(
+    first: impl FnOnce(&mut menu::Menu) -> windows::core::Result<()>,
+) -> windows::core::Result<menu::Menu> {
     let mut m = menu::Menu::new()?;
+    first(&mut m)?;
     m.item(CMD_SETTINGS, "Settings…");
     m.separator();
     // Appearance: the desktop's look is the base; every state can have its own (3.7b).
@@ -63,6 +87,16 @@ pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
         }
         appearance.submenu(state.label(), sub);
     }
+    // The top bar's own look (8.0a, user: just the looks, no states).
+    appearance.separator();
+    let top = menu::Menu::new()?;
+    let own = top_bar_look();
+    top.check_item(CMD_TOP_LOOK, "Same as the dock", own.is_none());
+    top.separator();
+    for (i, look) in look::Look::ALL.into_iter().enumerate() {
+        top.check_item(CMD_TOP_LOOK + 1 + i as u32, look.label(), own == Some(look));
+    }
+    appearance.submenu("Top bar", top);
     m.submenu("Appearance", appearance);
     // Themes (6.1): the built-in ones, then the files in the themes folder.
     let themes = menu::Menu::new()?;
@@ -96,7 +130,21 @@ pub(super) fn kiradock_menu() -> windows::core::Result<menu::Menu> {
     for (i, each) in config::DockMode::ALL.into_iter().enumerate() {
         modes.check_item(CMD_MODE + i as u32, each.label(), each == mode());
     }
+    modes.separator();
+    // Counts in Dodge windows / Auto-hide only; kept as is while reserving.
+    modes.check_item(CMD_KEEP_UP, "Keep dock up", keep_up_wanted());
     m.submenu("Dock mode", modes);
+    // Top bar (8.0a): on / off, and its own effect switches.
+    let top = menu::Menu::new()?;
+    let (trail, effects) = top_bar_fx();
+    top.check_item(CMD_TOP_BAR, "Show top bar", top_bar_wanted());
+    top.separator();
+    let centred = top_bar_clock() == config::ClockPlace::Center;
+    top.check_item(CMD_TOP_CLOCK, "Clock in the center", centred);
+    top.separator();
+    top.check_item(CMD_TOP_TRAIL, "Hover trail", trail);
+    top.check_item(CMD_TOP_FX, "Click effects", effects);
+    m.submenu("Top bar", top);
     m.check_item(CMD_BOOT, "Open at boot", autostart::enabled());
     m.separator();
     m.item(CMD_EXIT, "Exit");
@@ -113,15 +161,51 @@ fn theme_label(name: &str) -> String {
     }
 }
 
-/// Settings picked in the Kiradock menu (wherever it was opened from). Exit is handled by the
+/// Settings picked in the app menu (wherever it was opened from). Exit is handled by the
 /// callers (they must stop touching the dock afterwards).
-pub(super) fn kiradock_command(picked: Option<u32>) {
+pub(super) fn app_command(picked: Option<u32>) {
     match picked {
         Some(CMD_SETTINGS) => open_settings(""),
+        // Through the shell: Task Manager runs as administrator, which a plain process start
+        // can't do (the shell asks Windows to elevate it, without a prompt for an admin).
+        Some(CMD_TASK_MANAGER) => winops::launch("taskmgr.exe", ""),
         Some(cmd) if (CMD_MODE..CMD_MODE + config::DockMode::ALL.len() as u32).contains(&cmd) => {
             let picked = config::DockMode::ALL[(cmd - CMD_MODE) as usize];
             want_mode(picked);
             config::save_mode(picked);
+        }
+        Some(CMD_KEEP_UP) => toggle_keep_up(),
+        Some(CMD_TOP_BAR) => {
+            let on = !top_bar_wanted();
+            want_top_bar(on);
+            config::save_top_bar(on);
+        }
+        Some(cmd)
+            if (CMD_TOP_LOOK..=CMD_TOP_LOOK + look::Look::ALL.len() as u32).contains(&cmd) =>
+        {
+            let own = (cmd - CMD_TOP_LOOK)
+                .checked_sub(1) // 0 = the same as the dock
+                .map(|i| look::Look::ALL[i as usize]);
+            want_top_bar_look(own);
+            config::save_top_bar_look(own);
+        }
+        Some(CMD_TOP_CLOCK) => {
+            let place = match top_bar_clock() {
+                config::ClockPlace::Right => config::ClockPlace::Center,
+                config::ClockPlace::Center => config::ClockPlace::Right,
+            };
+            want_top_bar_clock(place);
+            config::save_top_bar_clock(place);
+        }
+        Some(cmd @ (CMD_TOP_TRAIL | CMD_TOP_FX)) => {
+            let (mut trail, mut effects) = top_bar_fx();
+            if cmd == CMD_TOP_TRAIL {
+                trail = !trail;
+            } else {
+                effects = !effects;
+            }
+            want_top_bar_fx(trail, effects);
+            config::save_top_bar_fx(trail, effects);
         }
         Some(CMD_BOOT) => autostart::set(!autostart::enabled()),
         Some(CMD_THEMES_FOLDER) => {
@@ -151,6 +235,7 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
             look::choose(chosen);
             config::save_look(chosen);
             request_frame();
+            want_backdrop(); // Mica is judged by the wallpaper, the others by the screen
         }
         Some(cmd)
             if (CMD_STATE_LOOK..CMD_STATE_LOOK + 10 * look::State::MENU.len() as u32)
@@ -165,6 +250,7 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
             config::save_overrides(look::overrides());
             watch_locations();
             request_frame();
+            want_backdrop();
         }
         _ => {}
     }
@@ -176,7 +262,7 @@ pub(super) fn kiradock_command(picked: Option<u32>) {
 pub(super) fn open_settings(args: &str) {
     let Some(exe) = std::env::current_exe()
         .ok()
-        .map(|me| me.with_file_name("kiradock-settings.exe"))
+        .map(|me| me.with_file_name(format!("{}.exe", crate::brand::SETTINGS_EXE)))
     else {
         return;
     };
@@ -189,7 +275,7 @@ pub(super) fn open_settings(args: &str) {
 
 /// The menu for one tile: an app's jump list (3.9), launch, pin/unpin, close; for every tile
 /// the section entries (add widget, new section, its section's submenu: sections.rs); then
-/// the Kiradock submenu.
+/// the app submenu.
 pub(super) fn icon_menu(
     facts: &dock::MenuFacts,
     jump: Option<&jumplist::JumpList>,
@@ -230,6 +316,10 @@ pub(super) fn icon_menu(
         }
         m.separator();
     }
+    if facts.widget {
+        m.item(CMD_REMOVE_WIDGET, "Remove widget");
+        m.separator();
+    }
     if let Some(on) = facts.graph {
         m.check_item(CMD_GRAPH, "Show graph", on);
         m.separator();
@@ -249,8 +339,16 @@ pub(super) fn icon_menu(
     }
     section_entries(&mut m, facts)?;
     m.separator();
-    m.submenu("Kiradock", kiradock_menu()?);
+    task_manager_entry(&m);
+    m.submenu(crate::brand::NAME, app_menu()?);
     Ok(m)
+}
+
+/// The "Task Manager" entry, then a separator (the dock's and the top bar's menus; not the
+/// tray icon's, which is only about the dock).
+pub(super) fn task_manager_entry(m: &menu::Menu) {
+    m.item(CMD_TASK_MANAGER, "Task Manager");
+    m.separator();
 }
 
 /// Right-click on the dock: show the menu, then do what was picked.
@@ -266,7 +364,7 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
         .filter(|f| f.app && !tracker::is_path_id(&f.app_id))
         .map(|f| {
             let started = Instant::now();
-            let dpi = unsafe { GetDpiForWindow(hwnd) };
+            let dpi = screen_dpi(hwnd);
             let jump = jumplist::load(&f.app_id, menu::icon_size(dpi));
             if cfg!(debug_assertions) {
                 let n = jump.entries().count();
@@ -276,7 +374,11 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
         });
     let built = match &facts {
         Some(facts) => icon_menu(facts, jump.as_ref()),
-        None => kiradock_menu(),
+        // The dock's empty ends, like the Windows taskbar's empty space: Task Manager first.
+        None => app_menu_with(|m| {
+            task_manager_entry(m);
+            Ok(())
+        }),
     };
     let Ok(menu) = built else {
         return;
@@ -326,7 +428,7 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
             SWALLOW_PRESS.set(Some(Instant::now()));
         }
     }
-    kiradock_command(picked);
+    app_command(picked);
     if picked == Some(CMD_EXIT) {
         unsafe {
             let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar
@@ -384,6 +486,12 @@ pub(super) fn show_menu(hwnd: HWND, lparam: LPARAM) {
                     f.windows.iter().copied().for_each(winops::close);
                 }
             }
+            CMD_REMOVE_WIDGET => {
+                let sections = DOCK.with(|d| d.try_borrow_mut().ok()?.remove_widget(i));
+                if let Some(sections) = sections {
+                    config::save_sections(&sections);
+                }
+            }
             CMD_GRAPH => {
                 let sections = DOCK.with(|d| d.try_borrow_mut().ok()?.toggle_graph(i));
                 if let Some(sections) = sections {
@@ -427,7 +535,7 @@ pub(super) fn settle_for_menu(hwnd: HWND) {
             .is_ok_and(|mut s| s.set_hover(None) | s.set_pointer(None))
     });
     if changed {
-        request_frame();
+        request_status_frame();
     }
     // About once per screen refresh; Present waits for the refresh anyway.
     unsafe { SetTimer(Some(hwnd), MENU_FRAME_TIMER, 15, None) };
@@ -440,22 +548,40 @@ pub(super) fn menu_closed(hwnd: HWND) {
     }
 }
 
-/// Our tray icon was clicked: the Kiradock menu, opening upwards from the icon.
+/// Our tray icon was clicked: the app menu, opening upwards from the icon.
 pub(super) fn show_tray_menu(hwnd: HWND, at: POINT) {
-    let Ok(menu) = kiradock_menu() else {
+    let Ok(menu) = app_menu() else {
         return;
     };
+    run_app_menu(hwnd, at, None, menu, |_| false);
+}
+
+/// Show the app menu (maybe with the caller's own entries) at `at` and do what's picked:
+/// `ours` gets the pick first and says whether it was one of its entries. With `below`, it
+/// opens downwards and stays off that rect (the top bar's strip); else upwards.
+pub(super) fn run_app_menu(
+    hwnd: HWND,
+    at: POINT,
+    below: Option<RECT>,
+    menu: menu::Menu,
+    ours: impl FnOnce(u32) -> bool,
+) {
     // Windows lets the owner of a clicked tray icon take the focus, which the menu needs.
     let previous = unsafe { GetForegroundWindow() };
     MENU_OPEN.set(true);
     settle_for_menu(hwnd);
-    let picked = menu.show(hwnd, at);
+    let picked = match below {
+        Some(strip) => menu.show_below(hwnd, at, strip),
+        None => menu.show(hwnd, at),
+    };
     menu_closed(hwnd);
     drop(menu);
     if cfg!(debug_assertions) {
         eprintln!("{} tray menu: picked {picked:?}", log_time());
     }
-    kiradock_command(picked);
+    if !picked.is_some_and(ours) {
+        app_command(picked);
+    }
     if picked == Some(CMD_EXIT) {
         unsafe {
             let _ = DestroyWindow(hwnd); // WM_DESTROY restores the taskbar

@@ -1,14 +1,19 @@
-// Kiradock's settings window (Phase 7): a normal Windows window with a WebView2 page in it.
+// the app's settings window (Phase 7): a normal Windows window with a WebView2 page in it.
 //
 // It's its own program on purpose: the browser engine (WebView2 = the Edge engine that comes with
 // Windows 11) never touches the dock's process, and the whole thing exits when the window closes —
 // it costs nothing while you aren't changing settings. The page edits config.toml; the dock already
 // watches that file and applies changes live, so the two never need to talk to each other directly.
+// (One exception, `top_fit`: the top bar card asks the running bar which widgets got no room.)
 //
-// Started by the dock (Kiradock menu → Settings) as `kiradock-settings.exe` from the dock's folder.
+// Started by the dock (app menu → Settings) as the settings exe from the dock's folder.
 // A second start just brings the open window to the front.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// The app's name: the dock's brand.rs, compiled into this program too.
+#[macro_use]
+#[path = "../../src/brand.rs"]
+mod brand;
 mod apps;
 mod autostart;
 mod config;
@@ -35,14 +40,14 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegG
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, GetDpiForWindow,
-    MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
+    GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PCWSTR, Result, w};
 use wry::{MemoryUsageLevel, PageLoadEvent, WebContext, WebView, WebViewBuilder};
 use wry::{WebViewBuilderExtWindows, WebViewExtWindows};
 
-const CLASS: PCWSTR = w!("KiradockSettings");
+const CLASS: PCWSTR = wide!(crate::brand::ID, "Settings");
 /// Window size in logical pixels (× the monitor's scale).
 const WIDTH: i32 = 860; // room for the little dock on the Sections page (7.3)
 const HEIGHT: i32 = 640;
@@ -58,6 +63,9 @@ const WATCH_MS: u32 = 800;
 /// From a second start with `--page sections` (the dock's "Edit sections…"): show that page.
 /// (`--page apps` opens Pin apps first, on a fresh start.)
 const PAGE_MSG: u32 = WM_APP + 2;
+/// Sent to the dock's top bar (8.0d; the dock's `TOP_FIT_MSG` in src/app/topbar.rs): how many of
+/// its widgets got no room? It answers that count + 1.
+const TOP_FIT_MSG: u32 = WM_APP + 19;
 
 /// `--page <name>` on the command line, if any.
 fn page_arg() -> String {
@@ -84,10 +92,10 @@ const BROWSER_ARGS: &str = concat!(
     " --in-process-gpu --enable-features=NetworkServiceInProcess2",
 );
 
-/// `BROWSER_ARGS`, plus in debug builds the DevTools port named by `KIRADOCK_DEBUG_PORT`, so
+/// `BROWSER_ARGS`, plus in debug builds the DevTools port named by `<ENV>_DEBUG_PORT`, so
 /// tests can drive the page from outside (clicks, drags) without the real mouse.
 fn browser_args() -> String {
-    match std::env::var("KIRADOCK_DEBUG_PORT") {
+    match std::env::var(crate::brand::env("DEBUG_PORT")) {
         Ok(port) if cfg!(debug_assertions) => {
             format!("{BROWSER_ARGS} --remote-debugging-port={port}")
         }
@@ -114,7 +122,7 @@ fn main() -> Result<()> {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         // Single instance: if the window is already open, bring it forward instead.
         // (The mutex is released by Windows when this process exits.)
-        let _mutex = CreateMutexW(None, false, w!("Local\\KiradockSettings"))?;
+        let _mutex = CreateMutexW(None, false, wide!("Local\\", crate::brand::ID, "Settings"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             if let Ok(hwnd) = FindWindowW(CLASS, None) {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -149,7 +157,7 @@ fn main() -> Result<()> {
 }
 
 /// A normal resizable window, hidden until the page has loaded (no white flash), centred on the
-/// monitor under the mouse (where the Kiradock menu was).
+/// monitor under the mouse (where the app menu was).
 unsafe fn create_window() -> Result<HWND> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
@@ -158,8 +166,8 @@ unsafe fn create_window() -> Result<HWND> {
             hInstance: instance.into(),
             lpszClassName: CLASS,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            // The dock's own icon from its exe would be nicer; the default app icon for now.
-            hIcon: LoadIconW(None, IDI_APPLICATION)?,
+            // The app's icon, built into this exe (build.rs); `set_icons` picks the sizes.
+            hIcon: LoadIconW(Some(instance.into()), ICON)?,
             ..Default::default()
         };
         RegisterClassW(&class);
@@ -186,7 +194,7 @@ unsafe fn create_window() -> Result<HWND> {
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             CLASS,
-            w!("Kiradock Settings"),
+            wide!(crate::brand::NAME, " Settings"),
             WS_OVERLAPPEDWINDOW,
             x,
             y,
@@ -198,7 +206,41 @@ unsafe fn create_window() -> Result<HWND> {
             None,
         )?;
         style_frame(hwnd);
+        set_icons(hwnd);
         Ok(hwnd)
+    }
+}
+
+/// The app icon's resource number in this exe (build.rs writes it).
+const ICON: PCWSTR = PCWSTR(1 as _);
+
+/// The title bar's and Alt+Tab's icons at the window's scale, each drawn for its size (the
+/// class icon alone gets shrunk, blurry). Again when the window moves to another scale.
+fn set_icons(hwnd: HWND) {
+    unsafe {
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        let Ok(instance) = GetModuleHandleW(None) else {
+            return;
+        };
+        for (which, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
+            let side = GetSystemMetricsForDpi(metric, dpi);
+            let Ok(icon) = LoadImageW(
+                Some(instance.into()),
+                ICON,
+                IMAGE_ICON,
+                side,
+                side,
+                LR_SHARED,
+            ) else {
+                continue;
+            };
+            let _ = SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(which as usize)),
+                Some(LPARAM(icon.0 as isize)),
+            );
+        }
     }
 }
 
@@ -256,7 +298,7 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
     // the dock's other local data instead.
     let data = std::env::var_os("LOCALAPPDATA").map(|d| {
         std::path::PathBuf::from(d)
-            .join("Kiradock")
+            .join(crate::brand::ID)
             .join("WebView2")
     });
     let mut context = WebContext::new(data);
@@ -268,16 +310,22 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
     };
     // The page reads its starting values from `window.kd` (set before any of its own script runs).
     let init = format!(
-        "window.kd = {{ magnification: {}, hover_trail: {}, mode: \"{}\", overlay_size: {}, \
-         reserve_size: {}, taskbar: \"{}\", start_with_windows: {}, sections: {sections}, \
+        "window.kd = {{ magnification: {}, hover_trail: {}, mode: \"{}\", keep_up: {}, \
+         overlay_size: {}, reserve_size: {}, taskbar: \"{}\", start_with_windows: {}, top_bar: {}, \
+         top_bar_trail: {}, top_bar_effects: {}, top_bar_clock: \"{}\", sections: {sections}, \
          sections_problem: {problem}, drives: {}, system_drive: {}, page: {} }};",
         dock.magnification,
         dock.hover_trail,
         dock.mode,
+        dock.keep_up,
         dock.overlay_size,
         dock.reserve_size,
         dock.taskbar,
         autostart::enabled(),
+        dock.top_bar,
+        dock.top_bar_trail,
+        dock.top_bar_effects,
+        dock.top_bar_clock,
         sections::drives(),
         js_string(&std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())),
         // `--page sections` opens that page first.
@@ -285,7 +333,7 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
     );
     let hwnd_value = hwnd.0 as isize; // closures below must be 'static: copy the handle as a number
     WebViewBuilder::new_with_web_context(&mut context)
-        .with_html(PAGE)
+        .with_html(PAGE.replace("{{APP_NAME}}", crate::brand::NAME))
         .with_initialization_script(init)
         // The page's own background (page.html `--bg`), so even the very first frame matches.
         .with_background_color(if apps_use_dark_mode() {
@@ -333,6 +381,9 @@ fn on_message(text: &str) {
         // The Theme page was opened (every time: a theme file saved meanwhile shows up).
         return run_script(&format!("kdTheme({})", themes::page_json()));
     }
+    if text == "topfit" {
+        return run_script(&format!("kdTopFit({})", top_fit()));
+    }
     if text == "open themes" {
         if let Err(e) = themes::open_folder() {
             run_script(&format!("kdSaved({})", js_string(&e)));
@@ -375,6 +426,31 @@ fn on_message(text: &str) {
         Ok(()) => "kdSaved(null)".to_owned(),
         Err(e) => format!("kdSaved({})", js_string(&e)),
     });
+}
+
+/// How many of the top bar's widgets the dock had no room for, or -1 when there's no bar to ask
+/// (it's off, or the dock isn't running). The bar answers from what it last laid out; a
+/// timeout keeps a busy dock from freezing this window.
+fn top_fit() -> i64 {
+    unsafe {
+        let Ok(bar) = FindWindowW(wide!(crate::brand::ID, "TopBar"), PCWSTR::null()) else {
+            return -1;
+        };
+        let mut answer = 0usize;
+        let sent = SendMessageTimeoutW(
+            bar,
+            TOP_FIT_MSG,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            300,
+            Some(&mut answer),
+        );
+        if sent.0 == 0 || answer == 0 {
+            return -1;
+        }
+        answer as i64 - 1
+    }
 }
 
 /// Hand the Sections page its model after a save: the new one, or on a problem the file's
@@ -444,7 +520,7 @@ fn show_error(text: &str) {
         MessageBoxW(
             None,
             PCWSTR(text.as_ptr()),
-            w!("Kiradock Settings"),
+            wide!(crate::brand::NAME, " Settings"),
             MB_OK | MB_ICONERROR,
         );
     }
@@ -465,6 +541,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // Dragged to a monitor with another scale: take the size Windows suggests.
             WM_DPICHANGED => {
+                set_icons(hwnd);
                 let r = &*(lparam.0 as *const RECT);
                 let _ = SetWindowPos(
                     hwnd,

@@ -68,6 +68,22 @@ impl Widget for Volume {
         None
     }
 
+    /// The speaker and the number, dim while muted (no level ring in the bar).
+    fn compact(&self) -> Vec<super::Piece> {
+        let (percent, muted) = self.shown.unwrap_or((0, false));
+        let dim = muted || self.shown.is_none();
+        let tone = (crate::theme::Role::Ink, if dim { 0.35 } else { 0.9 });
+        vec![
+            super::Piece::new(icon(percent, muted), super::Text::Icon, 16.0).tinted(tone),
+            super::Piece::new(
+                super::percent(self.shown.map(|(p, _)| p)),
+                super::Text::Value,
+                32.0,
+            )
+            .tinted(tone),
+        ]
+    }
+
     fn scroll(&mut self, notches: i32) -> bool {
         quick::step_volume(notches);
         self.update() // show it now, not when Windows' notice arrives

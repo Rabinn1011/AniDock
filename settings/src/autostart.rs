@@ -1,6 +1,6 @@
-//! "Start with Windows" (7.2): the same switch as the dock's Kiradock menu → Open at boot
+//! "Start with Windows" (7.2): the same switch as the dock's app menu → Open at boot
 //! (the dock's `shell/autostart.rs`): a value under `HKCU\...\CurrentVersion\Run` naming
-//! `kiradock.exe`, plus Task Manager's own on/off switch for it, which we read and clear.
+//! the dock's exe, plus Task Manager's own on/off switch for it, which we read and clear.
 //!
 //! The registry *is* the setting (not config.toml): it's what Windows acts on, and Task Manager
 //! can change it behind our back. The dock reads it fresh every time its menu opens.
@@ -16,9 +16,9 @@ const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 const APPROVED: PCWSTR =
     w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
 /// Must match the dock's value name.
-const NAME: PCWSTR = w!("Kiradock");
+const NAME: PCWSTR = wide!(crate::brand::ID);
 
-/// Will Windows start Kiradock at sign-in? (Our value is there, and Task Manager hasn't
+/// Will Windows start the dock at sign-in? (Our value is there, and Task Manager hasn't
 /// switched it off.)
 pub fn enabled() -> bool {
     let mut size = 0u32;
@@ -36,7 +36,7 @@ pub fn enabled() -> bool {
     run == ERROR_SUCCESS && !switched_off_in_task_manager()
 }
 
-/// Turn it on (register the `kiradock.exe` next to this program) or off.
+/// Turn it on (register the the dock's exe next to this program) or off.
 pub fn set(on: bool) -> Result<(), String> {
     unsafe {
         if !on {
@@ -45,7 +45,7 @@ pub fn set(on: bool) -> Result<(), String> {
         }
         let dock = std::env::current_exe()
             .map_err(|e| e.to_string())?
-            .with_file_name("kiradock.exe");
+            .with_file_name(format!("{}.exe", crate::brand::EXE));
         if !dock.exists() {
             return Err(format!("{} is missing", dock.display()));
         }

@@ -127,9 +127,10 @@ pub(super) fn is_taskbar(hwnd: HWND) -> bool {
 /// event of its own, only "window moved", and that event fires for every mouse movement too
 /// (the cursor counts as a moving object). Without such a look we don't need to know.
 pub(super) fn watch_locations() {
-    // Dodge windows (7.1b) needs to know when a window moves over the dock, too.
+    // Dodge windows (7.1b) needs to know when a window moves over the dock, too — unless
+    // "Keep dock up" holds it up anyway.
     let wanted = look::overrides().get(look::State::Maximized).is_some()
-        || mode() == config::DockMode::Dodge;
+        || (mode() == config::DockMode::Dodge && !stays_up());
     let hook = LOCATION_HOOK.get();
     if wanted == hook.is_some() {
         return;
@@ -200,8 +201,10 @@ pub(super) fn check_fullscreen(hwnd: HWND) {
     }
     // Slid away (7.1b): stays hidden after the app; only its edge strip comes back.
     corner::step_aside(now || is_gone());
+    top_fullscreen(now); // the top bar steps aside too (8.0a)
     if now {
         preview::hide();
+        crate::ui::switcher::close();
     }
     unsafe {
         if now {
@@ -307,6 +310,7 @@ pub(super) fn resync() -> bool {
     });
     // Focus changes come through here: has a fullscreen app come to the front, or left it?
     check_fullscreen(HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _));
+    update_app_name(); // the top bar's left end (8.0b)
     update_scene();
     if change != Change::None {
         preview::refresh(); // a window opened / closed / was retitled

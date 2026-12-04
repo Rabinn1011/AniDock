@@ -1,6 +1,6 @@
-# Kiradock — Project Scope
+# AniDock — Project Scope
 
-> キラ (*kira*) = sparkle. A featherweight, customizable taskbar replacement for Windows 10/11
+> *Ani* = anime, and animated. A featherweight, customizable taskbar replacement for Windows 10/11
 > with a macOS-style magnifying dock, widget sections, and original anime-style motion effects.
 
 Last updated: 2026-11-27
@@ -10,7 +10,7 @@ Last updated: 2026-11-27
 ## 1. Why this exists
 
 Existing options are either paid (lumabar) or heavy (Seelen UI reportedly reaches ~1 GB RAM
-because every module is its own WebView2 window). Kiradock's whole reason to exist is to be
+because every module is its own WebView2 window). AniDock's whole reason to exist is to be
 **the lightest good-looking taskbar replacement**: native rendering, no browser engine in the
 always-running process.
 
@@ -67,7 +67,7 @@ Rules that keep us inside budget:
 | Rendering | Direct2D (drawing) + DirectWrite (text) + WIC (icons → bitmaps) |
 | Transparent window composition | DirectComposition + DXGI swap chain (`CreateSwapChainForComposition`, premultiplied alpha) |
 | GPU choice | Hardware GPU by default, preferring the low-power adapter; WARP (CPU) fallback. Revisit only if RAM > budget or battery drain becomes noticeable (see ROADMAP log) |
-| Config / themes | TOML files in `%APPDATA%\Kiradock\` (hot-reloaded on change) |
+| Config / themes | TOML files in `%APPDATA%\AniDock\` (hot-reloaded on change) |
 | Settings UI | Separate on-demand process (WebView2 via `wry`, or native — decide in Phase 7) |
 | Audio (optional SFX) | Short WAVs, played async (XAudio2 or `PlaySound`) |
 | Weather data | Open-Meteo (free, no API key) |
@@ -78,7 +78,7 @@ authored (paths, gradients, transforms), so effects stay cheap to write and chea
 ## 6. Architecture (initial sketch)
 
 ```
-kiradock.exe  (always running, the dock)          src/
+anidock.exe  (always running, the dock)          src/
  ├─ main.rs      modes: the dock, --watchdog, --restore-taskbar
  ├─ app/         the dock process: startup + shared state, window messages (wndproc), frames and
  │               window region (frame), mouse / drag (mouse), menus, window events + re-sync (events)
@@ -99,10 +99,10 @@ kiradock.exe  (always running, the dock)          src/
  └─ theme/       (Phase 6) theme tokens, loading, hot reload
  Rule of thumb: one folder per area; files stay under ~500 lines; tests in their own file(s).
 
-kiradock.exe --watchdog   (tiny companion process, same exe)
+anidock.exe --watchdog   (tiny companion process, same exe)
  └─ if the dock dies unexpectedly → restore the real taskbar, exit
 
-kiradock-settings.exe     (only runs while the settings window is open)
+anidock-settings.exe     (only runs while the settings window is open)
  └─ edits config/theme files; the dock hot-reloads them
 ```
 
@@ -111,7 +111,7 @@ kiradock-settings.exe     (only runs while the settings window is open)
 | Need | Mechanism |
 |---|---|
 | Reserve screen edge | `SHAppBarMessage` (`ABM_NEW`, `ABM_QUERYPOS`, `ABM_SETPOS`); `ABN_FULLSCREENAPP` notifications |
-| Get taskbar out of the way — auto-hide (`--auto-hide-taskbar`; was the default until 1.9) | Windows auto-hide via `SHAppBarMessage(ABM_SETSTATE, ABS_AUTOHIDE)`. Save the user's original state (`ABM_GETSTATE`) first and restore it on exit/crash/uninstall. Original saved to `%LOCALAPPDATA%\Kiradock\taskbar-state.txt` before changing (survives a crash; `--restore-taskbar` undoes it). Safe failure mode: if we die, the taskbar is still reachable at the screen edge. Downside that made it non-default: Windows slides a *focused* auto-hide taskbar up over the dock (after closing Search/Start or the last window). |
+| Get taskbar out of the way — auto-hide (`--auto-hide-taskbar`; was the default until 1.9) | Windows auto-hide via `SHAppBarMessage(ABM_SETSTATE, ABS_AUTOHIDE)`. Save the user's original state (`ABM_GETSTATE`) first and restore it on exit/crash/uninstall. Original saved to `%LOCALAPPDATA%\AniDock\taskbar-state.txt` before changing (survives a crash; `--restore-taskbar` undoes it). Safe failure mode: if we die, the taskbar is still reachable at the screen edge. Downside that made it non-default: Windows slides a *focused* auto-hide taskbar up over the dock (after closing Search/Start or the last window). |
 | Block auto-hide edge reveal (auto-hide mode only) | invisible topmost "edge guard" window over the bottom gap catches the mouse, so the hidden taskbar never slides over the dock; dies with us, so the reveal works again after a crash |
 | Hide completely (**default** since 1.9) | auto-hide + `ShowWindow(SW_HIDE)` on `Shell_TrayWnd` + `Shell_SecondaryTrayWnd`; Explorer re-shows it on its own, so an out-of-context `SetWinEventHook(EVENT_OBJECT_SHOW)` on Explorer's PID re-hides it; restore paths mandatory: clean exit, panic hook, watchdog (acts only on its own dock's saved file: `<state> <pid>`), `--restore-taskbar` |
 | Explorer restarted | on `RegisterWindowMessage("TaskbarCreated")`: re-apply auto-hide/hide, re-hook (new PID), re-register our AppBar (Explorer forgets all appbars) |
@@ -119,7 +119,7 @@ kiradock-settings.exe     (only runs while the settings window is open)
 | Filter "real" app windows | visible, not DWM-cloaked (`DWMWA_CLOAKED`), unowned / not tool / not no-activate unless `WS_EX_APPWINDOW`, titled, not `Progman`; each shell-hook event triggers a full `EnumWindows` re-scan; titles via `InternalGetWindowText` (no messages to hung apps) |
 | Group windows per app | `SHGetPropertyStoreForWindow` → `PKEY_AppUserModel_ID`, then `GetApplicationUserModelId` (packaged process), fallback lowercased exe path; re-checked each sync (apps may set it late) |
 | Icons (Win32 + Store apps) | `IShellItemImageFactory::GetImage(SIIGBF_ICONONLY)` on the Apps-folder item (`FOLDERID_AppsFolder` + AUMID), else the exe; fallback `WM_GETICON` via `SendMessageTimeout(SMTO_ABORTIFHUNG)`; alpha normalised to premultiplied |
-| Pinned apps | our own list in `%APPDATA%\Kiradock\config.toml`; first run imports `%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\*.lnk` (copied to `Kiradock\pins`), ordered by each name's position in the `Explorer\Taskband\Favorites` registry blob; window↔pin by AUMID, or exe when the window has none |
+| Pinned apps | our own list in `%APPDATA%\AniDock\config.toml`; first run imports `%APPDATA%\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\*.lnk` (copied to `AniDock\pins`), ordered by each name's position in the `Explorer\Taskband\Favorites` registry blob; window↔pin by AUMID, or exe when the window has none |
 | Media | `GlobalSystemMediaTransportControlsSessionManager` (WinRT) |
 | Volume | Core Audio `IAudioEndpointVolume` |
 | CPU / RAM / net / disk / battery | `GetSystemTimes`, `GlobalMemoryStatusEx`, `GetIfTable2`, `GetDiskFreeSpaceExW`, `GetSystemPowerStatus` |
@@ -150,7 +150,7 @@ community themes, more widgets.
 
 ## 8. Anime theme: design language
 
-**Originality rule:** all effects, lettering, art and sounds in Kiradock are our own.
+**Originality rule:** all effects, lettering, art and sounds in AniDock are our own.
 We take inspiration from general anime/manga visual grammar (which nobody owns), not from any
 specific project's code, assets, or exact effect recipes. No characters from existing anime.
 

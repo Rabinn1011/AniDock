@@ -78,9 +78,17 @@ pub struct Renderer {
     blur: Option<Blur>,
     /// How strongly the blur layers show (fading between looks, 3.7b).
     blur_opacity: f32,
+    /// The GPU device and the Direct2D device on it, kept so a second window (the top bar, 8.0a)
+    /// draws with the same ones. It must be the same Direct2D device: our caches (pictures, the
+    /// screentone brush, sprites) are shared between the windows, and Direct2D refuses to mix
+    /// objects from two devices ("must be created from the same factory instance" — every dock
+    /// frame failed when the top bar had its own).
+    d3d: ID3D11Device,
+    d2d: ID2D1Device,
     // Not used after setup, but they must stay alive or the window goes blank.
-    // (A leading `_` tells Rust "I know this field is never read".)
-    _queue: windows::System::DispatcherQueueController,
+    // (A leading `_` tells Rust "I know this field is never read".) A sibling renderer has no
+    // queue of its own: one per thread, and the first renderer's serves both.
+    _queue: Option<windows::System::DispatcherQueueController>,
     compositor: Compositor,
     _target: DesktopWindowTarget,
 }
@@ -106,13 +114,63 @@ impl Renderer {
         dpi: f32,
         device: Option<PendingDevice>,
     ) -> Result<Self> {
+        // 1) GPU device: made on a background thread while startup went on, or here.
+        let made = device.and_then(PendingDevice::take);
+        let d3d = match made {
+            Some(device) => device,
+            None => unsafe { gpu_device()? },
+        };
+        // Windows.UI.Composition needs a "dispatcher queue" on this thread (its way of running
+        // work on our message loop).
+        let queue = unsafe {
+            CreateDispatcherQueueController(DispatcherQueueOptions {
+                dwSize: size_of::<DispatcherQueueOptions>() as u32,
+                threadType: DQTYPE_THREAD_CURRENT,
+                apartmentType: DQTAT_COM_STA,
+            })?
+        };
+        Self::build(
+            hwnd,
+            width,
+            height,
+            dpi,
+            d3d,
+            None,
+            Compositor::new()?,
+            Some(queue),
+        )
+    }
+
+    /// A renderer for another window of ours (the top bar, 8.0a) on the same GPU device and
+    /// compositor: no second device to make (that took ~0.5 s with the NVIDIA driver) and no
+    /// second copy of the driver's per-device memory.
+    pub fn sibling(&self, hwnd: HWND, width: u32, height: u32, dpi: f32) -> Result<Self> {
+        Self::build(
+            hwnd,
+            width,
+            height,
+            dpi,
+            self.d3d.clone(),
+            Some(self.d2d.clone()),
+            self.compositor.clone(),
+            None,
+        )
+    }
+
+    /// Swap chain, Direct2D and the visual tree for `hwnd`, on `d3d` (and `d2d`, if given: a
+    /// sibling's) and `compositor`.
+    #[allow(clippy::too_many_arguments)]
+    fn build(
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+        dpi: f32,
+        d3d: ID3D11Device,
+        d2d: Option<ID2D1Device>,
+        compositor: Compositor,
+        queue: Option<windows::System::DispatcherQueueController>,
+    ) -> Result<Self> {
         unsafe {
-            // 1) GPU device: made on a background thread while startup went on, or here.
-            let made = device.and_then(PendingDevice::take);
-            let d3d = match made {
-                Some(device) => device,
-                None => gpu_device()?,
-            };
             // `cast()` asks a COM object for another of its interfaces (like a typed downcast).
             let dxgi_device: IDXGIDevice = d3d.cast()?;
             if cfg!(debug_assertions) {
@@ -145,20 +203,20 @@ impl Renderer {
             swap_chain2.SetMaximumFrameLatency(1)?;
             let waitable = swap_chain2.GetFrameLatencyWaitableObject();
 
-            // 3) Direct2D on the same GPU device.
-            let d2d_factory: ID2D1Factory1 =
-                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let d2d_device = d2d_factory.CreateDevice(&dxgi_device)?;
+            // 3) Direct2D on the same GPU device (a sibling: on the first renderer's Direct2D
+            //    device — one device, a drawing context per window).
+            let d2d_device = match d2d {
+                Some(device) => device,
+                None => {
+                    let d2d_factory: ID2D1Factory1 =
+                        D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+                    d2d_factory.CreateDevice(&dxgi_device)?
+                }
+            };
             let dc = d2d_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
 
-            // 4) Windows.UI.Composition. It needs a "dispatcher queue" on this thread (its way
-            //    of running work on our message loop), and a window opt-in for the backdrop
-            //    blur (documented, Windows 11; on older Windows the blur layers stay empty).
-            let queue = CreateDispatcherQueueController(DispatcherQueueOptions {
-                dwSize: size_of::<DispatcherQueueOptions>() as u32,
-                threadType: DQTYPE_THREAD_CURRENT,
-                apartmentType: DQTAT_COM_STA,
-            })?;
+            // 4) Windows.UI.Composition, with a window opt-in for the backdrop blur
+            //    (documented, Windows 11; on older Windows the blur layers stay empty).
             let on = BOOL(1);
             let _ = DwmSetWindowAttribute(
                 hwnd,
@@ -166,7 +224,6 @@ impl Renderer {
                 &on as *const BOOL as *const _,
                 size_of::<BOOL>() as u32,
             );
-            let compositor = Compositor::new()?;
             // `true` = above anything else drawn in the window (there's nothing else).
             let target = compositor
                 .cast::<ICompositorDesktopInterop>()?
@@ -221,6 +278,8 @@ impl Renderer {
                 wallpaper,
                 blur: None,
                 blur_opacity: 1.0,
+                d3d,
+                d2d: d2d_device,
                 _queue: queue,
                 compositor,
                 _target: target,
@@ -475,9 +534,9 @@ pub fn start_device() -> Option<PendingDevice> {
 }
 
 /// The GPU device. Falls back to WARP (Microsoft's CPU renderer) if there's no usable GPU.
-/// Set KIRADOCK_FORCE_WARP=1 to test the fallback.
+/// Set <ENV>_FORCE_WARP=1 to test the fallback.
 unsafe fn gpu_device() -> Result<ID3D11Device> {
-    if std::env::var_os("KIRADOCK_FORCE_WARP").is_some() {
+    if std::env::var_os(crate::brand::env("FORCE_WARP")).is_some() {
         return create_d3d_device(None, D3D_DRIVER_TYPE_WARP);
     }
     // On laptops with two GPUs, use the power-saving (integrated) one: a dock must never wake

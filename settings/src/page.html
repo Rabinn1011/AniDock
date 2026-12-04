@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Kiradock settings page. Plain HTML/CSS/JS on purpose: no framework = less for the engine to
+<!-- The settings page. Plain HTML/CSS/JS on purpose: no framework = less for the engine to
      load and keep in memory. Solid Windows 11 colours: see main.rs for why there's no Mica.
      Starting values arrive in `window.kd` (set by the exe before this runs); changes go back with
      window.ipc.postMessage("set <key> <value>") and the exe answers by calling kdSaved(error). -->
@@ -234,6 +234,11 @@
   .chip.add { border-style: dashed; color: var(--dim); cursor: pointer; background: transparent; padding: 0 10px; }
   .chip.add:hover { border-color: var(--accent); color: var(--text); }
   .empty { color: var(--dim); font-size: 12px; align-self: center; padding: 0 6px; }
+  /* The top bar card (8.0d): dimmed while the bar is off; widgets the bar has no room for. */
+  .scard.off .chips { opacity: .5; }
+  .chip.noroom { border-style: dashed; color: var(--dim); }
+  .chip .nr { font-size: 10px; line-height: 14px; padding: 0 6px; border-radius: 7px; background: var(--nav-on); color: var(--dim); }
+  .scard-note { font-size: 12px; color: var(--dim); margin: 6px 4px 0; }
   .chip-opts {
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 8px 4px 0;
     padding: 8px 10px; border-radius: 6px; background: var(--bg); font-size: 13px;
@@ -362,7 +367,7 @@
 </head>
 <body>
 <nav>
-  <div class="app">Kiradock</div>
+  <div class="app">{{APP_NAME}}</div>
   <a href="#" class="on" data-page="general">General</a>
   <a href="#" data-page="sections">Sections &amp; widgets</a>
   <a href="#" data-page="apps">Pin apps</a>
@@ -383,6 +388,14 @@
       <option value="dodge">Dodge windows</option>
       <option value="auto-hide">Auto-hide</option>
     </select>
+  </div>
+
+  <div class="card" id="keepup-card">
+    <div class="what">
+      <div>Keep dock up</div>
+      <div class="hint">Dodge windows and Auto-hide only: the dock never slides away and floats over maximized windows too, with the "Maximized window" look from the Theme page. A fullscreen app still hides it.</div>
+    </div>
+    <label class="switch"><input type="checkbox" id="keepup" aria-label="Keep dock up"><span></span></label>
   </div>
 
   <div class="card" id="reserve-card">
@@ -420,11 +433,47 @@
     <label class="switch"><input type="checkbox" id="trail" aria-label="Hover trail"><span></span></label>
   </div>
 
+  <h2>Top bar</h2>
+  <div class="card">
+    <div class="what">
+      <div>Top bar</div>
+      <div class="hint">A thin bar along the top of the screen with the clock, Wi-Fi, volume and battery, so they stay in sight while the dock is away. Maximized windows stop under it. Its widgets are on the Sections &amp; widgets page, its look on the Theme page.</div>
+    </div>
+    <label class="switch"><input type="checkbox" id="topbar" aria-label="Top bar"><span></span></label>
+  </div>
+
+  <div class="card tb-opt">
+    <div class="what">
+      <div>Clock</div>
+      <div class="hint" id="tbclock-hint"></div>
+    </div>
+    <select id="tbclock" aria-label="Top bar clock">
+      <option value="right">At the right</option>
+      <option value="center">In the center</option>
+    </select>
+  </div>
+
+  <div class="card tb-opt">
+    <div class="what">
+      <div>Hover trail in the top bar</div>
+      <div class="hint">The dust clouds behind the mouse, in the top bar too.</div>
+    </div>
+    <label class="switch"><input type="checkbox" id="tbtrail" aria-label="Hover trail in the top bar"><span></span></label>
+  </div>
+
+  <div class="card tb-opt">
+    <div class="what">
+      <div>Click effects in the top bar</div>
+      <div class="hint">The effect level's click effects (Theme page), in the top bar too.</div>
+    </div>
+    <label class="switch"><input type="checkbox" id="tbfx" aria-label="Click effects in the top bar"><span></span></label>
+  </div>
+
   <h2>Windows</h2>
   <div class="card">
     <div class="what">
       <div>Start with Windows</div>
-      <div class="hint">Open Kiradock when you sign in. (Also in Task Manager → Startup apps.)</div>
+      <div class="hint">Open {{APP_NAME}} when you sign in. (Also in Task Manager → Startup apps.)</div>
     </div>
     <label class="switch"><input type="checkbox" id="boot" aria-label="Start with Windows"><span></span></label>
   </div>
@@ -448,8 +497,9 @@
 </main>
 <script>
   const kd = window.kd || {
-    magnification: 1.75, hover_trail: true, mode: "reserve", overlay_size: 1.25,
+    magnification: 1.75, hover_trail: true, mode: "reserve", keep_up: false, overlay_size: 1.25,
     reserve_size: 1, taskbar: "hide", start_with_windows: false,
+    top_bar: false, top_bar_trail: false, top_bar_effects: false, top_bar_clock: "right",
   };
   const send = (key, value) => window.ipc.postMessage(`set ${key} ${value}`);
 
@@ -495,10 +545,12 @@
   // Each size applies in its own mode(s): the other one is dimmed (still usable).
   const reserveCard = document.getElementById("reserve-card");
   const overlayCard = document.getElementById("overlay-card");
+  const keepUpCard = document.getElementById("keepup-card");
   const showMode = () => {
     modeHint.textContent = hints[mode.value];
     reserveCard.classList.toggle("off", mode.value !== "reserve");
     overlayCard.classList.toggle("off", mode.value === "reserve");
+    keepUpCard.classList.toggle("off", mode.value === "reserve");
   };
   mode.value = kd.mode;
   showMode();
@@ -506,6 +558,10 @@
     showMode();
     send("mode", mode.value);
   });
+
+  const keepUp = document.getElementById("keepup");
+  keepUp.checked = kd.keep_up;
+  keepUp.addEventListener("change", () => send("keep_up", keepUp.checked));
 
   const trail = document.getElementById("trail");
   trail.checked = kd.hover_trail;
@@ -515,11 +571,41 @@
   boot.checked = kd.start_with_windows;
   boot.addEventListener("change", () => send("start_with_windows", boot.checked));
 
+  // The top bar (8.0d): its switch, and its options dimmed while it's off (still usable).
+  // `kd.top_bar` stays current: the Sections page's top bar card reads it too.
+  const topbar = document.getElementById("topbar");
+  const showTop = () => document.querySelectorAll(".tb-opt").forEach((c) => c.classList.toggle("off", !kd.top_bar));
+  topbar.checked = kd.top_bar;
+  showTop();
+  topbar.addEventListener("change", () => {
+    kd.top_bar = topbar.checked;
+    showTop();
+    send("top_bar", topbar.checked);
+  });
+  const tbclock = document.getElementById("tbclock");
+  const tbclockHint = document.getElementById("tbclock-hint");
+  const clockHints = {
+    "right": "With Wi-Fi, volume and battery at the right end.",
+    "center": "Alone in the middle of the bar.",
+  };
+  tbclock.value = kd.top_bar_clock;
+  tbclockHint.textContent = clockHints[tbclock.value];
+  tbclock.addEventListener("change", () => {
+    tbclockHint.textContent = clockHints[tbclock.value];
+    send("top_bar_clock", tbclock.value);
+  });
+  const tbtrail = document.getElementById("tbtrail");
+  const tbfx = document.getElementById("tbfx");
+  tbtrail.checked = kd.top_bar_trail;
+  tbfx.checked = kd.top_bar_effects;
+  tbtrail.addEventListener("change", () => send("top_bar_trail", tbtrail.checked));
+  tbfx.addEventListener("change", () => send("top_bar_effects", tbfx.checked));
+
   // Windows' taskbar (7.2), with what each choice means.
   const taskbar = document.getElementById("taskbar");
   const taskbarHint = document.getElementById("taskbar-hint");
   const taskbarHints = {
-    "hide": "Hidden while Kiradock runs, and back as you had it when Kiradock closes.",
+    "hide": "Hidden while the dock runs, and back as you had it when {{APP_NAME}} closes.",
     "auto-hide": "Only switched to auto-hide: Windows may slide it up over the dock now and then, but it's always reachable at the screen edge.",
   };
   taskbar.value = kd.taskbar;
@@ -541,7 +627,7 @@
       if (link.dataset.page === "theme") window.kdShowTheme?.();
     });
   }
-  // Started as `kiradock-settings --page sections`: that page first.
+  // Started as `the settings exe with --page sections`: that page first.
   document.querySelector(`nav a[data-page="${kd.page}"]`)?.click();
 </script>
 <script>
@@ -564,6 +650,7 @@
       volume: "M2 6h3l4-3v10l-4-3H2z M11.5 5.5a3.5 3.5 0 0 1 0 5",
       mic: "M6 2h4v7H6z M3.5 8a4.5 4.5 0 0 0 9 0 M8 12.5V14.5",
       awake: "M3 6h8v4a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z M11 7h1.5a1.5 1.5 0 0 1 0 3H11 M6 1.5v2.5 M8.5 1.5v2.5",
+      pin: "M5.5 2h5 M6.5 2v4L4 9h8L9.5 6V2 M8 9v5",
       brightness: "M8 5a3 3 0 1 1 0 6a3 3 0 1 1 0-6 M8 1v2 M8 13v2 M1 8h2 M13 8h2 M3 3l1.4 1.4 M11.6 11.6L13 13 M3 13l1.4-1.4 M11.6 4.4L13 3",
       other: "M5.5 6a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V11 M8 13.5h.01",
       start: "M2 2h5v5H2z M9 2h5v5H9z M2 9h5v5H2z M9 9h5v5H9z",
@@ -578,13 +665,16 @@
     // The dock's widgets (its widgets::KNOWN), with their menu names.
     const WIDGETS = [["cpu", "CPU"], ["ram", "RAM"], ["net", "Network speed"], ["disk", "Disk space"],
       ["bluetooth", "Bluetooth battery"], ["media", "Now playing"], ["volume", "Volume"],
-      ["mic", "Microphone mute"], ["awake", "Keep awake"], ["brightness", "Screen brightness"]];
+      ["mic", "Microphone mute"], ["awake", "Keep awake"], ["brightness", "Screen brightness"],
+      ["pin", "Keep dock up"]];
     const LABEL = Object.fromEntries(WIDGETS);
     const drives = kd.drives || [];
     const systemDrive = (kd.system_drive || "C:").replace(":", "");
 
     let model = null;      // as the exe sent it
-    let state = null;      // our copy: { sections: [left island, ...dock sections] }
+    let state = null;      // our copy: { sections: [left island, ...dock sections], top: the top bar }
+    let topHidden = -1;    // how many top bar widgets the bar has no room for (-1 = no bar to ask)
+    let fitTimer = null;
     let selSec = null, selItem = null;
     let waiting = false;   // a save is on its way: no new edits until its answer
     let keepSel = null;    // the selection, by position, across that answer
@@ -595,10 +685,10 @@
 
     const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     const dockSecs = () => state.sections.filter((s) => !s.left);
-    const sec = (id) => state.sections.find((s) => s.id === id);
+    const sec = (id) => id === "T" ? state.top : state.sections.find((s) => s.id === id);
     const runningSec = () => dockSecs().find((s) => s.running) || dockSecs()[0];
     const findItem = (id) => {
-      for (const s of state.sections) {
+      for (const s of [...state.sections, state.top]) {
         const i = s.items.findIndex((x) => x.id === id);
         if (i >= 0) return { s, i, it: s.items[i] };
       }
@@ -630,36 +720,41 @@
         s.id = s.left ? "L" : "d" + i;
         s.items.forEach((it, n) => { it.id = s.id + "." + n; });
       });
+      // The top bar's widgets (8.0d): named `from = [-1, n]` in the layout.
+      state.top = { id: "T", top: true, name: "Top bar", items: (m.top || []).map((it, n) => ({ ...it, from: [-1, n], id: "T." + n })) };
     }
     // The selection by position (ids are made fresh from each model).
     function positions() {
       const f = selItem && findItem(selItem);
+      const at = (s) => s === state.top ? "T" : state.sections.indexOf(s);
       return {
-        s: state.sections.findIndex((s) => s.id === selSec),
-        item: f ? [state.sections.indexOf(f.s), f.i] : null,
+        s: selSec === "T" ? "T" : state.sections.findIndex((s) => s.id === selSec),
+        item: f ? [at(f.s), f.i] : null,
       };
     }
     function restore(p) {
-      selSec = state.sections[p.s]?.id ?? null;
-      selItem = p.item ? state.sections[p.item[0]]?.items[p.item[1]]?.id ?? null : null;
+      const at = (i) => i === "T" ? state.top : state.sections[i];
+      selSec = at(p.s)?.id ?? null;
+      selItem = p.item ? at(p.item[0])?.items[p.item[1]]?.id ?? null : null;
     }
     // TOML for sections.rs. JSON's string quoting is valid TOML too.
     function layout() {
       const q = JSON.stringify;
+      const items = (list) => "items = [" + list.map((it) => {
+        const parts = it.from ? [`from = [${it.from[0]}, ${it.from[1]}]`]
+          : it.kind === "app" ? [`app = { name = ${q(it.name)}, app_id = ${q(it.app_id || "")}, exe = ${q(it.exe || "")} }`]
+          : [`widget = ${q(it.widget)}`];
+        if (it.kind === "widget") parts.push(`graph = ${!!it.graph}`, `drive = ${q(it.drive || "")}`);
+        return `{ ${parts.join(", ")} }`;
+      }).join(", ") + "]\n";
       let out = `rev = ${q(model.rev)}\n`;
       for (const s of state.sections) {
         out += "\n[[s]]\n";
         if (s.from !== null) out += `from = ${s.from}\n`;
         out += `name = ${q(s.name)}\nleft = ${!!s.left}\nrunning = ${!!s.running}\ncollapsed = ${!!s.collapsed}\n`;
-        out += "items = [" + s.items.map((it) => {
-          const parts = it.from ? [`from = [${it.from[0]}, ${it.from[1]}]`]
-            : it.kind === "app" ? [`app = { name = ${q(it.name)}, app_id = ${q(it.app_id || "")}, exe = ${q(it.exe || "")} }`]
-            : [`widget = ${q(it.widget)}`];
-          if (it.kind === "widget") parts.push(`graph = ${!!it.graph}`, `drive = ${q(it.drive || "")}`);
-          return `{ ${parts.join(", ")} }`;
-        }).join(", ") + "]\n";
+        out += items(s.items);
       }
-      return out;
+      return out + "\n[top]\n" + items(state.top.items);
     }
     // Every change goes through here: change our copy, show it, save it.
     function edit(change, said) {
@@ -705,6 +800,21 @@
       if (problem) toast(problem, false);
       else if (mine && toastAfter) toast(toastAfter, true);
       toastAfter = null;
+      askFit();
+    };
+    // Which top bar widgets got no room (8.0d): the bar knows once it has laid them out, so ask
+    // a moment after a change (the dock reloads config.toml first). Asked only while this page
+    // shows. The answer (kdTopFit) redraws just the top bar card.
+    function askFit() {
+      clearTimeout(fitTimer);
+      if (root.hidden || !state) return;
+      fitTimer = setTimeout(() => window.ipc.postMessage("topfit"), 700);
+    }
+    window.kdTopFit = (n) => {
+      if (n === topHidden) return;
+      topHidden = n;
+      const el = root.querySelector('.scard[data-sec="T"]');
+      if (el && !drag) el.outerHTML = topCard();
     };
     // An app's icon (icons.rs): straight RGBA pixels, painted into a picture once. One canvas
     // for all of them, emptied afterwards (each canvas keeps its own pixel buffer).
@@ -796,11 +906,13 @@
     }
 
     // A picked item's own options.
-    function options(it) {
+    function options(it, inTop) {
+      if (inTop && (it.widget === "cpu" || it.widget === "ram"))
+        return `<span class="dim">The top bar shows the number only, no graph.</span>`;
       if (it.kind === "app")
         return `<span class="dim">Opening it, its jump list and closing it stay on the dock's right-click menu.</span>`;
       if (it.kind === "other")
-        return `<span class="dim">Something this Kiradock can't show (from a newer version, or a typo). It's kept as it is.</span>`;
+        return `<span class="dim">Something this version of {{APP_NAME}} can't show (from a newer version, or a typo). It's kept as it is.</span>`;
       if (it.widget === "cpu" || it.widget === "ram")
         return `<label class="opt"><span class="switch"><input type="checkbox" data-opt="graph" data-id="${it.id}" ${it.graph ? "checked" : ""}><span></span></span>Mini graph</label>`;
       if (it.widget === "disk") {
@@ -849,12 +961,43 @@
           <button class="btn" data-remove="${sel.id}" style="margin-left:auto">${sel.kind === "app" ? "Unpin" : "Remove"}</button></div>` : ""}
       </section>`;
     }
+    // The top bar's card (8.0d): its widgets, left to right as in the bar. Widgets only; the
+    // leftmost ones the bar has no room for are marked.
+    function topCard() {
+      const t = state.top;
+      const sel = t.items.find((x) => x.id === selItem);
+      const widgets = t.items.filter((it) => it.kind === "widget");
+      const n = Math.min(Math.max(topHidden, 0), widgets.length);
+      const noRoom = new Set(widgets.slice(0, n).map((it) => it.id));
+      const chips = t.items.map((it) => {
+        const nr = noRoom.has(it.id);
+        return `<div class="chip widget ${nr ? "noroom" : ""} ${selItem === it.id ? "sel" : ""}" data-drag="item" data-id="${it.id}" ${nr ? `title="No room for it in the bar right now"` : ""}>${
+          svg(it.kind === "widget" ? it.widget : "other")}<span>${esc(itemName(it))}</span>${nr ? `<span class="nr">no room</span>` : ""}</div>`;
+      }).join("");
+      const tag = kd.top_bar ? "Along the top of the screen · one line each, left of the status items"
+        : "Off · switch it on in General";
+      const note = n ? `<div class="scard-note">${n === 1 ? "One widget doesn&#39;t" : `${n} widgets don&#39;t`} fit in the bar right now, so the bar leaves ${n === 1 ? "it" : "them"} out. Remove one to make room.</div>` : "";
+      return `<section class="scard ${kd.top_bar ? "" : "off"} ${selSec === "T" ? "sel" : ""}" data-sec="T" data-pick="T">
+        <div class="scard-head">
+          <span class="handle none">${svg("grip")}</span>
+          <input class="name" data-name="T" value="Top bar" aria-label="Section name" readonly spellcheck="false">
+          <span class="tag">${tag}</span>
+        </div>
+        <div class="chips" data-zone="items" data-sec="T">
+          ${chips}${t.items.length ? "" : `<span class="empty">Empty: drag widgets here</span>`}
+          <button class="chip add" data-add="T">+ Widget</button>
+        </div>${note}
+        ${sel ? `<div class="chip-opts"><b>${esc(itemName(sel))}</b>${options(sel, true)}
+          <button class="btn" data-remove="${sel.id}" style="margin-left:auto">Remove</button></div>` : ""}
+      </section>`;
+    }
     // Nothing of this page is built (and no icon loaded) until it's first opened: the General
     // page alone costs the engine less memory.
     let opened = false;
     window.kdShowSections = () => {
       if (!opened) { opened = true; window.ipc.postMessage("icons"); }
       render();
+      askFit();
     };
     function render() {
       if (root.hidden) return; // drawn when the page is shown
@@ -886,6 +1029,7 @@
             <div class="screen-gap"></div>
           </div>
         </div>
+        ${topCard()}
         ${card(left)}
         <div class="fixed-row">${svg("lock")} Start and Search always come first in the dock.</div>
         <div class="cards" data-zone="secs">${dock.map(card).join("")}</div>
@@ -937,7 +1081,7 @@
       const d = e.target.dataset;
       if (d.name) {
         const s = sec(d.name), name = e.target.value.trim();
-        if (s && !s.left && name && name !== s.name) edit(() => { s.name = name; });
+        if (s && !s.left && !s.top && name && name !== s.name) edit(() => { s.name = name; });
         else if (s) e.target.value = s.left ? "Left island" : s.name;
       } else if (d.opt) {
         const f = findItem(d.id);
@@ -1052,6 +1196,10 @@
         if (!f || !to) return render();
         const same = f.s === to && (d.target.index === f.i);
         if (same) return render();
+        if (to.top && f.it.kind === "app") {
+          render();
+          return toast("Apps can't go in the top bar, only widgets.", false);
+        }
         edit(() => {
           f.s.items.splice(f.i, 1);
           // Onto a folded section: at its end (its items aren't shown to aim between).
@@ -1351,6 +1499,17 @@
       }
       return s + "</div>";
     }
+    // The top bar's own look (8.0d): one of the five, or the dock's (its situations included).
+    function topLook(solid) {
+      const own = data.topLook;
+      const buttons = [["", "Same as dock"], ...LOOKS].map(([id, name]) =>
+        `<button data-toplook="${id}" data-key="toplook:${id}" class="${(own || "") === id ? "on" : ""}" ${solid ? "disabled" : ""}>${name}</button>`).join("");
+      const hint = data.topBar ? "Its own look, the same in every situation. “Same as dock” follows the dock, situations included."
+        : "The top bar is off (General page). Its look is kept for when you switch it on.";
+      return `<div class="card th-top ${solid ? "off" : ""}" style="flex-wrap:wrap;min-height:56px">
+        <div class="what">Top bar look<div class="hint">${hint}</div></div>
+        <div class="th-seg" role="group" aria-label="Top bar look">${buttons}</div></div>`;
+    }
     function html() {
       const theme = current();
       const solid = theme.look.fill >= SOLID;
@@ -1387,6 +1546,8 @@
         <h2>Appearance</h2>
         ${note}
         <div class="th-looks ${solid ? "off" : ""}">${states}</div>
+        <h2>Top bar</h2>
+        ${topLook(solid)}
         <div class="saved-line">Changes apply to the dock right away.</div>`;
     }
     function render() {
@@ -1422,6 +1583,11 @@
         else data.lookWhen[state] = look || null;
         send(state === "desktop" ? "look" : `look_when.${state}`, look);
         showing = state;
+        return render();
+      }
+      if ((hit = el("button[data-toplook]"))) {
+        data.topLook = hit.dataset.toplook || null;
+        send("top_bar_look", hit.dataset.toplook);
         return render();
       }
       if ((hit = el("[data-show]"))) {

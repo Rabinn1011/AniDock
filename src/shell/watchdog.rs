@@ -1,16 +1,16 @@
-//! Watchdog: a second, tiny copy of kiradock.exe whose only job is to put the taskbar back if
+//! Watchdog: a second, tiny copy of the dock's exe whose only job is to put the taskbar back if
 //! the dock dies in a way it can't clean up after itself (killed from Task Manager, a hard
 //! crash, `taskkill /f`). The panic hook in app/mod.rs covers Rust panics; this covers the rest.
 //!
-//! The dock starts it as `kiradock.exe --watchdog <dock pid>`. The watchdog opens a handle to
+//! The dock starts it as `<exe> --watchdog <dock pid>`. The watchdog opens a handle to
 //! the dock process and blocks in `WaitForSingleObject` — the OS wakes it when the dock exits,
 //! so it uses no CPU meanwhile. Then it checks the saved-setting file: a clean exit deletes it,
 //! so if it's still there (and was written by our dock) the dock died mid-run and the
 //! watchdog restores from it.
 //!
 //! It creates no window and loads no graphics, so it stays around 1 MB.
-//! Not covered: "End process tree" in Task Manager kills both; then the next Kiradock start
-//! (which reads the leftover file) or `kiradock --restore-taskbar` fixes it.
+//! Not covered: "End process tree" in Task Manager kills both; then the next start
+//! (which reads the leftover file) or `<exe> --restore-taskbar` fixes it.
 
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};

@@ -35,11 +35,30 @@ const TO_LIGHT_INK: f32 = 0.16;
 thread_local! {
     /// Dark content (the backdrop is light).
     static DARK: Cell<bool> = const { Cell::new(false) };
+    /// Inside `with_dark`: its decision instead of the dock's.
+    static OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
 /// Content is dark right now (the backdrop is light).
 pub fn dark() -> bool {
-    DARK.get()
+    OVERRIDE.get().unwrap_or(DARK.get())
+}
+
+/// Run `f` with dark content or not, whatever the dock's backdrop (8.0b: the top bar never
+/// floats over a window — only the wallpaper is behind its reserved strip — so it decides from
+/// the wallpaper's top band, and doesn't flip with what's behind the dock). Its drawing, its
+/// look and the theme stamp its caches are keyed on all see the same colours.
+pub fn with_dark<R>(dark: bool, f: impl FnOnce() -> R) -> R {
+    let was = OVERRIDE.replace(Some(dark));
+    let result = f();
+    OVERRIDE.set(was);
+    result
+}
+
+/// Dark content after a measurement of `luminance`, if it was `dark` before — the same two
+/// thresholds as the dock's (for the top bar's own decision).
+pub fn decide_dark(dark: bool, luminance: f32) -> bool {
+    decide(dark, luminance)
 }
 
 /// The backdrop's brightness was measured. Returns true if the content colour switched (=

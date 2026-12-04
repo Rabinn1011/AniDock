@@ -14,8 +14,10 @@ impl Dock {
 
     /// New sections from an edited config (4.5): everything slides / grows / shrinks to the
     /// new layout, like after a drag. Tiles that stay keep their icons and widget state.
-    pub fn replace_sections(&mut self, sections: Vec<Section>) -> Change {
-        self.set_sections(sections);
+    pub fn replace_sections(&mut self, mut sections: Vec<Section>) -> Change {
+        Self::order_sections(&mut sections);
+        self.follow_sections(&sections);
+        self.sections = sections;
         self.rebuild()
     }
 
