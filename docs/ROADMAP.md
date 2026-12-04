@@ -244,7 +244,7 @@ Repo stays **private** until this milestone is done.
 - ✗ 8.3 Top-edge position — dropped (user, 2026-12-02: the top bar covers the top edge; the dock stays at the bottom)
 - ✅ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
 - ✅ 8.5 Installer: own setup.exe (design "A"), per user, uninstall restores the taskbar; + portable zip (2026-12-04)
-- ☐ 8.6 Final budget audit + README with screenshots
+- ◐ 8.6 Final budget audit ✅ (2026-12-04) + README with screenshots (candidates taken, user to pick)
 - ☐ 8.7 Redraw only what changed (user, 5.3): dirty-rect presents, so a widget's once-a-second graph
   doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off). 6.0a measured: what's
   left per frame is fixed overhead (an empty frame costs ~60% of a full one), so this mostly saves GPU /
@@ -261,7 +261,18 @@ Repo stays **private** until this milestone is done.
   click the app name for the switcher, ...). Where it lives (Settings page, README, both) to decide.
 - ☐ 8.10 Start right-click (Win+X) menu covers the dock's icons (user, 2026-12-03). Tried in the 3.1
   follow-up (a XAML popup that places itself; user then: leave it). **Brainstorm first, no code yet.**
-- Budget check: —
+- Budget check (2026-12-04, 8.6 audit, release 82756ec, user's config: Dodge + keep up, Default, Acrylic, manga,
+  top bar with 6 widgets): idle **26.5 MB** after ~40 min incl. 30 min of real use (19.9–20.6 MB fresh) + **1.4 MB**
+  watchdog, idle CPU 0.01–0.09%, GPU 0.03–0.05% ✅; hover sweeps (warm) dock 1.54–2.00%, left island 1.51–1.61%,
+  top bar 2.17–2.34% of all cores ✅ (< 3%; the first sweeps 40 s after a start read 2.7–3.0% — warm-up);
+  effects (8 windows opened + closed at manga) peak **24.9 MB** ✅ (≤ 100 MB), 22.3 MB once trimmed; switcher and
+  previews 2 × 10 each: first round +3 MB once (software drawing loads), second flat — handles / GDI / USER flat, no
+  leak; Settings 52.8–55.0 MB while open (5 processes), none left after closing ✅; dock exe 2.09 MB, settings
+  1.04 MB, installer 1.68 MB, zip 1.26 MB ✅; widgets ≤ 1 Hz (net 1 s, CPU / RAM 2 s, rest 30 s+ or events) ✅.
+  Cold start: dock visible 0.48–0.62 s (accepted, NVIDIA driver), taskbar handed over at 1.6–1.8 s. Safety:
+  killed dock → watchdog restored the taskbar in 173 ms; watchdog + dock killed → `--restore-taskbar` put the
+  user's auto-hide setting back (off), no state file left ✅. Explorer restart not re-run (8.4; closes their
+  File Explorer windows)
 
 ## After v1.0 — nice to have
 - ☐ A.1 Per-app volume popup (user, 5.7): a panel above the speaker — master slider, then one row per app
@@ -1384,3 +1395,8 @@ Repo stays **private** until this milestone is done.
   `Renderer::trim` calls `ID2D1Device::ClearResources(0)` + `ClearState` + `IDXGIDevice3::Trim` once (never per
   frame). User's 30 min of real use: 19.9 MB fresh, 26–30 MB while used, drops 1–3 MB ~10 s after each spell,
   flat ~26 MB after warm-up (first-use DLLs); driver buffers stay 1.8 MB resident. Release exe; 259 tests.
+- 2026-12-04 — 8.6 audit (user away, real input on a scratch copy of their config): all budgets met, numbers in
+  the Phase 8 budget check. Method notes: the frame profiler (`ANIDOCK_PROFILE=1`, release) showed 60 fps at
+  ~0.75 ms paint during sweeps; cold start timed to the dock window visible (the old method), the taskbar
+  hand-over comes ~1.1 s later (Explorer). README screenshots: dock, magnified dock and top bar crops in
+  docs/screenshots (not committed — user picks; full-screen shots show their desktop, never used).
