@@ -1378,3 +1378,9 @@ Repo stays **private** until this milestone is done.
   the delete retries for a minute. Tested on the user's PC: window and silent round trips, an update over a
   running installed dock (4 s), settings files byte-identical after every uninstall, the user's startup value
   restored afterwards. Installer 1.68 MB, portable zip 1.26 MB. Dock code unchanged (budget unaffected). 275 tests.
+- 2026-12-04 — Fix after 8.5 (user: 40 MB in Task Manager again after ~7 h): no leak — paged out, the idle dock
+  touched only ~6 MB. The rest was held from busy moments: 13 MB of GPU-driver upload buffers (write-combined),
+  Direct2D caches, heap high-water (peak working set 116 MB). Now 10 s after the last animation (dock or top bar)
+  `Renderer::trim` calls `ID2D1Device::ClearResources(0)` + `ClearState` + `IDXGIDevice3::Trim` once (never per
+  frame). User's 30 min of real use: 19.9 MB fresh, 26–30 MB while used, drops 1–3 MB ~10 s after each spell,
+  flat ~26 MB after warm-up (first-use DLLs); driver buffers stay 1.8 MB resident. Release exe; 259 tests.

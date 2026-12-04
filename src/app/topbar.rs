@@ -658,6 +658,11 @@ pub(super) fn top_fullscreen(now: bool) {
     }
 }
 
+/// The bar is drawing or about to (the memory trim waits for it, see `trim_memory`).
+pub(super) fn top_busy() -> bool {
+    TOP_NEEDS_FRAME.get() || TOP_ANIMATING.get()
+}
+
 /// For the message loop: the bar's "ready for a frame" handle, while it wants one.
 pub(super) fn top_waitable() -> Option<HANDLE> {
     if !(TOP_NEEDS_FRAME.get() || TOP_ANIMATING.get()) {
@@ -825,7 +830,11 @@ fn draw_top() {
         }))
     });
     match result {
-        Some(Ok(())) => TOP_ANIMATING.set(moving),
+        Some(Ok(())) => {
+            if TOP_ANIMATING.replace(moving) && !moving {
+                arm_trim();
+            }
+        }
         Some(Err(e)) => eprintln!("top bar draw failed: {e}"),
         None => request_top_frame(),
     }

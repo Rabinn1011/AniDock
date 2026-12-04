@@ -396,6 +396,27 @@ impl Renderer {
         self.root.StartAnimation(&PROPERTY.into(), &animation)
     }
 
+    /// Give back the memory the drawing stack kept from busy moments (fix after 8.5, user: 40 MB
+    /// in Task Manager after a day of use, 6 MB of it actually touched while idle).
+    ///
+    /// Direct2D keeps caches (glyphs, gradients, scratch textures) and the GPU driver keeps the
+    /// upload buffers it grew to for the busiest frame — 13 MB of "write-combined" memory in the
+    /// user's dock. Both are documented as "free this when you go quiet": `ClearResources(0)` =
+    /// drop every cache entry, `Trim` = let the driver shrink its buffers (after `ClearState`,
+    /// as its docs ask). One call covers the top bar too (same devices). The next frame builds
+    /// back only what it needs. Call it when nothing has moved for a while, never per frame.
+    pub fn trim(&self) {
+        unsafe {
+            self.d2d.ClearResources(0);
+            if let Ok(context) = self.d3d.GetImmediateContext() {
+                context.ClearState();
+            }
+            if let Ok(dxgi) = self.d3d.cast::<IDXGIDevice3>() {
+                dxgi.Trim();
+            }
+        }
+    }
+
     /// Surface size in logical pixels (physical size scaled by the DPI).
     pub fn size(&self) -> D2D_SIZE_F {
         unsafe { self.dc.GetSize() }

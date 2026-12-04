@@ -255,12 +255,45 @@ pub(super) fn render_frame() {
         Some((Ok(()), moving)) => {
             profile::end_frame();
             let was = ANIMATING.replace(moving);
+            if was && !moving {
+                arm_trim();
+            }
             if cfg!(debug_assertions) {
                 count_frame(was, moving, now);
             }
         }
         Some((Err(e), _)) => eprintln!("draw failed: {e}"),
         None => request_frame(), // busy (re-entered): try again next frame
+    }
+}
+
+/// An animation (dock or top bar) just ended: trim the drawing memory once things have stayed
+/// still for `TRIM_AFTER_MS` (`SetTimer` on a running timer restarts it, so a busy spell of many
+/// short animations ends in one trim).
+pub(super) fn arm_trim() {
+    let hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as *mut _);
+    unsafe { SetTimer(Some(hwnd), TRIM_TIMER, TRIM_AFTER_MS, None) };
+}
+
+/// `TRIM_TIMER` fired: still quiet → give back the drawing memory (`Renderer::trim`); moving
+/// again or a popup open → wait for the next quiet spell.
+pub(super) fn trim_memory(hwnd: HWND) {
+    unsafe {
+        let _ = KillTimer(Some(hwnd), TRIM_TIMER);
+    }
+    let busy = NEEDS_FRAME.get()
+        || ANIMATING.get()
+        || top_busy()
+        || crate::ui::switcher::is_open()
+        || GHOST.with(|g| g.try_borrow().map_or(true, |g| g.is_some()));
+    let done = !busy
+        && RENDERER
+            .with(|r| r.try_borrow().ok()?.as_ref().map(Renderer::trim))
+            .is_some();
+    if !done {
+        arm_trim();
+    } else if cfg!(debug_assertions) {
+        eprintln!("{} memory: trimmed the drawing caches", log_time());
     }
 }
 
