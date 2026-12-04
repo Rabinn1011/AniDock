@@ -1,8 +1,9 @@
 //! The app's name, in one place (P.2: the first name was already taken). The settings program
-//! uses this same file (`#[path]` in settings/src/main.rs).
+//! and the installer use this same file (`#[path]` in settings/src/main.rs, setup/src/main.rs).
 //!
-//! **To rename the app:** change the constants below, the `name =` line in Cargo.toml and in
-//! settings/Cargo.toml (they name the exes; a test checks they match `EXE` / `SETTINGS_EXE`),
+//! **To rename the app:** change the constants below, the `name =` line in Cargo.toml, in
+//! settings/Cargo.toml and in setup/Cargo.toml (they name the exes; a test checks they match
+//! `EXE` / `SETTINGS_EXE` / `SETUP_EXE`),
 //! and add the old `ID` to `OLD_IDS` so people's settings move over (shell/migrate.rs). Code
 //! and comments say "the app" / "the dock" instead of the name; the test below fails if an old
 //! name is left anywhere in the source.
@@ -18,6 +19,8 @@ pub const ID: &str = "AniDock";
 /// The exe names without ".exe" (= the Cargo package names).
 pub const EXE: &str = "anidock";
 pub const SETTINGS_EXE: &str = "anidock-settings";
+/// The installer (8.5). Installed, its copy is the uninstaller.
+pub const SETUP_EXE: &str = "anidock-setup";
 /// Environment variables for debugging start with this and `_` (`ANIDOCK_PROFILE`, ...).
 pub const ENV: &str = "ANIDOCK";
 /// The IDs the app had before, newest first: their folders and startup value move over once.
@@ -77,6 +80,7 @@ mod tests {
         assert!(ID.bytes().all(|b| b.is_ascii_alphanumeric()));
         assert_eq!(ENV, EXE.to_ascii_uppercase());
         assert_eq!(SETTINGS_EXE, format!("{EXE}-settings"));
+        assert_eq!(SETUP_EXE, format!("{EXE}-setup"));
         assert!(!OLD_IDS.iter().any(|old| old.eq_ignore_ascii_case(ID)));
     }
 
@@ -87,19 +91,25 @@ mod tests {
         let package = env!("CARGO_PKG_NAME");
         let expected = if package.ends_with("-settings") {
             SETTINGS_EXE
+        } else if package.ends_with("-setup") {
+            SETUP_EXE
         } else {
             EXE
         };
         assert_eq!(package, expected);
     }
 
-    /// No old name left in the code (dock and settings program), except where it has to be:
+    /// No old name left in the code (dock, settings program, installer), except where it has to be:
     /// this file and the migration.
     #[test]
     fn no_old_name_is_left() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        // From the dock's folder (the other programs' tests run from theirs: go up one).
+        let mut root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        if !root.join("settings").is_dir() {
+            root = root.parent().unwrap_or(root);
+        }
         let mut found = Vec::new();
-        for dir in ["src", "settings/src"] {
+        for dir in ["src", "settings/src", "setup/src"] {
             scan(&root.join(dir), &mut found);
         }
         assert!(found.is_empty(), "old name in: {found:#?}");

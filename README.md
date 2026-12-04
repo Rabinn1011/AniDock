@@ -48,6 +48,11 @@ cargo build --release
 This builds `target\release\anidock.exe` (the dock) and `anidock-settings.exe` (the settings
 window, which uses the WebView2 runtime that ships with Windows 11 and recent Windows 10).
 
+To build the installer and the portable zip instead, run
+`powershell -ExecutionPolicy Bypass -File tools\package.ps1`: they land in `dist\`. The
+installer puts AniDock in `%LOCALAPPDATA%\Programs\AniDock` for you alone (no admin rights) and
+adds it to the Start menu and to Settings → Apps, where you can uninstall it again.
+
 ## "Windows protected your PC"
 
 AniDock's builds aren't code-signed (signing costs money), so Windows SmartScreen may show

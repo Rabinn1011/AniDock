@@ -7,8 +7,10 @@ license = "MIT"
 
 # The settings window (Phase 7) is its own small program in settings/, built alongside the dock
 # (`cargo build` builds both). Its browser engine never loads into the dock's process.
+# The installer (8.5) is in setup/: it carries the two release exes inside it, so it's built last,
+# by tools/package.ps1, and not by a plain `cargo build`.
 [workspace]
-members = ["settings"]
+members = ["settings", "setup"]
 default-members = [".", "settings"]
 
 [dependencies]
