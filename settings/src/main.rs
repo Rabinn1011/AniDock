@@ -60,9 +60,11 @@ const ICON_MSG: u32 = WM_APP + 1;
 /// time is read unless it changed.
 const WATCH_TIMER: usize = 1;
 const WATCH_MS: u32 = 800;
-/// From a second start with `--page sections` (the dock's "Edit sections…"): show that page.
+/// From a second start with `--page sections` (the dock's "Edit sections…") or `--page tips`
+/// (its "Tips & tricks…", 8.9): show that page; WPARAM = its index in `REOPEN_PAGES`.
 /// (`--page apps` opens Pin apps first, on a fresh start.)
 const PAGE_MSG: u32 = WM_APP + 2;
+const REOPEN_PAGES: [&str; 2] = ["sections", "tips"];
 /// Sent to the dock's top bar (8.0d; the dock's `TOP_FIT_MSG` in src/app/topbar.rs): how many of
 /// its widgets got no room? It answers that count + 1.
 const TOP_FIT_MSG: u32 = WM_APP + 19;
@@ -127,8 +129,8 @@ fn main() -> Result<()> {
             if let Ok(hwnd) = FindWindowW(CLASS, None) {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
                 let _ = SetForegroundWindow(hwnd);
-                if page_arg() == "sections" {
-                    let _ = PostMessageW(Some(hwnd), PAGE_MSG, WPARAM(0), LPARAM(0));
+                if let Some(i) = REOPEN_PAGES.iter().position(|p| *p == page_arg()) {
+                    let _ = PostMessageW(Some(hwnd), PAGE_MSG, WPARAM(i), LPARAM(0));
                 }
             }
             return Ok(());
@@ -333,7 +335,10 @@ fn build_page(hwnd: HWND) -> wry::Result<WebView> {
     );
     let hwnd_value = hwnd.0 as isize; // closures below must be 'static: copy the handle as a number
     WebViewBuilder::new_with_web_context(&mut context)
-        .with_html(PAGE.replace("{{APP_NAME}}", crate::brand::NAME))
+        .with_html(
+            PAGE.replace("{{APP_NAME}}", crate::brand::NAME)
+                .replace("{{EXE}}", crate::brand::EXE),
+        )
         .with_initialization_script(init)
         // The page's own background (page.html `--bg`), so even the very first frame matches.
         .with_background_color(if apps_use_dark_mode() {
@@ -582,7 +587,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 LRESULT(0)
             }
             PAGE_MSG => {
-                run_script("document.querySelector('nav a[data-page=\"sections\"]')?.click()");
+                if let Some(page) = REOPEN_PAGES.get(wparam.0) {
+                    run_script(&format!(
+                        "document.querySelector('nav a[data-page=\"{page}\"]')?.click()"
+                    ));
+                }
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == WATCH_TIMER => {

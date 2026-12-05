@@ -256,9 +256,12 @@ Repo stays **private** until this milestone is done.
   Program Files, so it ships with the installer, 8.5); the dock asks it to minimize. Keep it idle-free.
   **Blocked (2026-12-04):** uiAccess needs a trusted code signature and the user won't pay for one; possible
   later only through free signing (SignPath, once the project qualifies).
-- ☐ 8.9 Tips & tricks page (user, 2026-12-03): a list of the useful features nobody finds by themselves
+- ✅ 8.9 Tips & tricks page (user, 2026-12-03; done 2026-12-05): a list of the useful features nobody finds by themselves
   (drag a widget or pin off the dock to remove it, Shift+click = new window, wheel on volume / brightness,
   click the app name for the switcher, ...). Where it lives (Settings page, README, both) to decide.
+  Also (user, 2026-12-05): in Dodge / Auto-hide the desktop icons' bottom row can sit under the dock and the left
+  island (nothing is reserved, so Windows lays icons out to the bottom edge) — tip: turn off Auto arrange and move
+  them, or use Reserve. Known limit, no code: reserving only on the desktop would make the icons jump every switch.
 - ☐ 8.10 Start right-click (Win+X) menu covers the dock's icons (user, 2026-12-03). Tried in the 3.1
   follow-up (a XAML popup that places itself; user then: leave it). **Brainstorm first, no code yet.**
 - Budget check (2026-12-04, 8.6 audit, release 82756ec, user's config: Dodge + keep up, Default, Acrylic, manga,
@@ -1410,3 +1413,13 @@ Repo stays **private** until this milestone is done.
 - 2026-12-05 — dodge.gif retaken (user): starry wallpaper + Default theme, 25 fps (was 15), and it now shows the
   edge reveal — with the window maximized the mouse rests on the bottom edge, the dock comes back (hovered over the
   window), the mouse leaves, it slides away again. 16.4 s, 2.6 MB.
+- 2026-12-05 — 8.9 done (taken before 8.7, user): Settings → Tips & tricks, layout "B" picked from three clickable
+  mockups (grouped list / picture cards / tip of the moment): a tab per group (Dock, Drag & drop, Mouse wheel,
+  Widgets, Top bar, Make it yours, Good to know), cards with a picture of the gesture and the keys as chips
+  ("Left-click", not "Click" — user). 19 tips, each checked against the code by an inventory pass; static page, no
+  messages to the exe. Dock menu: AniDock → "Tips & tricks…" (CMD_TIPS 117) opens Settings with `--page tips`;
+  a second start now switches pages for `tips` as well as `sections` (REOPEN_PAGES). README: "Handy tricks" (6),
+  and the hero picture replaced by a "Lightweight on purpose" table of the 8.6 numbers (user: the hero took the
+  whole page height). Fix (user): Pin apps' "Pin into" started on the first section ("dock settings", widgets) —
+  now the "Open apps here" section, else the first holding an app, until the user picks one. Cost: none for the
+  dock (one menu item); the page lives in Settings. 275 tests.

@@ -4,7 +4,20 @@ A featherweight, customizable taskbar replacement for Windows: a magnifying dock
 widgets, and original anime-style motion effects. Written in Rust, drawn with Direct2D on the
 GPU, no browser engine in the dock.
 
-![AniDock on the desktop: the top bar with a Bluetooth earbuds battery widget, the dock and the left island, Default theme](docs/screenshots/hero.jpg)
+## Lightweight on purpose
+
+The dock is one native process that draws only when something changes. Measured with Task
+Manager on a Windows 11 laptop, with the top bar and six widgets on (CPU is a share of the whole
+processor):
+
+| | |
+|---|---|
+| **RAM, idle** | about 20 MB fresh, about 26 MB after a day of use |
+| **CPU, idle** | about 0.05% |
+| **CPU while you hover** (icons magnifying) | 1.5–2.3% |
+| **RAM while effects play** | about 25 MB at the peak |
+| **Settings window** | about 55 MB, and only while it's open |
+| **Program size** | 2.1 MB dock + 1 MB settings |
 
 **In motion:** hover and click effects (magnification, hover trail, ink bursts, launch and close
 lettering), and *Dodge* mode, where the dock slides away from a maximized window, comes back when
@@ -41,12 +54,16 @@ Click any picture for the full size.
 | ![The Anime Paper theme: a cream-coloured dock and top bar](docs/screenshots/paper.jpg) **Anime Paper:** the light theme | ![The app switcher open from the top bar: running apps with their windows, and a live preview of the one under the mouse](docs/screenshots/switcher.jpg) **App switcher:** click the app name in the top bar |
 | ![The Settings window on the Sections and widgets page](docs/screenshots/settings-sections.jpg) **Sections & widgets:** drag things around on a little copy of the dock | ![The Settings window on the Theme page with its live preview](docs/screenshots/settings-theme.jpg) **Theme:** a live preview of each look and situation |
 
-## Lightweight on purpose
+## Handy tricks
 
-The dock is one native process that draws only when something changes. Measured on a
-Windows 11 laptop with the top bar and six widgets on: about **20–30 MB of RAM** (Task
-Manager's Memory column) and **~0.05% CPU** while idle. The settings window is a separate
-program that runs only while it's open.
+- **Shift + left-click** an app: open another window of it.
+- **Right-click** anywhere on the dock: widgets, sections, appearance, theme, dock mode and more.
+- **Drag** a pin or widget **up off the dock** to remove it.
+- **Scroll** over the volume or brightness widget to change it.
+- **Left-click the app name** in the top bar: the app switcher.
+- Dock hidden? **Rest the mouse on the bottom edge**, or press **Win + Shift + D**.
+
+The full list is in the app: right-click the dock → AniDock → **Tips & tricks…**
 
 ## Getting your taskbar back
 
