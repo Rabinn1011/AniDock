@@ -1442,5 +1442,5 @@ Repo stays **private** until this milestone is done.
   re-checks 10 s and 60 s after the charger goes in (`RECHECK_TIMER` 16 on the dock window); a fault that starts
   later shows at the next 1% step. Hover label with watts (user): "Charging 20.8 W", "Plugged in, not charging",
   "Plugged in but draining 23.6 W · reseat the charger", on battery "… left · using 12.3 W". Wi-Fi (user, from the
-  mockup): a dot + two arcs instead of the filled fan, lit 1 / 2 / 3–4 bars; `fan` removed. Cost: 21.0 MB fresh,
+  mockup): a dot + two arcs instead of the filled fan (tuned by feel: 4.2 / 7.6 px over 120°), lit 1 / 2 / 3–4 bars; `fan` removed. Cost: 21.0 MB fresh,
   idle 0.08% (unchanged). The draining look itself is only seen when the fault happens. 241 dock tests.

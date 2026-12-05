@@ -415,8 +415,9 @@ pub(super) fn draw_net(
         }
         // A dot with two arcs over it (user, with the true battery state: lighter than the
         // filled fan it replaced). Lit with Windows' 4 signal bars: 1 = the dot, 2 = the
-        // inner arc too, 3–4 = everything.
-        let apex = point(cx, cy + 4.5);
+        // inner arc too, 3–4 = everything. Kept low and wide (user: the first try, arcs of
+        // 5 / 9 px over 90°, looked tall): 4.2 / 7.6 px over 120°, thinner lines.
+        let apex = point(cx, cy + 3.6);
         let bars = match net {
             Net::Wifi(bars) => bars.clamp(1, 4),
             _ => 0,
@@ -426,14 +427,14 @@ pub(super) fn draw_net(
         brush.SetColor(&ink(c, a));
         let dot = D2D1_ELLIPSE {
             point: apex,
-            radiusX: 1.4,
-            radiusY: 1.4,
+            radiusX: 1.3,
+            radiusY: 1.3,
         };
         dc.FillEllipse(&dot, brush);
-        for (r, needs) in [(5.0, 2), (9.0, 3)] {
+        for (r, needs) in [(4.2, 2), (7.6, 3)] {
             let (c, a) = tone(bars >= needs);
             brush.SetColor(&ink(c, a));
-            dc.DrawGeometry(&arc(factory, apex, r, -135.0, -45.0)?, brush, 1.4, None);
+            dc.DrawGeometry(&arc(factory, apex, r, -150.0, -30.0)?, brush, 1.25, None);
         }
         if bars == 0 {
             // Not connected: the cross in red, so it stands out from a working network.
