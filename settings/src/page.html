@@ -153,7 +153,7 @@
     background: var(--bar); color: #f4f1fa; border: 1px solid var(--bar-line);
   }
   .msec {
-    position: relative; display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 5px;
+    position: relative; display: flex; align-items: center; justify-content: center; gap: 4px; height: 36px; padding: 0 5px;
     border-radius: 7px; cursor: pointer; min-width: 30px;
   }
   .msec + .msec::before, .fixed-start + .msec::before {
@@ -1043,6 +1043,12 @@
       const screen = root.querySelector(".screen"), strip = root.querySelector(".strip");
       if (!screen || !strip) return;
       strip.style.zoom = 1;
+      // Each section at least as wide as its name: the names hang below the bar and took no room,
+      // so a short section ("System" with one icon, an empty one) ran its name into the next.
+      for (const sec of strip.querySelectorAll(".msec")) {
+        const label = sec.querySelector(".label");
+        sec.style.minWidth = label ? `${label.offsetWidth + 8}px` : "";
+      }
       const room = screen.clientWidth - 20;
       const zoom = Math.max(0.6, Math.min(1, room / strip.scrollWidth));
       strip.style.zoom = zoom;

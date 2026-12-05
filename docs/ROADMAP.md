@@ -244,7 +244,7 @@ Repo stays **private** until this milestone is done.
 - ✗ 8.3 Top-edge position — dropped (user, 2026-12-02: the top bar covers the top edge; the dock stays at the bottom)
 - ✅ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
 - ✅ 8.5 Installer: own setup.exe (design "A"), per user, uninstall restores the taskbar; + portable zip (2026-12-04)
-- ◐ 8.6 Final budget audit ✅ (2026-12-04) + README with screenshots (candidates taken, user to pick)
+- ✅ 8.6 Final budget audit (2026-12-04) + README with screenshots and two GIFs (2026-12-05)
 - ☐ 8.7 Redraw only what changed (user, 5.3): dirty-rect presents, so a widget's once-a-second graph
   doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off). 6.0a measured: what's
   left per frame is fixed overhead (an empty frame costs ~60% of a full one), so this mostly saves GPU /
@@ -1400,3 +1400,10 @@ Repo stays **private** until this milestone is done.
   ~0.75 ms paint during sweeps; cold start timed to the dock window visible (the old method), the taskbar
   hand-over comes ~1.1 s later (Explorer). README screenshots: dock, magnified dock and top bar crops in
   docs/screenshots (not committed — user picks; full-screen shots show their desktop, never used).
+- 2026-12-05 — 8.6 done: README gets a hero shot, an "In motion" part with two GIFs (hover / click effects close
+  up; Dodge: launch from the dock, maximize → dock slides away, restore → back, close puff) and a 2-column grid of
+  six (top bar off with three islands, right-click menu and Anime Paper — both the user's own shots — and three
+  Settings pages). Staged on scratch config copies (Calculator pinned, as it opens clean; Notepad would restore
+  the user's tabs); recorded with the user's ffmpeg (D:	oolsin, gdigrab + palettegen), stills as JPEG q88:
+  7.4 MB in all. Found while shooting: the Settings mini dock ran short sections' names into each other
+  ("Systembluetooth") — `fit()` now makes each section at least as wide as its name.
