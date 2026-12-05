@@ -1,7 +1,8 @@
 //! Quick-settings state (3.3): network, volume and battery, for the status island's icons.
 //!
 //! Event-driven, no polling: Windows tells us when something changes —
-//!  - battery: power-setting notifications (percentage, AC/battery) arrive as WM_POWERBROADCAST;
+//!  - battery: power-setting notifications (percentage, AC/battery) arrive as WM_POWERBROADCAST
+//!    (what's read then, and the re-checks after plugging in: battery.rs);
 //!  - volume: Core Audio calls our COM callback on volume/mute changes, and another one when the
 //!    default output device changes (new headphones);
 //!  - network: IP Helper calls us when interfaces or routes change; the WLAN service when the
@@ -29,8 +30,7 @@ use windows::Win32::NetworkManagement::WiFi::*;
 use windows::Win32::Networking::WinSock::AF_UNSPEC;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::System::Power::{
-    GetSystemPowerStatus, HPOWERNOTIFY, RegisterPowerSettingNotification, SYSTEM_POWER_STATUS,
-    UnregisterPowerSettingNotification,
+    HPOWERNOTIFY, RegisterPowerSettingNotification, UnregisterPowerSettingNotification,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DEVICE_NOTIFY_WINDOW_HANDLE, PostMessageW, WM_APP};
 use windows::core::{GUID, PCWSTR, Result, implement};
@@ -78,14 +78,7 @@ pub enum Net {
     Wifi(u8),
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Battery {
-    pub percent: u8,
-    /// Plugged in (and charging, or full).
-    pub plugged: bool,
-    /// Energy saver is on (user, 5.4: the battery turns amber, as on Windows' own taskbar).
-    pub saver: bool,
-}
+pub use super::battery::Battery;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct State {
@@ -100,7 +93,11 @@ pub struct State {
 
 /// Everything we registered with Windows. Dropping it unregisters (on exit).
 pub struct Watchers {
+    /// The dock window (gets the battery's re-check timer).
+    hwnd: HWND,
     power: Vec<HPOWERNOTIFY>,
+    /// The battery's plug-in state, for the re-checks after plugging in.
+    battery: super::battery::Tracker,
     audio: Option<Audio>,
     net: Vec<HANDLE>,
     wlan: Option<HANDLE>,
@@ -161,7 +158,9 @@ impl Watchers {
             WlanRegisterNotification(h, sources, true, Some(on_wlan), None, None, None);
         });
         let mut watchers = Self {
+            hwnd,
             power,
+            battery: Default::default(),
             audio: Audio::start().ok(),
             net,
             wlan,
@@ -218,8 +217,14 @@ impl Watchers {
             privacy: self.in_use,
             net,
             volume: self.audio.as_ref().and_then(Audio::read),
-            battery: read_battery(),
+            battery: self.battery.read(self.hwnd),
         }
+    }
+
+    /// The battery's re-check timer fired (`battery::RECHECK_TIMER`): arm the next one. Then
+    /// call `read`.
+    pub fn battery_recheck(&mut self) {
+        self.battery.recheck_fired(self.hwnd);
     }
 }
 
@@ -459,55 +464,6 @@ unsafe extern "system" fn on_wlan(data: *mut L2_NOTIFICATION_DATA, _ctx: *mut co
     if relevant {
         post_change();
     }
-}
-
-fn read_battery() -> Option<Battery> {
-    let mut status = SYSTEM_POWER_STATUS::default();
-    unsafe { GetSystemPowerStatus(&mut status).ok()? };
-    // BatteryFlag 128 = "no system battery", 255 = unknown; percent 255 = unknown.
-    if status.BatteryFlag & 128 != 0 || status.BatteryFlag == 255 || status.BatteryLifePercent > 100
-    {
-        return None;
-    }
-    Some(Battery {
-        percent: status.BatteryLifePercent,
-        plugged: status.ACLineStatus == 1,
-        saver: crate::shell::power::energy_saver_on(),
-    })
-}
-
-/// The battery's hover label (user, 5.4: instead of a battery widget), read fresh: e.g.
-/// "Battery 76% · 3 h 12 min left · Energy saver on". `None` without a battery.
-pub fn battery_details() -> Option<String> {
-    let battery = read_battery()?;
-    let mut status = SYSTEM_POWER_STATUS::default();
-    unsafe { GetSystemPowerStatus(&mut status).ok()? };
-    // Seconds left on battery; u32::MAX = unknown (on power, or just unplugged and Windows
-    // hasn't estimated yet).
-    let left = (status.BatteryLifeTime != u32::MAX).then_some(status.BatteryLifeTime);
-    Some(battery_label(battery, left))
-}
-
-pub(super) fn battery_label(battery: Battery, seconds_left: Option<u32>) -> String {
-    let mut label = format!("Battery {}%", battery.percent);
-    if battery.plugged {
-        label += if battery.percent >= 100 {
-            " · Fully charged"
-        } else {
-            " · Charging"
-        };
-    } else if let Some(secs) = seconds_left {
-        let minutes = secs / 60;
-        let (h, m) = (minutes / 60, minutes % 60);
-        label += &match h {
-            0 => format!(" · {m} min left"),
-            h => format!(" · {h} h {m} min left"),
-        };
-    }
-    if battery.saver {
-        label += " · Energy saver on";
-    }
-    label
 }
 
 /// What carries the internet right now.

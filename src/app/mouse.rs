@@ -291,7 +291,7 @@ pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
         let spot = STATUS.with(|s| Some(s.try_borrow().ok()?.battery_label_spot()))?;
         spot.and_then(|(x, bottom)| {
             Some(dock::PreviewFacts {
-                name: status::quick::battery_details()?,
+                name: status::battery::details()?,
                 windows: Vec::new(), // no windows = just the label
                 pixels: None,
                 x,

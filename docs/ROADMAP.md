@@ -268,6 +268,10 @@ Repo stays **private** until this milestone is done.
   config.toml holds (mode, theme, look, effects, top bar + its widgets, sections, left island, ...). Only when no
   config.toml exists (`config::load_or_create`, the NotFound branch), so existing users are untouched; pins stay
   imported from the user's own Windows taskbar (+ maybe apps every PC has: File Explorer, Edge, Settings)
+- ✅ 8.12 True charging state (user, 2026-12-05): the battery icon showed "charging" whenever Windows said plugged in,
+  but a worn charging port can leave the charger detected with no power getting through (battery draining at 23 W
+  "on AC"). Four states from the battery's real flow: charging (bolt), plugged in + holding (plug), plugged in but
+  draining (red + "!", mockup A), on battery; watts in the hover label. Wi-Fi icon: dot + two arcs (user)
 - Budget check (2026-12-04, 8.6 audit, release 82756ec, user's config: Dodge + keep up, Default, Acrylic, manga,
   top bar with 6 widgets): idle **26.5 MB** after ~40 min incl. 30 min of real use (19.9–20.6 MB fresh) + **1.4 MB**
   watchdog, idle CPU 0.01–0.09%, GPU 0.03–0.05% ✅; hover sweeps (warm) dock 1.54–2.00%, left island 1.51–1.61%,
@@ -1427,3 +1431,16 @@ Repo stays **private** until this milestone is done.
   whole page height). Fix (user): Pin apps' "Pin into" started on the first section ("dock settings", widgets) —
   now the "Open apps here" section, else the first holding an app, until the user picks one. Cost: none for the
   dock (one menu item); the page lives in Settings. 275 tests.
+- 2026-12-05 — 8.12 done (user, taken before 8.11): the user's laptop drained at 23 W with the charger "plugged in"
+  (a worn DC jack: the charger was detected but no current got through) while Windows' tray and our battery both said
+  charging. New ui/status/battery.rs (battery parts moved out of quick.rs): besides `GetSystemPowerStatus` it reads
+  `CallNtPowerInformation(SystemBatteryState)` (AC, charging / discharging flags, rate in mW; ~0.1 ms, matched WMI's
+  BatteryStatus live) and tells apart charging (green + bolt), holding (green + plug: full, or Lenovo stopping at
+  95–100%), draining on AC (red fill and % + "!" — picked from three canvas mockups: red "!", crossed-out plug,
+  live watts) and on battery. Draining = discharging faster than 3 W on AC; not within 8 s of plugging in (the
+  flow settles), and an unknown rate counts as holding. No polling: read on Windows' power events as before, plus
+  re-checks 10 s and 60 s after the charger goes in (`RECHECK_TIMER` 16 on the dock window); a fault that starts
+  later shows at the next 1% step. Hover label with watts (user): "Charging 20.8 W", "Plugged in, not charging",
+  "Plugged in but draining 23.6 W · reseat the charger", on battery "… left · using 12.3 W". Wi-Fi (user, from the
+  mockup): a dot + two arcs instead of the filled fan, lit 1 / 2 / 3–4 bars; `fan` removed. Cost: 21.0 MB fresh,
+  idle 0.08% (unchanged). The draining look itself is only seen when the fault happens. 241 dock tests.
