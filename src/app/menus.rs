@@ -25,6 +25,8 @@ pub(super) const CMD_BOOT: u32 = 101;
 pub(super) const CMD_THEMES_FOLDER: u32 = 102;
 /// Settings… → the settings window (7.1).
 pub(super) const CMD_SETTINGS: u32 = 103;
+/// Tips & tricks… → the settings window on its Tips page (8.9). (110–115 are the top bar looks.)
+pub(super) const CMD_TIPS: u32 = 117;
 /// Dock mode → mode i of `DockMode::ALL` (7.1b).
 pub(super) const CMD_MODE: u32 = 800;
 /// Top bar → Show top bar / Hover trail / Click effects (8.0a).
@@ -65,6 +67,7 @@ pub(super) fn app_menu_with(
     let mut m = menu::Menu::new()?;
     first(&mut m)?;
     m.item(CMD_SETTINGS, "Settings…");
+    m.item(CMD_TIPS, "Tips && tricks…"); // `&&` = a plain "&" in menu text
     m.separator();
     // Appearance: the desktop's look is the base; every state can have its own (3.7b).
     let mut appearance = menu::Menu::new()?;
@@ -166,6 +169,7 @@ fn theme_label(name: &str) -> String {
 pub(super) fn app_command(picked: Option<u32>) {
     match picked {
         Some(CMD_SETTINGS) => open_settings(""),
+        Some(CMD_TIPS) => open_settings("--page tips"),
         // Through the shell: Task Manager runs as administrator, which a plain process start
         // can't do (the shell asks Windows to elevate it, without a prompt for an admin).
         Some(CMD_TASK_MANAGER) => winops::launch("taskmgr.exe", ""),
