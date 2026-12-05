@@ -264,6 +264,10 @@ Repo stays **private** until this milestone is done.
   them, or use Reserve. Known limit, no code: reserving only on the desktop would make the icons jump every switch.
 - ☐ 8.10 Start right-click (Win+X) menu covers the dock's icons (user, 2026-12-03). Tried in the 3.1
   follow-up (a XAML popup that places itself; user then: leave it). **Brainstorm first, no code yet.**
+- ☐ 8.11 First-install defaults (user, 2026-12-05; the user will give the values): what a brand-new install's
+  config.toml holds (mode, theme, look, effects, top bar + its widgets, sections, left island, ...). Only when no
+  config.toml exists (`config::load_or_create`, the NotFound branch), so existing users are untouched; pins stay
+  imported from the user's own Windows taskbar (+ maybe apps every PC has: File Explorer, Edge, Settings)
 - Budget check (2026-12-04, 8.6 audit, release 82756ec, user's config: Dodge + keep up, Default, Acrylic, manga,
   top bar with 6 widgets): idle **26.5 MB** after ~40 min incl. 30 min of real use (19.9–20.6 MB fresh) + **1.4 MB**
   watchdog, idle CPU 0.01–0.09%, GPU 0.03–0.05% ✅; hover sweeps (warm) dock 1.54–2.00%, left island 1.51–1.61%,
