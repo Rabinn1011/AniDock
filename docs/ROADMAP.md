@@ -1407,3 +1407,6 @@ Repo stays **private** until this milestone is done.
   the user's tabs); recorded with the user's ffmpeg (D:	oolsin, gdigrab + palettegen), stills as JPEG q88:
   7.4 MB in all. Found while shooting: the Settings mini dock ran short sections' names into each other
   ("Systembluetooth") — `fit()` now makes each section at least as wide as its name.
+- 2026-12-05 — dodge.gif retaken (user): starry wallpaper + Default theme, 25 fps (was 15), and it now shows the
+  edge reveal — with the window maximized the mouse rests on the bottom edge, the dock comes back (hovered over the
+  window), the mouse leaves, it slides away again. 16.4 s, 2.6 MB.

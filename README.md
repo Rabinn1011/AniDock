@@ -7,11 +7,12 @@ GPU, no browser engine in the dock.
 ![AniDock on the desktop: the top bar, the dock and the left island, Anime Night theme](docs/screenshots/hero.jpg)
 
 **In motion:** hover and click effects (magnification, hover trail, ink bursts, launch and close
-lettering), and *Dodge* mode, where the dock slides away from a maximized window and comes back.
+lettering), and *Dodge* mode, where the dock slides away from a maximized window, comes back when
+you rest the mouse on the bottom edge, and slides away again when you leave it.
 
 ![Hover and click effects on the dock](docs/screenshots/effects.gif)
 
-![Dodge mode: launching an app from the dock, maximizing it, the dock sliding away and back](docs/screenshots/dodge.gif)
+![Dodge mode: launching an app from the dock, maximizing it, the dock sliding away, brought back from the bottom edge, and back for good when the window is restored](docs/screenshots/dodge.gif)
 
 **Status:** in active development, heading for v1.0. It's used daily on Windows 11, but there is
 no download yet: build it from source (below) until the first release.
