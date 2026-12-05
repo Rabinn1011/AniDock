@@ -273,6 +273,10 @@ const FULLSCREEN_RECHECKS: u8 = 4;
 /// it still found the old one — and nothing after.
 const WALLPAPER_TIMER: usize = 14;
 const WALLPAPER_RECHECK_MS: [u32; 2] = [1000, 2000];
+/// Timer ID (fix after 8.5): everything has been still this long since an animation ended —
+/// give back the drawing memory kept from it (see `trim_memory`).
+const TRIM_TIMER: usize = 15;
+const TRIM_AFTER_MS: u32 = 10_000;
 
 thread_local! {
     /// The wallpaper re-checks still to come (`WALLPAPER_TIMER`).

@@ -4,6 +4,16 @@ A featherweight, customizable taskbar replacement for Windows: a magnifying dock
 widgets, and original anime-style motion effects. Written in Rust, drawn with Direct2D on the
 GPU, no browser engine in the dock.
 
+![AniDock on the desktop: the top bar, the dock and the left island, Anime Night theme](docs/screenshots/hero.jpg)
+
+**In motion:** hover and click effects (magnification, hover trail, ink bursts, launch and close
+lettering), and *Dodge* mode, where the dock slides away from a maximized window, comes back when
+you rest the mouse on the bottom edge, and slides away again when you leave it.
+
+![Hover and click effects on the dock](docs/screenshots/effects.gif)
+
+![Dodge mode: launching an app from the dock, maximizing it, the dock sliding away, brought back from the bottom edge, and back for good when the window is restored](docs/screenshots/dodge.gif)
+
 **Status:** in active development, heading for v1.0. It's used daily on Windows 11, but there is
 no download yet: build it from source (below) until the first release.
 
@@ -20,6 +30,16 @@ no download yet: build it from source (below) until the first release.
   Anime Paper; motion effects from none to full manga.
 - **Settings window** for all of it (or edit `%APPDATA%\AniDock\config.toml` by hand: the dock
   reloads it live).
+
+## Screenshots
+
+Click any picture for the full size.
+
+| | |
+|---|---|
+| ![Top bar off: the left island with widgets, the dock, and the clock and tray on the right](docs/screenshots/islands.jpg) **Top bar off:** three islands along the bottom | ![The dock's right-click menu with the AniDock and Top bar submenus open](docs/screenshots/menu.jpg) **Right-click menu:** most settings are one click away |
+| ![The Anime Paper theme: a cream-coloured dock and top bar](docs/screenshots/paper.jpg) **Anime Paper:** the light theme | ![The Settings window on the General page](docs/screenshots/settings-general.jpg) **Settings:** dock mode, size, magnification |
+| ![The Settings window on the Sections and widgets page](docs/screenshots/settings-sections.jpg) **Sections & widgets:** drag things around on a little copy of the dock | ![The Settings window on the Theme page with its live preview](docs/screenshots/settings-theme.jpg) **Theme:** a live preview of each look and situation |
 
 ## Lightweight on purpose
 
@@ -47,6 +67,11 @@ cargo build --release
 
 This builds `target\release\anidock.exe` (the dock) and `anidock-settings.exe` (the settings
 window, which uses the WebView2 runtime that ships with Windows 11 and recent Windows 10).
+
+To build the installer and the portable zip instead, run
+`powershell -ExecutionPolicy Bypass -File tools\package.ps1`: they land in `dist\`. The
+installer puts AniDock in `%LOCALAPPDATA%\Programs\AniDock` for you alone (no admin rights) and
+adds it to the Start menu and to Settings → Apps, where you can uninstall it again.
 
 ## "Windows protected your PC"
 

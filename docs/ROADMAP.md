@@ -243,8 +243,8 @@ Repo stays **private** until this milestone is done.
   changing can't be tested here — no second screen)
 - ✗ 8.3 Top-edge position — dropped (user, 2026-12-02: the top bar covers the top edge; the dock stays at the bottom)
 - ✅ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
-- ◐ 8.5 Installer (MSI or simple setup), uninstall restores taskbar (✅ exe icon + version info)
-- ☐ 8.6 Final budget audit + README with screenshots
+- ✅ 8.5 Installer: own setup.exe (design "A"), per user, uninstall restores the taskbar; + portable zip (2026-12-04)
+- ✅ 8.6 Final budget audit (2026-12-04) + README with screenshots and two GIFs (2026-12-05)
 - ☐ 8.7 Redraw only what changed (user, 5.3): dirty-rect presents, so a widget's once-a-second graph
   doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off). 6.0a measured: what's
   left per frame is fixed overhead (an empty frame costs ~60% of a full one), so this mostly saves GPU /
@@ -254,12 +254,25 @@ Repo stays **private** until this milestone is done.
   Today the click only moves the focus to the next window, which covers it (nothing visible when it's the
   only window). Fix: a tiny helper exe with `uiAccess="true"` in its manifest (must be signed and live in
   Program Files, so it ships with the installer, 8.5); the dock asks it to minimize. Keep it idle-free.
+  **Blocked (2026-12-04):** uiAccess needs a trusted code signature and the user won't pay for one; possible
+  later only through free signing (SignPath, once the project qualifies).
 - ☐ 8.9 Tips & tricks page (user, 2026-12-03): a list of the useful features nobody finds by themselves
   (drag a widget or pin off the dock to remove it, Shift+click = new window, wheel on volume / brightness,
   click the app name for the switcher, ...). Where it lives (Settings page, README, both) to decide.
 - ☐ 8.10 Start right-click (Win+X) menu covers the dock's icons (user, 2026-12-03). Tried in the 3.1
   follow-up (a XAML popup that places itself; user then: leave it). **Brainstorm first, no code yet.**
-- Budget check: —
+- Budget check (2026-12-04, 8.6 audit, release 82756ec, user's config: Dodge + keep up, Default, Acrylic, manga,
+  top bar with 6 widgets): idle **26.5 MB** after ~40 min incl. 30 min of real use (19.9–20.6 MB fresh) + **1.4 MB**
+  watchdog, idle CPU 0.01–0.09%, GPU 0.03–0.05% ✅; hover sweeps (warm) dock 1.54–2.00%, left island 1.51–1.61%,
+  top bar 2.17–2.34% of all cores ✅ (< 3%; the first sweeps 40 s after a start read 2.7–3.0% — warm-up);
+  effects (8 windows opened + closed at manga) peak **24.9 MB** ✅ (≤ 100 MB), 22.3 MB once trimmed; switcher and
+  previews 2 × 10 each: first round +3 MB once (software drawing loads), second flat — handles / GDI / USER flat, no
+  leak; Settings 52.8–55.0 MB while open (5 processes), none left after closing ✅; dock exe 2.09 MB, settings
+  1.04 MB, installer 1.68 MB, zip 1.26 MB ✅; widgets ≤ 1 Hz (net 1 s, CPU / RAM 2 s, rest 30 s+ or events) ✅.
+  Cold start: dock visible 0.48–0.62 s (accepted, NVIDIA driver), taskbar handed over at 1.6–1.8 s. Safety:
+  killed dock → watchdog restored the taskbar in 173 ms; watchdog + dock killed → `--restore-taskbar` put the
+  user's auto-hide setting back (off), no state file left ✅. Explorer restart not re-run (8.4; closes their
+  File Explorer windows)
 
 ## After v1.0 — nice to have
 - ☐ A.1 Per-app volume popup (user, 5.7): a panel above the speaker — master slider, then one row per app
@@ -1361,3 +1374,39 @@ Repo stays **private** until this milestone is done.
   paths; the user chose to keep their commit email as is. Before that, a RAM scare (40 MB in Task Manager after
   ~3.7 h): scripted tests of every feature twice + 2 h of logged real use (fullscreen video, a game) found no leak —
   each feature costs a little once (Windows DLLs loaded on demand), steady state ~28–31 MB with the top bar.
+- 2026-12-04 — 8.5 done: the installer (`setup/` crate, `anidock-setup.exe`), the user's pick "A" of three clickable
+  mockups (one page / wizard / compact card). Per user in `%LOCALAPPDATA%\Programs\AniDock` (no admin; the user
+  pays for nothing, so no signing → SmartScreen's "Run anyway", noted in the README). The dock + settings exes are
+  packed inside (build.rs, zlib with checksum; `ANIDOCK_PAYLOAD` set by `tools/package.ps1`, so a plain
+  `cargo build` / `cargo test` still works — that installer says it's a development build). Window: Direct2D
+  drawn, the logo from `ui/logo.rs`, dark title bar, Tab / Space / Enter / Esc, per-monitor DPI; the work runs on a
+  thread. Install: closes a running dock the normal way (WM_CLOSE → it restores the taskbar), unpacks via `.new`
+  + rename, copies itself as `uninstall.exe`, Start menu shortcut, Apps & features entry (incl.
+  QuietUninstallString), Run value if ticked, starts the dock if ticked. Uninstall: steps out to a temp copy,
+  closes the dock, runs `--restore-taskbar`, removes only our three files by name, keeps settings unless "Also
+  delete my settings and pins". `--silent` for both. Found in testing: the temp uninstaller could outlive its 2 s
+  self-delete (letting go of the GPU driver held up its exit) → drawing is released when the window closes and
+  the delete retries for a minute. Tested on the user's PC: window and silent round trips, an update over a
+  running installed dock (4 s), settings files byte-identical after every uninstall, the user's startup value
+  restored afterwards. Installer 1.68 MB, portable zip 1.26 MB. Dock code unchanged (budget unaffected). 275 tests.
+- 2026-12-04 — Fix after 8.5 (user: 40 MB in Task Manager again after ~7 h): no leak — paged out, the idle dock
+  touched only ~6 MB. The rest was held from busy moments: 13 MB of GPU-driver upload buffers (write-combined),
+  Direct2D caches, heap high-water (peak working set 116 MB). Now 10 s after the last animation (dock or top bar)
+  `Renderer::trim` calls `ID2D1Device::ClearResources(0)` + `ClearState` + `IDXGIDevice3::Trim` once (never per
+  frame). User's 30 min of real use: 19.9 MB fresh, 26–30 MB while used, drops 1–3 MB ~10 s after each spell,
+  flat ~26 MB after warm-up (first-use DLLs); driver buffers stay 1.8 MB resident. Release exe; 259 tests.
+- 2026-12-04 — 8.6 audit (user away, real input on a scratch copy of their config): all budgets met, numbers in
+  the Phase 8 budget check. Method notes: the frame profiler (`ANIDOCK_PROFILE=1`, release) showed 60 fps at
+  ~0.75 ms paint during sweeps; cold start timed to the dock window visible (the old method), the taskbar
+  hand-over comes ~1.1 s later (Explorer). README screenshots: dock, magnified dock and top bar crops in
+  docs/screenshots (not committed — user picks; full-screen shots show their desktop, never used).
+- 2026-12-05 — 8.6 done: README gets a hero shot, an "In motion" part with two GIFs (hover / click effects close
+  up; Dodge: launch from the dock, maximize → dock slides away, restore → back, close puff) and a 2-column grid of
+  six (top bar off with three islands, right-click menu and Anime Paper — both the user's own shots — and three
+  Settings pages). Staged on scratch config copies (Calculator pinned, as it opens clean; Notepad would restore
+  the user's tabs); recorded with the user's ffmpeg (D:	oolsin, gdigrab + palettegen), stills as JPEG q88:
+  7.4 MB in all. Found while shooting: the Settings mini dock ran short sections' names into each other
+  ("Systembluetooth") — `fit()` now makes each section at least as wide as its name.
+- 2026-12-05 — dodge.gif retaken (user): starry wallpaper + Default theme, 25 fps (was 15), and it now shows the
+  edge reveal — with the window maximized the mouse rests on the bottom edge, the dock comes back (hovered over the
+  window), the mouse leaves, it slides away again. 16.4 s, 2.6 MB.

@@ -132,6 +132,10 @@ pub(super) extern "system" fn wndproc(
                 }
                 LRESULT(0)
             }
+            WM_TIMER if wparam.0 == TRIM_TIMER => {
+                trim_memory(hwnd);
+                LRESULT(0)
+            }
             WM_TIMER if wparam.0 == FLASH_OFF_TIMER => {
                 let _ = KillTimer(Some(hwnd), FLASH_OFF_TIMER);
                 match DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.settle_flash_off())) {

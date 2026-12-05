@@ -1,0 +1,37 @@
+[package]
+name = "anidock-setup"
+version = "0.1.0"
+edition = "2024"
+description = "AniDock's installer and uninstaller"
+license = "MIT"
+
+[dependencies]
+# Unpacks the dock's files, packed into this exe at build time (build.rs). Small, pure Rust.
+miniz_oxide = "0.8"
+# Vector2 (Direct2D points); same locked version as the dock.
+windows-numerics = "0.3.1"
+# Same version as the dock and the settings program, so it's compiled once.
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",          # dark title bar
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",        # Apps & features entry, start with Windows
+    "Win32_System_Com",             # the Start menu shortcut
+    "Win32_UI_Shell",               # known folders, the shortcut
+    "Win32_System_Diagnostics_ToolHelp", # finding a running dock
+    "Win32_System_Threading",
+    "Win32_Security",                # needed by RegCreateKeyExW
+    "Win32_Storage_FileSystem",
+] }
+
+# Build time only (build.rs): packs the dock's exes, and draws this exe's icon.
+[build-dependencies]
+miniz_oxide = "0.8"

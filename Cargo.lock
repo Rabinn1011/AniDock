@@ -32,6 +32,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "anidock-setup"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+ "windows",
+ "windows-numerics",
+]
+
+[[package]]
 name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
