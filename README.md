@@ -27,8 +27,7 @@ you rest the mouse on the bottom edge, and slides away again when you leave it.
 
 ![Dodge mode: launching an app from the dock, maximizing it, the dock sliding away, brought back from the bottom edge, and back for good when the window is restored](docs/screenshots/dodge.gif)
 
-**Status:** in active development, heading for v1.0. It's used daily on Windows 11, but there is
-no download yet: build it from source (below) until the first release.
+**Status:** v1.0, used daily on Windows 11. [Download it](#install) from the Releases page.
 
 ## What it does
 
@@ -64,6 +63,19 @@ Click any picture for the full size.
 - Dock hidden? **Rest the mouse on the bottom edge**, or press **Win + Shift + D**.
 
 The full list is in the app: right-click the dock → AniDock → **Tips & tricks…**
+
+## Install
+
+Get the latest version from [Releases](https://github.com/Rabinn1011/AniDock/releases/latest):
+
+- **AniDock-Setup-x.y.z.exe**, the installer. It installs AniDock for you alone (no admin
+  rights needed) in `%LOCALAPPDATA%\Programs\AniDock`, and adds it to the Start menu and to
+  Settings → Apps, where you can uninstall it again.
+- **AniDock-x.y.z-portable.zip**, the same app to unzip anywhere and run `anidock.exe`.
+
+Made and tested on Windows 11 (Windows 10 should work but is untested). On the first start AniDock
+imports your taskbar's pinned apps. Windows may warn about an unrecognized app the first time:
+see [below](#windows-protected-your-pc).
 
 ## Getting your taskbar back
 
