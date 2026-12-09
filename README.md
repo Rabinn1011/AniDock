@@ -33,13 +33,18 @@ you rest the mouse on the bottom edge, and slides away again when you leave it.
 
 - **Magnifying dock** at the bottom of the screen: pinned and running apps, window previews,
   jump lists, drag to reorder / pin / unpin, folders, a search pill.
+- **Anime hover and click effects**: a dust trail follows the mouse across the dock, and every
+  click lands a manga impact frame (an aura ring, lightning, speed lines, stars). Launching,
+  opening, minimizing and closing windows each get their own twist, and at the Manga level
+  katakana sound effects too (バン！ when an app launches, ポン when a window closes). Four
+  levels, from none to manga.
 - **Sections** you arrange yourself, holding apps and **widgets**: CPU, RAM, network, disk,
   media, volume, mic, brightness, Bluetooth, keep-awake.
 - **Top bar** (optional): the app in front with an app switcher, a clock, and one-line widgets.
 - **Three dock modes**: *Reserve* (windows stop above the dock), *Dodge* (the dock slides away
   from a window that covers it) and *Auto-hide*.
 - **Looks and themes**: Acrylic, Mica, Tinted, Clear, Opaque; themes Default, Anime Night and
-  Anime Paper; motion effects from none to full manga.
+  Anime Paper.
 - **Settings window** for all of it (or edit `%APPDATA%\AniDock\config.toml` by hand: the dock
   reloads it live).
 
