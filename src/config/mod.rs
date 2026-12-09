@@ -324,8 +324,8 @@ pub enum DockMode {
     #[default]
     Reserve,
     /// Nothing reserved: maximized windows fill the screen. The dock stays up until a window
-    /// over it reaches the bottom of the screen (maximized, snapped), slides away then, and
-    /// comes back over it when the mouse rests on the bottom edge.
+    /// reaches well into it (maximized, snapped, or a restored one low enough), slides away
+    /// then, and comes back over it when the mouse rests on the bottom edge.
     Dodge,
     /// Always hidden until the mouse rests on the bottom edge.
     AutoHide,
@@ -439,10 +439,11 @@ const HEADER: &str = "\
 #        effects = 'none', 'subtle' (dust trail, poof), 'anime' (plus the anime effects) or
 #        'manga' (plus sound-effect lettering); left out = the theme's choice — also in the app menu → Effects.
 #        mode = 'reserve' (maximized windows stop above the dock), 'dodge' (windows fill the
-#        screen; the dock slides away while a maximized or snapped window is over it — rest the
-#        mouse on the bottom edge to bring it back) or 'auto-hide' (hidden until the mouse rests
-#        on the bottom edge; Win+Shift+D shows / hides it too). keep_up = true: in 'dodge' and
-#        'auto-hide' the dock never slides away, it floats over maximized windows too (also in
+#        screen; the dock slides away while a window reaches into it: maximized, snapped or just
+#        low enough — rest the mouse on the bottom edge to bring it back) or 'auto-hide' (hidden
+#        until the mouse rests on the bottom edge); Win+Shift+D shows / hides it in both.
+#        keep_up = true: in 'dodge' and 'auto-hide' the dock never slides away, it floats over
+#        maximized windows too (also in
 #        the app menu → Dock mode). overlay_size = how big the dock is in those two modes (1.0 = as in
 #        'reserve', up to 1.5); reserve_size = the same for 'reserve' (1.0 = Windows' taskbar
 #        height). taskbar = 'hide' (Windows' taskbar is hidden while the dock runs) or

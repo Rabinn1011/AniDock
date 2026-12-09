@@ -258,6 +258,9 @@ Repo stays **private** until this milestone is done.
   but a worn charging port can leave the charger detected with no power getting through (battery draining at 23 W
   "on AC"). Four states from the battery's real flow: charging (bolt), plugged in + holding (plug), plugged in but
   draining (red + "!", mockup A), on battery; watts in the hover label. Wi-Fi icon: dot + two arcs (user)
+- ✅ 8.13 v1.0.1 fixes (user, the day after release, from a fresh install): Dodge also slides away for a restored
+  window reaching more than 12 px into the dock (a restored Discord sat ~40 px under it, message box covered);
+  Win+Shift+D always sends it away in Dodge, until brought back; opening the app again while it runs opens Settings
 - Budget check (2026-12-04, 8.6 audit, release 82756ec, user's config: Dodge + keep up, Default, Acrylic, manga,
   top bar with 6 widgets): idle **26.5 MB** after ~40 min incl. 30 min of real use (19.9–20.6 MB fresh) + **1.4 MB**
   watchdog, idle CPU 0.01–0.09%, GPU 0.03–0.05% ✅; hover sweeps (warm) dock 1.54–2.00%, left island 1.51–1.61%,
@@ -1467,3 +1470,10 @@ Repo stays **private** until this milestone is done.
   3c63e9e, AniDock-Setup-1.0.0.exe + AniDock-1.0.0-portable.zip (re-zipped with the new README; exes unchanged).
   Installer re-tested before (window install + silent uninstall; settings and the user's Run value kept / restored);
   downloaded assets match the local builds. Next: the After v1.0 list (A.1–A.9), the user picks.
+- 2026-12-10 — 8.13 (v1.0.1, user testing the GitHub install): Dodge's `covered` no longer needs a window down to the
+  screen's bottom: `reaches_into` = over the dock / an island side-wise and sharing more than `SLIP` (12 logical px)
+  of its height (VS Code's 8 px still keeps it up, the 7.x rule; Discord's 42 px hides it). Win+Shift+D in Dodge
+  with nothing covering sets `HIDDEN_BY_HAND` (away until it comes back by edge / top bar / hotkey / alert). A second
+  start while the dock runs (Start menu, search) opens Settings (`open_settings_and_quit`, started directly: the
+  launch thread would die with the quitting copy); not on every start, since autostart runs the same exe. Live on
+  the 1.0.1 build with the user's windows minimized (user OK): 42 px away, 8 px up, hotkey away and stays, again up.

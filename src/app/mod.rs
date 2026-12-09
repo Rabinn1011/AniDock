@@ -313,9 +313,16 @@ pub fn run(args: &[String]) -> Result<()> {
     // succeeds but reports ERROR_ALREADY_EXISTS. Windows frees it when we exit (crash
     // included), so a stale one can't block the next start. `Local\` = this sign-in session.
     // The handle is never closed: it has to live as long as the process.
+    // Opening the app again while it runs (Start menu, search, its shortcut) opens Settings
+    // instead (user, after v1.0: right-click was the only way there). Not on every start:
+    // autostart runs this same exe at sign-in, and Settings shouldn't pop up then.
     let _single = unsafe { CreateMutexW(None, false, wide!("Local\\", crate::brand::ID, ".Dock")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        println!("{} is already running.", crate::brand::NAME);
+        println!(
+            "{} is already running: opening Settings.",
+            crate::brand::NAME
+        );
+        menus::open_settings_and_quit();
         return Ok(());
     }
     // Default: hide the taskbar completely. Auto-hide alone lets Windows pop the taskbar up
