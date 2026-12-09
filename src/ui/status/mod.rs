@@ -18,6 +18,7 @@
 //! icons are our own shapes (original-art rule; the anime theme can restyle them) and change
 //! only when Windows reports a change (quick.rs).
 
+pub mod battery;
 pub mod privacy;
 pub mod quick;
 

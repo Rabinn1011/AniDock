@@ -161,3 +161,90 @@ fn a_reloaded_file_always_has_a_section() {
     };
     assert_eq!(config.sections.len(), 1);
 }
+
+// ---- First-install defaults (8.11) ----
+
+fn pin(name: &str, exe: &str) -> Pin {
+    Pin {
+        name: name.into(),
+        exe: exe.into(),
+        ..Default::default()
+    }
+}
+
+fn widget_names(items: &[Item]) -> Vec<&str> {
+    items
+        .iter()
+        .map(|item| match item {
+            Item::Widget(w) => w.widget.as_str(),
+            other => panic!("only widgets expected, got {other:?}"),
+        })
+        .collect()
+}
+
+#[test]
+fn first_install_defaults_parse() {
+    // `first_install` falls back to the bare defaults if this fails: it never may.
+    let config: Config = toml::from_str(first::DEFAULTS).unwrap();
+    let dock = &config.dock;
+    assert_eq!(dock.mode, DockMode::Dodge);
+    assert!(dock.top_bar && !dock.keep_up);
+    assert_eq!(dock.theme, "anime-night");
+    assert_eq!(dock.effects, Some(crate::theme::Preset::Manga));
+
+    let known = |name: &str| crate::widgets::KNOWN.iter().any(|(n, _)| *n == name);
+    let top = widget_names(&config.top_bar.items);
+    assert_eq!(top, ["mic", "bluetooth", "cpu", "ram", "awake", "volume"]);
+    for section in &config.sections {
+        for name in widget_names(&section.items) {
+            assert!(known(name), "unknown widget {name}");
+            assert_ne!(
+                name, "brightness",
+                "user: not a default (desktops can't use it)"
+            );
+        }
+    }
+    let names: Vec<_> = config.sections.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["dock settings", "Apps", "System", "Left"]);
+    assert_eq!(config.sections.iter().filter(|s| s.running).count(), 1);
+    assert!(config.sections[3].left);
+}
+
+#[test]
+fn file_explorer_moves_to_the_front() {
+    let explorer = Pin {
+        app_id: "Microsoft.Windows.Explorer".into(),
+        ..pin("File Explorer", "")
+    };
+    let pins = vec![pin("Edge", r"c:\edge.exe"), explorer];
+    let out = first::explorer_first(pins, || panic!("already pinned: nothing to make"));
+    let names: Vec<_> = out.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["File Explorer", "Edge"]);
+}
+
+#[test]
+fn file_explorer_is_added_when_missing() {
+    let pins = vec![pin("Edge", r"c:\edge.exe")];
+    let out = first::explorer_first(pins, || pin("File Explorer", r"C:\WINDOWS\explorer.exe"));
+    let names: Vec<_> = out.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["File Explorer", "Edge"]);
+}
+
+#[test]
+fn first_install_puts_the_pins_in_apps() {
+    // Explorer is in the list, so nothing touches the real Start menu / pins folder.
+    let pins = vec![
+        pin("Edge", r"c:\edge.exe"),
+        pin("Explorer", r"C:\Windows\explorer.exe"),
+    ];
+    let config = first::first_install(pins);
+    let apps = config.sections.iter().find(|s| s.running).unwrap();
+    assert_eq!(apps.name, "Apps");
+    let names: Vec<_> = apps.pins().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Explorer", "Edge"]);
+    // And it survives a save / load as it'll be written.
+    let text = toml::to_string_pretty(&config).unwrap();
+    let back: Config = toml::from_str(&text).unwrap();
+    assert_eq!(back.sections, config.sections);
+    assert_eq!(back.top_bar, config.top_bar);
+}

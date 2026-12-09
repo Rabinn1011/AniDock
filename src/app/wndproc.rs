@@ -136,6 +136,18 @@ pub(super) extern "system" fn wndproc(
                 trim_memory(hwnd);
                 LRESULT(0)
             }
+            // The charger went in a while ago: is the battery really charging now?
+            WM_TIMER if wparam.0 == status::battery::RECHECK_TIMER => {
+                QUICK.with(|q| {
+                    if let Ok(mut q) = q.try_borrow_mut()
+                        && let Some(q) = q.as_mut()
+                    {
+                        q.battery_recheck();
+                    }
+                });
+                refresh_quick();
+                LRESULT(0)
+            }
             WM_TIMER if wparam.0 == FLASH_OFF_TIMER => {
                 let _ = KillTimer(Some(hwnd), FLASH_OFF_TIMER);
                 match DOCK.with(|d| d.try_borrow_mut().map(|mut d| d.settle_flash_off())) {

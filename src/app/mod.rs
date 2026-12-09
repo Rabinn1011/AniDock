@@ -277,6 +277,7 @@ const WALLPAPER_RECHECK_MS: [u32; 2] = [1000, 2000];
 /// give back the drawing memory kept from it (see `trim_memory`).
 const TRIM_TIMER: usize = 15;
 const TRIM_AFTER_MS: u32 = 10_000;
+// Timer 16: the battery's re-checks after plugging in (ui/status/battery.rs `RECHECK_TIMER`).
 
 thread_local! {
     /// The wallpaper re-checks still to come (`WALLPAPER_TIMER`).

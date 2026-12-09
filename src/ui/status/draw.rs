@@ -1,5 +1,6 @@
 //! Drawing the status island: clock, Wi-Fi / Ethernet, speaker, battery, tray chevron.
 
+use super::battery::Power;
 use super::*;
 
 impl Status {
@@ -243,41 +244,8 @@ pub(super) fn point(x: f32, y: f32) -> Vector2 {
     Vector2 { X: x, Y: y }
 }
 
-/// A pie slice ("fan") from `apex`, radius `r`, between two angles (degrees; 0 = right,
-/// −90 = up). Filled.
-pub(super) fn fan(
-    factory: &ID2D1Factory,
-    apex: Vector2,
-    r: f32,
-    from: f32,
-    to: f32,
-) -> Result<ID2D1PathGeometry> {
-    let at = |deg: f32| {
-        let (sin, cos) = deg.to_radians().sin_cos();
-        point(apex.X + r * cos, apex.Y + r * sin)
-    };
-    unsafe {
-        let geometry = factory.CreatePathGeometry()?;
-        let sink = geometry.Open()?;
-        sink.BeginFigure(apex, D2D1_FIGURE_BEGIN_FILLED);
-        sink.AddLine(at(from));
-        sink.AddArc(&D2D1_ARC_SEGMENT {
-            point: at(to),
-            size: D2D_SIZE_F {
-                width: r,
-                height: r,
-            },
-            rotationAngle: 0.0,
-            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-            arcSize: D2D1_ARC_SIZE_SMALL,
-        });
-        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-        sink.Close()?;
-        Ok(geometry)
-    }
-}
-
-/// An open arc around `center` (for the speaker's sound waves). Stroked.
+/// An open arc around `center`, between two angles (degrees; 0 = right, −90 = up): the
+/// speaker's sound waves, the Wi-Fi arcs. Stroked.
 pub(super) fn arc(
     factory: &ID2D1Factory,
     center: Vector2,
@@ -411,8 +379,8 @@ pub(super) fn cross(
     }
 }
 
-/// Wi-Fi: a fan whose lit part grows with the signal (4 steps); Ethernet: a small screen with
-/// a cable; nothing: an unlit fan with a cross.
+/// Wi-Fi: a dot and two arcs, lit with the signal; Ethernet: a small screen with a cable;
+/// nothing: an unlit dot and arcs with a cross.
 pub(super) fn draw_net(
     dc: &ID2D1DeviceContext,
     factory: &ID2D1Factory,
@@ -445,23 +413,33 @@ pub(super) fn draw_net(
             );
             return Ok(());
         }
-        let apex = point(cx, cy + 6.0);
-        let full = 11.0;
-        brush.SetColor(&ink(DIM.0, DIM.1));
-        dc.FillGeometry(&fan(factory, apex, full, -135.0, -45.0)?, brush, None);
-        match net {
-            Net::Wifi(bars) => {
-                // 4 steps, like the bars Windows shows.
-                let steps = bars.clamp(1, 4) as f32;
-                brush.SetColor(&ink(INK.0, INK.1));
-                let lit = fan(factory, apex, full * steps / 4.0, -135.0, -45.0)?;
-                dc.FillGeometry(&lit, brush, None);
-            }
-            _ => {
-                // Not connected: the cross in red, so it stands out from a working network.
-                brush.SetColor(&ink(RED.0, RED.1));
-                cross(dc, brush, cx + 5.0, cy + 3.5, 2.5);
-            }
+        // A dot with two arcs over it (user, with the true battery state: lighter than the
+        // filled fan it replaced). Lit with Windows' 4 signal bars: 1 = the dot, 2 = the
+        // inner arc too, 3–4 = everything. Kept low and wide (user: the first try, arcs of
+        // 5 / 9 px over 90°, looked tall): 4.2 / 7.6 px over 120°, thinner lines.
+        let apex = point(cx, cy + 3.6);
+        let bars = match net {
+            Net::Wifi(bars) => bars.clamp(1, 4),
+            _ => 0,
+        };
+        let tone = |lit: bool| if lit { INK } else { DIM };
+        let (c, a) = tone(bars >= 1);
+        brush.SetColor(&ink(c, a));
+        let dot = D2D1_ELLIPSE {
+            point: apex,
+            radiusX: 1.3,
+            radiusY: 1.3,
+        };
+        dc.FillEllipse(&dot, brush);
+        for (r, needs) in [(4.2, 2), (7.6, 3)] {
+            let (c, a) = tone(bars >= needs);
+            brush.SetColor(&ink(c, a));
+            dc.DrawGeometry(&arc(factory, apex, r, -150.0, -30.0)?, brush, 1.25, None);
+        }
+        if bars == 0 {
+            // Not connected: the cross in red, so it stands out from a working network.
+            brush.SetColor(&ink(RED.0, RED.1));
+            cross(dc, brush, cx + 5.0, cy + 3.5, 2.5);
         }
     }
     Ok(())
@@ -512,21 +490,25 @@ pub(super) fn draw_speaker(
     Ok(())
 }
 
-/// The battery's fill colour: green while plugged in, red at 10 % or less (on battery), amber
-/// while energy saver is on (user, 5.4: as Windows shows it — it wins over "plugged in" too)
-/// or at 20 % or less, white otherwise.
+/// The battery's fill colour: red while plugged in but draining (the charger isn't getting
+/// through — wins over everything), green while plugged in, red at 10 % or less (on battery),
+/// amber while energy saver is on (user, 5.4: as Windows shows it — it wins over "plugged in"
+/// too) or at 20 % or less, white otherwise.
 pub(super) fn battery_colour(battery: quick::Battery) -> Tone {
+    let plugged = battery.power != Power::OnBattery;
     match battery.percent {
-        _ if battery.plugged && !battery.saver => GREEN,
-        0..=10 if !battery.plugged => RED,
+        _ if battery.power == Power::Draining => RED,
+        _ if plugged && !battery.saver => GREEN,
+        0..=10 if !plugged => RED,
         _ if battery.saver => AMBER,
         0..=20 => AMBER,
         _ => INK,
     }
 }
 
-/// Battery outline with a fill for the charge (coloured by `battery_colour`) and a lightning
-/// bolt while plugged in. `left` = its left edge.
+/// Battery outline with a fill for the charge (coloured by `battery_colour`) and a sign for
+/// where the power comes from: a bolt while charging, a plug while plugged in and holding, a
+/// "!" while plugged in but draining, none on battery. `left` = its left edge.
 pub(super) fn draw_battery(
     dc: &ID2D1DeviceContext,
     factory: &ID2D1Factory,
@@ -568,28 +550,97 @@ pub(super) fn draw_battery(
         };
         dc.FillRectangle(&fill, brush);
 
-        if battery.plugged {
-            // A bolt in the bar's colour with a light edge: readable over fill and empty.
-            let bx = left + body_w / 2.0;
-            let geometry = factory.CreatePathGeometry()?;
-            let sink = geometry.Open()?;
-            sink.BeginFigure(point(bx + 1.2, cy - 6.0), D2D1_FIGURE_BEGIN_FILLED);
-            for p in [
-                (bx - 3.0, cy + 0.8),
-                (bx - 0.3, cy + 0.8),
-                (bx - 1.2, cy + 6.0),
-                (bx + 3.0, cy - 0.8),
-                (bx + 0.3, cy - 0.8),
-            ] {
-                sink.AddLine(point(p.0, p.1));
+        // The signs are in the bar's colour with a light edge: readable over fill and empty.
+        let bx = left + body_w / 2.0;
+        let bar = ink(Role::Bar, 1.0);
+        let edge = ink(INK.0, INK.1);
+        match battery.power {
+            Power::Charging => {
+                let bolt = polygon(
+                    factory,
+                    &[
+                        (bx + 1.2, cy - 6.0),
+                        (bx - 3.0, cy + 0.8),
+                        (bx - 0.3, cy + 0.8),
+                        (bx - 1.2, cy + 6.0),
+                        (bx + 3.0, cy - 0.8),
+                        (bx + 0.3, cy - 0.8),
+                    ],
+                )?;
+                brush.SetColor(&bar);
+                dc.FillGeometry(&bolt, brush, None);
+                brush.SetColor(&edge);
+                dc.DrawGeometry(&bolt, brush, 0.9, None);
             }
-            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-            sink.Close()?;
-            brush.SetColor(&ink(Role::Bar, 1.0));
-            dc.FillGeometry(&geometry, brush, None);
-            brush.SetColor(&ink(INK.0, INK.1));
-            dc.DrawGeometry(&geometry, brush, 0.9, None);
+            Power::Holding => {
+                // A plug: two prongs up, a rounded body, the cord down.
+                let lines = [
+                    (bx - 1.15, cy - 2.6, bx - 1.15, cy - 5.4),
+                    (bx + 1.15, cy - 2.6, bx + 1.15, cy - 5.4),
+                    (bx, cy + 2.6, bx, cy + 5.8),
+                ];
+                for (colour, width) in [(bar, 2.4), (edge, 1.0)] {
+                    brush.SetColor(&colour);
+                    for (x1, y1, x2, y2) in lines {
+                        dc.DrawLine(point(x1, y1), point(x2, y2), brush, width, None);
+                    }
+                }
+                let body = D2D1_ROUNDED_RECT {
+                    rect: D2D_RECT_F {
+                        left: bx - 2.35,
+                        top: cy - 2.6,
+                        right: bx + 2.35,
+                        bottom: cy + 2.6,
+                    },
+                    radiusX: 1.6,
+                    radiusY: 1.6,
+                };
+                brush.SetColor(&bar);
+                dc.FillRoundedRectangle(&body, brush);
+                brush.SetColor(&edge);
+                dc.DrawRoundedRectangle(&body, brush, 0.9, None);
+            }
+            Power::Draining => {
+                // "!": a tapered bar and a dot (with the red fill: mockup A, user).
+                let stem = polygon(
+                    factory,
+                    &[
+                        (bx - 1.0, cy - 5.6),
+                        (bx + 1.0, cy - 5.6),
+                        (bx + 0.6, cy + 1.2),
+                        (bx - 0.6, cy + 1.2),
+                    ],
+                )?;
+                let dot = D2D1_ELLIPSE {
+                    point: point(bx, cy + 3.7),
+                    radiusX: 1.3,
+                    radiusY: 1.3,
+                };
+                brush.SetColor(&bar);
+                dc.FillGeometry(&stem, brush, None);
+                dc.FillEllipse(&dot, brush);
+                brush.SetColor(&edge);
+                dc.DrawGeometry(&stem, brush, 0.9, None);
+                dc.DrawEllipse(&dot, brush, 0.9, None);
+            }
+            Power::OnBattery => {}
         }
     }
     Ok(())
+}
+
+/// A closed, filled shape through `points`.
+fn polygon(factory: &ID2D1Factory, points: &[(f32, f32)]) -> Result<ID2D1PathGeometry> {
+    unsafe {
+        let geometry = factory.CreatePathGeometry()?;
+        let sink = geometry.Open()?;
+        let (first, rest) = points.split_first().expect("a shape has points");
+        sink.BeginFigure(point(first.0, first.1), D2D1_FIGURE_BEGIN_FILLED);
+        for p in rest {
+            sink.AddLine(point(p.0, p.1));
+        }
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        Ok(geometry)
+    }
 }

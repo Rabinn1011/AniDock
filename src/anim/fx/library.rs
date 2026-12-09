@@ -46,15 +46,17 @@ pub static IMPACT: Effect = Effect {
 };
 
 /// Launching an app (6.4): the impact, plus a jet of speed lines and stars shooting straight
-/// up (the app taking off) and a second, wider aura ring right behind the first.
+/// up (the app taking off) and a second, wider aura ring right behind the first. Its aura (the
+/// rings and bolts) is the opening green, like a window opened any other way (user); the rest
+/// keeps the impact's colours.
 pub static LAUNCH: Effect = Effect {
     name: "launch",
     needs: Preset::Anime,
     reach: 104.0,
     cues: &[
         FLASH,
-        RING,
-        BOLTS,
+        open_tint(RING),
+        open_tint(BOLTS),
         LINES,
         CLOUDS,
         SHARDS,
@@ -80,6 +82,7 @@ pub static LAUNCH: Effect = Effect {
                 kind: Kind::Ring,
                 size: (72.0, 72.0),
                 life: (0.4, 0.4),
+                tint: Tint::Open,
                 ..BASE
             }),
         },
@@ -747,6 +750,21 @@ pub static ALL: [&Effect; 18] = [
 const IMPLODE: f32 = 0.28;
 
 // ---- The impact's cues, shared by the effects above. ----
+
+/// A shared burst cue in the opening green (`Tint::Open`) instead of its own colours. A
+/// `const fn`, so it runs at compile time: the result is a plain constant like the others.
+const fn open_tint(cue: Cue) -> Cue {
+    match cue.what {
+        Do::Burst(b) => Cue {
+            at: cue.at,
+            what: Do::Burst(Burst {
+                tint: Tint::Open,
+                ..b
+            }),
+        },
+        _ => cue,
+    }
+}
 
 const FLASH: Cue = Cue {
     at: 0.0,

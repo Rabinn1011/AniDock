@@ -1,0 +1,82 @@
+# What a brand-new install starts with (8.11): the author's own setup, minus their personal
+# apps. Compiled into the exe (`include_str!` in first.rs) and used only when there's no
+# config.toml yet, so existing users are never touched. The Apps section is filled at first run
+# with File Explorer + the user's Windows taskbar pins. Same keys as config.toml (see its header).
+
+[dock]
+magnification = 1.75
+hover_trail = true
+look = "acrylic"
+theme = "anime-night"
+effects = "manga"
+mode = "dodge"
+keep_up = false
+overlay_size = 1.25
+reserve_size = 1.1
+taskbar = "hide"
+top_bar = true
+top_bar_trail = true
+top_bar_effects = true
+top_bar_look = "tinted"
+top_bar_clock = "center"
+
+[dock.look_when]
+window_open = "acrylic"
+maximized = "tinted"
+start_search = "tinted"
+task_view = "clear"
+
+[[top_bar.item]]
+kind = "widget"
+widget = "mic"
+
+[[top_bar.item]]
+kind = "widget"
+widget = "bluetooth"
+
+[[top_bar.item]]
+kind = "widget"
+widget = "cpu"
+
+[[top_bar.item]]
+kind = "widget"
+widget = "ram"
+
+[[top_bar.item]]
+kind = "widget"
+widget = "awake"
+
+[[top_bar.item]]
+kind = "widget"
+widget = "volume"
+
+# The "Keep dock up" switch, in sight from the start (Dodge mode slides the dock away).
+[[section]]
+name = "dock settings"
+
+[[section.item]]
+kind = "widget"
+widget = "pin"
+
+[[section]]
+name = "Apps"
+running = true
+
+[[section]]
+name = "System"
+
+[[section.item]]
+kind = "widget"
+widget = "volume"
+
+[[section]]
+name = "Left"
+left = true
+
+[[section.item]]
+kind = "widget"
+widget = "disk"
+
+[[section.item]]
+kind = "widget"
+widget = "net"

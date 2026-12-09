@@ -65,6 +65,37 @@ pub fn import_windows_pins() -> Vec<Pin> {
     found.into_iter().map(|(_, pin)| pin).collect()
 }
 
+/// Is this pin File Explorer? (By its AppUserModelID, or explorer.exe for a pin without one.)
+pub fn is_file_explorer(pin: &Pin) -> bool {
+    pin.app_id == EXPLORER_AUMID
+        || Path::new(&pin.exe)
+            .file_name()
+            .is_some_and(|f| f.eq_ignore_ascii_case("explorer.exe"))
+}
+
+/// A File Explorer pin for a first install whose taskbar didn't have one (8.11). The Start
+/// menu's own shortcut is copied into our pins folder when it's there (how Windows launches
+/// it); the AppUserModelID and exe are set either way, so its windows are matched to it.
+pub fn file_explorer() -> Pin {
+    const NAME: &str = "File Explorer";
+    let windir = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    let mut pin = Pin {
+        name: NAME.into(),
+        app_id: EXPLORER_AUMID.into(),
+        exe: format!(r"{windir}\explorer.exe"),
+        ..Default::default()
+    };
+    let file = format!("{NAME}.lnk");
+    if let (Some(appdata), Some(dest)) = (std::env::var_os("APPDATA"), pins_dir()) {
+        let start_menu = Path::new(&appdata).join(r"Microsoft\Windows\Start Menu\Programs");
+        let _ = std::fs::create_dir_all(&dest);
+        if std::fs::copy(start_menu.join(&file), dest.join(&file)).is_ok() {
+            pin.shortcut = file;
+        }
+    }
+    pin
+}
+
 /// A shortcut left in our pins folder from an earlier pin, for an app that `matches` (2.5:
 /// unpinning keeps the .lnk, so dragging the app back in restores the original shortcut, its
 /// icon and launch arguments — important for apps like Discord, whose running exe sits in a

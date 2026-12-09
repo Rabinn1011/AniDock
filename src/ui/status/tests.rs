@@ -95,51 +95,96 @@ fn island() -> Status {
 
 #[test]
 fn battery_colours() {
-    let b = |percent, plugged| quick::Battery {
+    use battery::Power::*;
+    let b = |percent, power| quick::Battery {
         percent,
-        plugged,
+        power,
         saver: false,
     };
-    let saver = |percent, plugged| quick::Battery {
+    let saver = |percent, power| quick::Battery {
         saver: true,
-        ..b(percent, plugged)
+        ..b(percent, power)
     };
-    assert_eq!(battery_colour(b(5, true)), GREEN); // charging beats low
-    assert_eq!(battery_colour(b(100, true)), GREEN);
-    assert_eq!(battery_colour(b(10, false)), RED);
-    assert_eq!(battery_colour(b(11, false)), AMBER);
-    assert_eq!(battery_colour(b(20, false)), AMBER);
-    assert_eq!(battery_colour(b(21, false)), INK);
+    assert_eq!(battery_colour(b(5, Charging)), GREEN); // charging beats low
+    assert_eq!(battery_colour(b(100, Holding)), GREEN);
+    assert_eq!(battery_colour(b(10, OnBattery)), RED);
+    assert_eq!(battery_colour(b(11, OnBattery)), AMBER);
+    assert_eq!(battery_colour(b(20, OnBattery)), AMBER);
+    assert_eq!(battery_colour(b(21, OnBattery)), INK);
     // Energy saver: amber, even plugged in; a critical battery still shows red.
-    assert_eq!(battery_colour(saver(80, false)), AMBER);
-    assert_eq!(battery_colour(saver(80, true)), AMBER);
-    assert_eq!(battery_colour(saver(8, false)), RED);
+    assert_eq!(battery_colour(saver(80, OnBattery)), AMBER);
+    assert_eq!(battery_colour(saver(80, Charging)), AMBER);
+    assert_eq!(battery_colour(saver(8, OnBattery)), RED);
+    // Plugged in but draining: red, whatever else is going on.
+    assert_eq!(battery_colour(b(87, Draining)), RED);
+    assert_eq!(battery_colour(saver(87, Draining)), RED);
+}
+
+#[test]
+fn plugged_in_is_not_charging() {
+    use battery::Power::*;
+    use battery::classify;
+    // (ac, charging, discharging, rate mW, settling)
+    assert_eq!(
+        classify(false, false, true, Some(-12_000), false),
+        OnBattery
+    );
+    assert_eq!(classify(true, true, false, Some(20_800), false), Charging);
+    // Full, or Lenovo holding it at 95–100%: nothing flows.
+    assert_eq!(classify(true, false, false, Some(0), false), Holding);
+    // The fault seen on 2026-12-05: "plugged in", battery draining at 23 W.
+    assert_eq!(classify(true, false, true, Some(-23_000), false), Draining);
+    // ...but not in the first seconds after plugging in, while the flow settles.
+    assert_eq!(classify(true, false, true, Some(-23_000), true), Holding);
+    // A trickle (a full battery on AC) or an unknown rate isn't a fault.
+    assert_eq!(classify(true, false, true, Some(-800), false), Holding);
+    assert_eq!(classify(true, false, true, None, false), Holding);
 }
 
 #[test]
 fn battery_hover_says_whats_left() {
-    let b = |percent, plugged, saver| quick::Battery {
+    use battery::Power::*;
+    let b = |percent, power, saver| quick::Battery {
         percent,
-        plugged,
+        power,
         saver,
     };
-    let label = quick::battery_label;
+    let label = battery::label;
     assert_eq!(
-        label(b(76, false, false), Some(11_520)),
+        label(b(76, OnBattery, false), Some(11_520), None),
         "Battery 76% · 3 h 12 min left"
     );
     assert_eq!(
-        label(b(9, false, false), Some(45 * 60 + 30)),
+        label(b(9, OnBattery, false), Some(45 * 60 + 30), None),
         "Battery 9% · 45 min left"
     );
-    assert_eq!(label(b(76, false, false), None), "Battery 76%");
-    assert_eq!(label(b(76, true, false), None), "Battery 76% · Charging");
+    assert_eq!(label(b(76, OnBattery, false), None, None), "Battery 76%");
     assert_eq!(
-        label(b(100, true, false), None),
+        label(b(76, OnBattery, false), Some(11_520), Some(-12_340)),
+        "Battery 76% · 3 h 12 min left · using 12.3 W"
+    );
+    assert_eq!(
+        label(b(76, Charging, false), None, None),
+        "Battery 76% · Charging"
+    );
+    assert_eq!(
+        label(b(87, Charging, false), None, Some(20_784)),
+        "Battery 87% · Charging 20.8 W"
+    );
+    assert_eq!(
+        label(b(100, Holding, false), None, Some(0)),
         "Battery 100% · Fully charged"
     );
     assert_eq!(
-        label(b(50, false, true), Some(3600)),
+        label(b(97, Holding, false), None, Some(0)),
+        "Battery 97% · Plugged in, not charging"
+    );
+    assert_eq!(
+        label(b(87, Draining, false), None, Some(-23_596)),
+        "Battery 87% · Plugged in but draining 23.6 W · reseat the charger"
+    );
+    assert_eq!(
+        label(b(50, OnBattery, true), Some(3600), None),
         "Battery 50% · 1 h 0 min left · Energy saver on"
     );
 }
@@ -195,7 +240,7 @@ fn quick_group_grows_with_what_there_is() {
         volume: Some((0.5, false)),
         battery: Some(quick::Battery {
             percent: 83,
-            plugged: false,
+            power: battery::Power::OnBattery,
             saver: false,
         }),
     };
@@ -222,7 +267,7 @@ fn the_battery_has_a_hover_spot_only_with_a_battery() {
     s.set_quick(quick::State {
         battery: Some(quick::Battery {
             percent: 83,
-            plugged: false,
+            power: battery::Power::OnBattery,
             saver: false,
         }),
         ..state

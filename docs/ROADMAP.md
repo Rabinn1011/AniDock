@@ -88,7 +88,8 @@ Repo stays **private** until this milestone is done.
   haga-sys.jp in the Microsoft Store. Pick a new name (check GitHub / Store / trademarks), then rename
   everywhere: crate + exe, window classes (`KiradockBar`, ...), mutex `Local\Kiradock.Dock`, `%APPDATA%\Kiradock`
   + `%LOCALAPPDATA%\Kiradock` (migrate the old folders), HKCU Run value, tray icon tooltip, menus, docs.
-- ☐ P.3 Budget proof: measured idle RAM/CPU, side-by-side with Seelen UI / stock taskbar
+- ✅ P.3 Budget proof (2026-12-09): the 8.6 audit numbers in the README's performance table; the side-by-side
+  with Seelen UI / stock taskbar dropped (user: release v1 today)
 - ◐ P.4 README: screenshots + GIF, install, "how to restore the taskbar" note, contributing basics
   (✅ 2026-12-04 text: status, features, budget, taskbar restore, building, SmartScreen note; screenshots + GIF
   + install steps still to come with 8.5/8.6)
@@ -245,29 +246,20 @@ Repo stays **private** until this milestone is done.
 - ✅ 8.4 Edge-case pass: virtual desktops, Store apps, admin windows, Explorer crashes
 - ✅ 8.5 Installer: own setup.exe (design "A"), per user, uninstall restores the taskbar; + portable zip (2026-12-04)
 - ✅ 8.6 Final budget audit (2026-12-04) + README with screenshots and two GIFs (2026-12-05)
-- ☐ 8.7 Redraw only what changed (user, 5.3): dirty-rect presents, so a widget's once-a-second graph
-  doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off). 6.0a measured: what's
-  left per frame is fixed overhead (an empty frame costs ~60% of a full one), so this mostly saves GPU /
-  compositor work, not dock CPU — decide with the user whether it's still worth it
-- ☐ 8.8 Minimize admin windows (user, 2026-11-30): Windows blocks a normal app from minimizing an
-  elevated window (Task Manager, admin Terminal) — ShowWindow, ShowWindowAsync, CloseWindow all refused.
-  Today the click only moves the focus to the next window, which covers it (nothing visible when it's the
-  only window). Fix: a tiny helper exe with `uiAccess="true"` in its manifest (must be signed and live in
-  Program Files, so it ships with the installer, 8.5); the dock asks it to minimize. Keep it idle-free.
-  **Blocked (2026-12-04):** uiAccess needs a trusted code signature and the user won't pay for one; possible
-  later only through free signing (SignPath, once the project qualifies).
+- ✗ 8.7 / 8.8 / 8.10 → moved after v1.0 as A.7 / A.8 / A.9 (user, 2026-12-09: release v1 today)
 - ✅ 8.9 Tips & tricks page (user, 2026-12-03; done 2026-12-05): a list of the useful features nobody finds by themselves
   (drag a widget or pin off the dock to remove it, Shift+click = new window, wheel on volume / brightness,
   click the app name for the switcher, ...). Where it lives (Settings page, README, both) to decide.
   Also (user, 2026-12-05): in Dodge / Auto-hide the desktop icons' bottom row can sit under the dock and the left
   island (nothing is reserved, so Windows lays icons out to the bottom edge) — tip: turn off Auto arrange and move
   them, or use Reserve. Known limit, no code: reserving only on the desktop would make the icons jump every switch.
-- ☐ 8.10 Start right-click (Win+X) menu covers the dock's icons (user, 2026-12-03). Tried in the 3.1
-  follow-up (a XAML popup that places itself; user then: leave it). **Brainstorm first, no code yet.**
-- ☐ 8.11 First-install defaults (user, 2026-12-05; the user will give the values): what a brand-new install's
-  config.toml holds (mode, theme, look, effects, top bar + its widgets, sections, left island, ...). Only when no
-  config.toml exists (`config::load_or_create`, the NotFound branch), so existing users are untouched; pins stay
-  imported from the user's own Windows taskbar (+ maybe apps every PC has: File Explorer, Edge, Settings)
+- ✅ 8.11 First-install defaults (user, 2026-12-05; done 2026-12-09): a brand-new install starts with the user's own
+  setup (Dodge, top bar on with its widgets, Anime Night, manga, looks, sizes, left island), Keep dock up pin, File
+  Explorer pinned first; the apps are the new user's own Windows taskbar pins. Existing configs are untouched
+- ✅ 8.12 True charging state (user, 2026-12-05): the battery icon showed "charging" whenever Windows said plugged in,
+  but a worn charging port can leave the charger detected with no power getting through (battery draining at 23 W
+  "on AC"). Four states from the battery's real flow: charging (bolt), plugged in + holding (plug), plugged in but
+  draining (red + "!", mockup A), on battery; watts in the hover label. Wi-Fi icon: dot + two arcs (user)
 - Budget check (2026-12-04, 8.6 audit, release 82756ec, user's config: Dodge + keep up, Default, Acrylic, manga,
   top bar with 6 widgets): idle **26.5 MB** after ~40 min incl. 30 min of real use (19.9–20.6 MB fresh) + **1.4 MB**
   watchdog, idle CPU 0.01–0.09%, GPU 0.03–0.05% ✅; hover sweeps (warm) dock 1.54–2.00%, left island 1.51–1.61%,
@@ -280,6 +272,11 @@ Repo stays **private** until this milestone is done.
   killed dock → watchdog restored the taskbar in 173 ms; watchdog + dock killed → `--restore-taskbar` put the
   user's auto-hide setting back (off), no state file left ✅. Explorer restart not re-run (8.4; closes their
   File Explorer windows)
+- Budget check, phase end (2026-12-09, v1.0.0 release build, user's config: Dodge, Anime Night, manga, top bar with
+  CPU + RAM): idle **22.9 MB** + 1.4 MB watchdog, **0.09%** CPU, GPU 0.03% ✅; installer 1.69 MB, zip 1.27 MB ✅. Cold
+  start to dock visible 0.61–0.74 s, taskbar handed over 2.2–2.5 s — the audit build 82756ec measured the same today
+  side by side (0.61–0.72 / 2.2–2.4 s), so the PC is slower today, not the code. First run adds ~1 s (pin import).
+  target/ was 6.4 GB → cleaned and rebuilt
 
 ## After v1.0 — nice to have
 - ☐ A.1 Per-app volume popup (user, 5.7): a panel above the speaker — master slider, then one row per app
@@ -292,6 +289,19 @@ Repo stays **private** until this milestone is done.
   ("CPU", "RAM") and small glyphs like the Bluetooth icon are hard to read at today's size
 - ☐ A.6 Multi-monitor (was 8.1; user: not for v1): dock per monitor or primary only (setting); whether the top bar
   goes on every screen; each dock showing its own screen's windows or all
+- ☐ A.7 Redraw only what changed (was 8.7, moved after v1 by the user 2026-12-09; user, 5.3): dirty-rect presents, so a widget's once-a-second graph
+  doesn't repaint the whole dock (idle 0.10–0.13% with graphs on vs 0.05–0.07% off). 6.0a measured: what's
+  left per frame is fixed overhead (an empty frame costs ~60% of a full one), so this mostly saves GPU /
+  compositor work, not dock CPU — decide with the user whether it's still worth it
+- ☐ A.8 Minimize admin windows (was 8.8, blocked: needs signing; user, 2026-11-30): Windows blocks a normal app from minimizing an
+  elevated window (Task Manager, admin Terminal) — ShowWindow, ShowWindowAsync, CloseWindow all refused.
+  Today the click only moves the focus to the next window, which covers it (nothing visible when it's the
+  only window). Fix: a tiny helper exe with `uiAccess="true"` in its manifest (must be signed and live in
+  Program Files, so it ships with the installer, 8.5); the dock asks it to minimize. Keep it idle-free.
+  **Blocked (2026-12-04):** uiAccess needs a trusted code signature and the user won't pay for one; possible
+  later only through free signing (SignPath, once the project qualifies).
+- ☐ A.9 Start right-click (Win+X) menu covers the dock's icons (was 8.10, moved after v1 by the user 2026-12-09; user, 2026-12-03). Tried in the 3.1
+  follow-up (a XAML popup that places itself; user then: leave it). **Brainstorm first, no code yet.**
 
 ---
 
@@ -1427,3 +1437,30 @@ Repo stays **private** until this milestone is done.
   whole page height). Fix (user): Pin apps' "Pin into" started on the first section ("dock settings", widgets) —
   now the "Open apps here" section, else the first holding an app, until the user picks one. Cost: none for the
   dock (one menu item); the page lives in Settings. 275 tests.
+- 2026-12-05 — 8.12 done (user, taken before 8.11): the user's laptop drained at 23 W with the charger "plugged in"
+  (a worn DC jack: the charger was detected but no current got through) while Windows' tray and our battery both said
+  charging. New ui/status/battery.rs (battery parts moved out of quick.rs): besides `GetSystemPowerStatus` it reads
+  `CallNtPowerInformation(SystemBatteryState)` (AC, charging / discharging flags, rate in mW; ~0.1 ms, matched WMI's
+  BatteryStatus live) and tells apart charging (green + bolt), holding (green + plug: full, or Lenovo stopping at
+  95–100%), draining on AC (red fill and % + "!" — picked from three canvas mockups: red "!", crossed-out plug,
+  live watts) and on battery. Draining = discharging faster than 3 W on AC; not within 8 s of plugging in (the
+  flow settles), and an unknown rate counts as holding. No polling: read on Windows' power events as before, plus
+  re-checks 10 s and 60 s after the charger goes in (`RECHECK_TIMER` 16 on the dock window); a fault that starts
+  later shows at the next 1% step. Hover label with watts (user): "Charging 20.8 W", "Plugged in, not charging",
+  "Plugged in but draining 23.6 W · reseat the charger", on battery "… left · using 12.3 W". Wi-Fi (user, from the
+  mockup): a dot + two arcs instead of the filled fan (tuned by feel: 4.2 / 7.6 px over 120°), lit 1 / 2 / 3–4 bars; `fan` removed. Cost: 21.0 MB fresh,
+  idle 0.08% (unchanged). The draining look itself is only seen when the fault happens. 241 dock tests.
+- 2026-12-09 — 8.11 done (user: "my config as defaults"). New src/config/first_install.toml (compiled in with
+  `include_str!`) = the user's config minus their personal apps; read by config/first.rs only in `load_or_create`'s
+  NotFound branch, so the serde defaults for a key missing from an existing file are unchanged. Sections: dock settings
+  (the Keep dock up pin) | Apps (running; File Explorer first: the user's Windows pin moved to the front, or a new one
+  from the Start menu's shortcut / explorer.exe — `pins::file_explorer`) | System (volume, also in the top bar: user
+  kept both) | left island (disk, net). Dropped (user): their "coding" and empty "bluetooth" sections, and brightness
+  (a desktop monitor can't use it). Top bar: mic, Bluetooth, CPU, RAM, awake, volume; clock centred, tinted.
+  Live check on two empty APPDATA folders: with the user's taskbar pins → Explorer, Discord, VS Code, Firefox in
+  taskbar order; with nothing → Explorer alone. Runtime unchanged (first run only). 245 dock tests.
+- 2026-12-09 — Release prep (user: skip 8.7 / 8.10, release v1 today): 8.7, 8.8, 8.10 moved to After v1.0 as A.7–A.9;
+  P.3 closed with the 8.6 numbers (README table), no Seelen side-by-side. Version 1.0.0 in all three crates; README:
+  status v1.0 + an Install section (installer / portable zip from Releases; "made and tested on Windows 11, Windows 10
+  untested"). Portable zip smoke test on an empty APPDATA: runs, version 1.0.0, first-install defaults written,
+  taskbar back after exit.
