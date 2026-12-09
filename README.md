@@ -120,6 +120,7 @@ to check.
 
 - [docs/PROJECT_SCOPE.md](docs/PROJECT_SCOPE.md): goals, budgets, architecture, design language
 - [docs/ROADMAP.md](docs/ROADMAP.md): what's done and what's next
+- [docs/RELEASING.md](docs/RELEASING.md): how a new version is built and released
 
 ## License
 
