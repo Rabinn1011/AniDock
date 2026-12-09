@@ -65,7 +65,9 @@ Click any picture for the full size.
 - **Drag** a pin or widget **up off the dock** to remove it.
 - **Scroll** over the volume or brightness widget to change it.
 - **Left-click the app name** in the top bar: the app switcher.
-- Dock hidden? **Rest the mouse on the bottom edge**, or press **Win + Shift + D**.
+- Dock hidden? **Rest the mouse on the bottom edge**, or press **Win + Shift + D** (it hides
+  the dock too).
+- **Open AniDock again** from Start or search while it runs: the Settings window opens.
 
 The full list is in the app: right-click the dock → AniDock → **Tips & tricks…**
 
@@ -118,6 +120,7 @@ to check.
 
 - [docs/PROJECT_SCOPE.md](docs/PROJECT_SCOPE.md): goals, budgets, architecture, design language
 - [docs/ROADMAP.md](docs/ROADMAP.md): what's done and what's next
+- [docs/RELEASING.md](docs/RELEASING.md): how a new version is built and released
 
 ## License
 

@@ -2,6 +2,7 @@
 //! the tray icon's menu, and what their commands do.
 
 use super::*;
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
 // Right-click menu commands (any non-zero numbers; the menu returns the one picked).
 pub(super) const CMD_LAUNCH: u32 = 1;
@@ -264,16 +265,34 @@ pub(super) fn app_command(picked: Option<u32>) {
 /// browser engine it uses never loads into the dock). If it's already open it comes to the front.
 /// `args`: e.g. `--page sections` to open that page first.
 pub(super) fn open_settings(args: &str) {
-    let Some(exe) = std::env::current_exe()
-        .ok()
-        .map(|me| me.with_file_name(format!("{}.exe", crate::brand::SETTINGS_EXE)))
-    else {
-        return;
-    };
-    if exe.exists() {
+    if let Some(exe) = settings_exe() {
         winops::launch(&exe.to_string_lossy(), args);
-    } else {
+    }
+}
+
+/// The settings program next to ours, if it's there.
+fn settings_exe() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe()
+        .ok()?
+        .with_file_name(format!("{}.exe", crate::brand::SETTINGS_EXE));
+    if !exe.exists() {
         eprintln!("settings: {} is missing", exe.display());
+        return None;
+    }
+    Some(exe)
+}
+
+/// The app was opened again while the dock runs: open Settings, from this second copy, which
+/// then quits. Started directly rather than with `open_settings` (whose helper thread would die
+/// with us). We were just started by the user, so we may let Settings come to the front.
+pub(super) fn open_settings_and_quit() {
+    if let Some(exe) = settings_exe() {
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+        if let Err(e) = std::process::Command::new(&exe).spawn() {
+            eprintln!("settings: couldn't start {} ({e})", exe.display());
+        }
     }
 }
 

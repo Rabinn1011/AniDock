@@ -90,11 +90,9 @@ Repo stays **private** until this milestone is done.
   + `%LOCALAPPDATA%\Kiradock` (migrate the old folders), HKCU Run value, tray icon tooltip, menus, docs.
 - ✅ P.3 Budget proof (2026-12-09): the 8.6 audit numbers in the README's performance table; the side-by-side
   with Seelen UI / stock taskbar dropped (user: release v1 today)
-- ◐ P.4 README: screenshots + GIF, install, "how to restore the taskbar" note, contributing basics
-  (✅ 2026-12-04 text: status, features, budget, taskbar restore, building, SmartScreen note; screenshots + GIF
-  + install steps still to come with 8.5/8.6)
-- ◐ P.5 Release build + GitHub Release; flip repo to public (✅ 2026-12-04 repo renamed to AniDock and public;
-  release with 8.5. Code signing: none — user won't pay; maybe SignPath / Microsoft Store later)
+- ✅ P.4 README: screenshots + GIFs, install, "how to restore the taskbar", building (done 2026-12-09)
+- ✅ P.5 Release build + GitHub Release: **v1.0.0 published 2026-12-09** (installer + portable zip; repo public
+  since 2026-12-04). Code signing: none — user won't pay; maybe SignPath / Microsoft Store later
 
 ## Phase 4 — Sections & widget framework
 - ✅ 4.1 Layout model: dock → sections → items (apps or widgets), stored in config
@@ -222,7 +220,7 @@ Repo stays **private** until this milestone is done.
   Theme 54.9 MB; closing leaves no process behind ✅. Cold start 0.57–0.66 s (over 300 ms: the NVIDIA driver's ~0.5 s,
   accepted in Phase 6). target/ cleaned 3.38 → 0.79 GB
 
-## Phase 8 — Polish & ship (→ v1.0)
+## Phase 8 — Polish & ship (→ v1.0) ✅ released 2026-12-09
 - 8.0 **Top bar** (user's idea, 2026-12-02, after clickable mockups; they picked "Bar + left island" and then made
   it flexible): a thin strip along the top of the screen with the status items, so the clock and battery stay in
   sight while the dock is away. Its own switch, works with every dock mode
@@ -260,6 +258,9 @@ Repo stays **private** until this milestone is done.
   but a worn charging port can leave the charger detected with no power getting through (battery draining at 23 W
   "on AC"). Four states from the battery's real flow: charging (bolt), plugged in + holding (plug), plugged in but
   draining (red + "!", mockup A), on battery; watts in the hover label. Wi-Fi icon: dot + two arcs (user)
+- ✅ 8.13 v1.0.1 fixes (user, the day after release, from a fresh install): Dodge also slides away for a restored
+  window reaching more than 12 px into the dock (a restored Discord sat ~40 px under it, message box covered);
+  Win+Shift+D always sends it away in Dodge, until brought back; opening the app again while it runs opens Settings
 - Budget check (2026-12-04, 8.6 audit, release 82756ec, user's config: Dodge + keep up, Default, Acrylic, manga,
   top bar with 6 widgets): idle **26.5 MB** after ~40 min incl. 30 min of real use (19.9–20.6 MB fresh) + **1.4 MB**
   watchdog, idle CPU 0.01–0.09%, GPU 0.03–0.05% ✅; hover sweeps (warm) dock 1.54–2.00%, left island 1.51–1.61%,
@@ -1464,3 +1465,15 @@ Repo stays **private** until this milestone is done.
   status v1.0 + an Install section (installer / portable zip from Releases; "made and tested on Windows 11, Windows 10
   untested"). Portable zip smoke test on an empty APPDATA: runs, version 1.0.0, first-install defaults written,
   taskbar back after exit.
+- 2026-12-09 — **v1.0.0 released.** PR #13 (Phase 8 end) + #14 (README: anime hover and click effects, user) merged;
+  release "AniDock 1.0.0" made as a draft first (user's pick), then published at the user's OK: tag v1.0.0 on
+  3c63e9e, AniDock-Setup-1.0.0.exe + AniDock-1.0.0-portable.zip (re-zipped with the new README; exes unchanged).
+  Installer re-tested before (window install + silent uninstall; settings and the user's Run value kept / restored);
+  downloaded assets match the local builds. Next: the After v1.0 list (A.1–A.9), the user picks.
+- 2026-12-10 — 8.13 (v1.0.1, user testing the GitHub install): Dodge's `covered` no longer needs a window down to the
+  screen's bottom: `reaches_into` = over the dock / an island side-wise and sharing more than `SLIP` (12 logical px)
+  of its height (VS Code's 8 px still keeps it up, the 7.x rule; Discord's 42 px hides it). Win+Shift+D in Dodge
+  with nothing covering sets `HIDDEN_BY_HAND` (away until it comes back by edge / top bar / hotkey / alert). A second
+  start while the dock runs (Start menu, search) opens Settings (`open_settings_and_quit`, started directly: the
+  launch thread would die with the quitting copy); not on every start, since autostart runs the same exe. Live on
+  the 1.0.1 build with the user's windows minimized (user OK): 42 px away, 8 px up, hotkey away and stays, again up.

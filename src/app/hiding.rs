@@ -53,6 +53,10 @@ thread_local! {
     static OUTSIDE: Cell<u8> = const { Cell::new(0) };
     /// `AWAY_TIMER` is running: the countdown, not `reconsider`, decides when it goes.
     static WATCHING: Cell<bool> = const { Cell::new(false) };
+    /// Dodge: Win+Shift+D sent it away with nothing covering it (user, after v1.0: a way out
+    /// when it's in the way). It stays away, as if covered, until it comes back (edge, top bar,
+    /// hotkey, alert); then the usual rules again.
+    static HIDDEN_BY_HAND: Cell<bool> = const { Cell::new(false) };
     /// A peek (alert or hotkey) holds it up until then, mouse or not.
     static HOLD_UNTIL: Cell<Option<Instant>> = const { Cell::new(None) };
     /// Windows whose alert already peeked: not again until you've been to them (`seen`). A
@@ -258,6 +262,7 @@ pub(super) fn reconsider(hwnd: HWND) {
         DockMode::Reserve => false,
         _ if stays_up() => false,
         DockMode::AutoHide => !keep_up(hwnd),
+        DockMode::Dodge if HIDDEN_BY_HAND.get() => !keep_up(hwnd),
         DockMode::Dodge => match covered(hwnd) {
             Some(covered) => covered && !keep_up(hwnd),
             None => return, // busy: the next event asks again
@@ -320,7 +325,7 @@ pub(super) fn away_check(hwnd: HWND) {
             DockMode::Reserve => false,
             DockMode::AutoHide => true,
             // Nothing covering it any more: it just stays up.
-            DockMode::Dodge => covered(hwnd).unwrap_or(true),
+            DockMode::Dodge => HIDDEN_BY_HAND.get() || covered(hwnd).unwrap_or(true),
         };
     if !still_needed {
         stop_watching(hwnd);
@@ -384,6 +389,7 @@ fn come_back(hwnd: HWND) {
     if !AWAY.replace(false) {
         return;
     }
+    HIDDEN_BY_HAND.set(false);
     if cfg!(debug_assertions) {
         eprintln!("{} dock: coming back", log_time());
     }
@@ -463,8 +469,8 @@ pub(super) fn register_hotkey(hwnd: HWND) {
     }
 }
 
-/// Win+Shift+D: an away dock comes up (like an alert peek); an up one goes away — unless
-/// nothing covers it in Dodge windows (it would only come straight back).
+/// Win+Shift+D: an away dock comes up (like an alert peek); an up one goes away. In Dodge
+/// windows with nothing covering it, it stays away until brought back (`HIDDEN_BY_HAND`).
 pub(super) fn hotkey(hwnd: HWND) {
     // Kept up: it's there already, and going away would undo the setting.
     if reserving() || stays_up() || FULLSCREEN.get() {
@@ -472,7 +478,10 @@ pub(super) fn hotkey(hwnd: HWND) {
     }
     if AWAY.get() {
         peek(hwnd);
-    } else if mode() == DockMode::AutoHide || covered(hwnd) == Some(true) {
+    } else {
+        if mode() == DockMode::Dodge && covered(hwnd) != Some(true) {
+            HIDDEN_BY_HAND.set(true);
+        }
         HOLD_UNTIL.set(None);
         go_away(hwnd);
     }
@@ -547,14 +556,16 @@ fn at_edge(hwnd: HWND) -> bool {
     known && pos.y >= edge.top && pos.y < edge.bottom && pos.x >= edge.left && pos.x < edge.right
 }
 
-/// Dodge: is an app window over the dock, the status island or the left island (where they are
-/// when up) *and* down to the bottom of the screen — maximized, snapped, or dragged down there?
-/// A window that only dips into the dock a little keeps the dock up, drawn over it (user: a
-/// restored VS Code 8 px into the bar hid the dock, which felt wrong). `None` = busy right now.
+/// Dodge: does an app window reach well into the dock, the status island or the left island
+/// (where they are when up)? Maximized and snapped windows do, and so does a restored window
+/// whose bottom sits over the dock (user, after v1.0: a restored Discord ~40 px into the bar
+/// had its message box under the dock, with no way to get the dock out of the way). A window
+/// that only grazes it (≤ `SLIP` deep) keeps the dock up, drawn over it (user, 7.x: a restored
+/// VS Code 8 px into the bar hid the dock, which felt wrong). `None` = busy right now.
 fn covered(hwnd: HWND) -> Option<bool> {
-    let screen_bottom = appbar::bottom_strip(hwnd, 0).bottom;
     let (x, y, _, _, dpi) = LAST_PLACEMENT.get();
     let scale = dpi.max(96) as f32 / 96.0;
+    let slip = (SLIP * scale) as i32;
     let on_screen = |r: D2D_RECT_F| RECT {
         left: x + (r.left * scale) as i32,
         top: y + (r.top * scale) as i32,
@@ -576,9 +587,8 @@ fn covered(hwnd: HWND) -> Option<bool> {
                 && !IsIconic(w.hwnd).as_bool()
                 && !tracker::is_cloaked(w.hwnd)
                 && MonitorFromWindow(w.hwnd, MONITOR_DEFAULTTOPRIMARY) == monitor
-                && frame_of(w.hwnd).is_some_and(|f| {
-                    reaches_bottom(&f, screen_bottom) && shapes.iter().any(|s| overlap(&f, s))
-                })
+                && frame_of(w.hwnd)
+                    .is_some_and(|f| shapes.iter().any(|s| reaches_into(&f, s, slip)))
         }))
     })
 }
@@ -600,17 +610,16 @@ fn frame_of(hwnd: HWND) -> Option<RECT> {
     Some(r)
 }
 
-/// Does a window's frame go down to the screen's bottom edge (or past it)? A few px of slack:
-/// some apps' maximized frames stop just short.
-fn reaches_bottom(frame: &RECT, screen_bottom: i32) -> bool {
-    frame.bottom >= screen_bottom - BOTTOM_SLACK
+/// Does a window's frame sit over `shape` (side by side doesn't count) and reach more than
+/// `slip` px down into it? Measured as the height they share, so a window dragged down past
+/// the screen's edge counts as much as a maximized one.
+fn reaches_into(frame: &RECT, shape: &RECT, slip: i32) -> bool {
+    let side_by_side = frame.right <= shape.left || shape.right <= frame.left;
+    let shared = frame.bottom.min(shape.bottom) - frame.top.max(shape.top);
+    !side_by_side && shared > slip
 }
-const BOTTOM_SLACK: i32 = 2;
-
-/// Do two rectangles share any area (touching edges don't count)?
-fn overlap(a: &RECT, b: &RECT) -> bool {
-    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
-}
+/// How deep a window may dip into the dock and still leave it up (logical px).
+const SLIP: f32 = 12.0;
 
 /// The dock went out of sight: it won't get a WM_MOUSELEAVE, so drop the hover by hand.
 pub(super) fn drop_hover() {
@@ -636,18 +645,16 @@ mod tests {
     }
 
     #[test]
-    fn overlap_needs_shared_area() {
-        let bar = rect(700, 1020, 1200, 1080);
-        assert!(overlap(&rect(0, 0, 1920, 1080), &bar)); // maximized, nothing reserved
-        assert!(!overlap(&rect(0, 0, 1920, 1020), &bar)); // ends right on top of it
-        assert!(!overlap(&rect(0, 500, 690, 1080), &bar)); // beside it
-        assert!(overlap(&rect(1100, 900, 1500, 1030), &bar)); // a corner over it
-    }
-
-    #[test]
-    fn only_windows_down_to_the_bottom_count() {
-        assert!(reaches_bottom(&rect(0, 0, 1920, 1080), 1080)); // maximized / snapped
-        assert!(reaches_bottom(&rect(300, 400, 900, 1200), 1080)); // dragged past the edge
-        assert!(!reaches_bottom(&rect(209, 13, 1724, 1027), 1080)); // the user's VS Code
+    fn windows_reaching_well_into_the_dock_count() {
+        let bar = rect(540, 995, 1380, 1060); // the user's dock at 1920 × 1080, Dodge
+        let slip = 12;
+        assert!(reaches_into(&rect(0, 0, 1920, 1080), &bar, slip)); // maximized
+        assert!(reaches_into(&rect(960, 0, 1920, 1080), &bar, slip)); // snapped right
+        assert!(reaches_into(&rect(300, 400, 900, 1200), &bar, slip)); // dragged past the edge
+        assert!(reaches_into(&rect(30, 48, 1860, 1037), &bar, slip)); // restored Discord, 42 px in
+        assert!(!reaches_into(&rect(209, 13, 1724, 1003), &bar, slip)); // VS Code, 8 px in
+        assert!(!reaches_into(&rect(0, 0, 1920, 995), &bar, slip)); // ends right on top of it
+        assert!(!reaches_into(&rect(0, 500, 540, 1080), &bar, slip)); // beside it
+        assert!(reaches_into(&rect(1300, 900, 1500, 1030), &bar, slip)); // a corner, 35 px in
     }
 }
