@@ -264,10 +264,9 @@ Repo stays **private** until this milestone is done.
   them, or use Reserve. Known limit, no code: reserving only on the desktop would make the icons jump every switch.
 - ☐ 8.10 Start right-click (Win+X) menu covers the dock's icons (user, 2026-12-03). Tried in the 3.1
   follow-up (a XAML popup that places itself; user then: leave it). **Brainstorm first, no code yet.**
-- ☐ 8.11 First-install defaults (user, 2026-12-05; the user will give the values): what a brand-new install's
-  config.toml holds (mode, theme, look, effects, top bar + its widgets, sections, left island, ...). Only when no
-  config.toml exists (`config::load_or_create`, the NotFound branch), so existing users are untouched; pins stay
-  imported from the user's own Windows taskbar (+ maybe apps every PC has: File Explorer, Edge, Settings)
+- ✅ 8.11 First-install defaults (user, 2026-12-05; done 2026-12-09): a brand-new install starts with the user's own
+  setup (Dodge, top bar on with its widgets, Anime Night, manga, looks, sizes, left island), Keep dock up pin, File
+  Explorer pinned first; the apps are the new user's own Windows taskbar pins. Existing configs are untouched
 - ✅ 8.12 True charging state (user, 2026-12-05): the battery icon showed "charging" whenever Windows said plugged in,
   but a worn charging port can leave the charger detected with no power getting through (battery draining at 23 W
   "on AC"). Four states from the battery's real flow: charging (bolt), plugged in + holding (plug), plugged in but
@@ -1444,3 +1443,12 @@ Repo stays **private** until this milestone is done.
   "Plugged in but draining 23.6 W · reseat the charger", on battery "… left · using 12.3 W". Wi-Fi (user, from the
   mockup): a dot + two arcs instead of the filled fan (tuned by feel: 4.2 / 7.6 px over 120°), lit 1 / 2 / 3–4 bars; `fan` removed. Cost: 21.0 MB fresh,
   idle 0.08% (unchanged). The draining look itself is only seen when the fault happens. 241 dock tests.
+- 2026-12-09 — 8.11 done (user: "my config as defaults"). New src/config/first_install.toml (compiled in with
+  `include_str!`) = the user's config minus their personal apps; read by config/first.rs only in `load_or_create`'s
+  NotFound branch, so the serde defaults for a key missing from an existing file are unchanged. Sections: dock settings
+  (the Keep dock up pin) | Apps (running; File Explorer first: the user's Windows pin moved to the front, or a new one
+  from the Start menu's shortcut / explorer.exe — `pins::file_explorer`) | System (volume, also in the top bar: user
+  kept both) | left island (disk, net). Dropped (user): their "coding" and empty "bluetooth" sections, and brightness
+  (a desktop monitor can't use it). Top bar: mic, Bluetooth, CPU, RAM, awake, volume; clock centred, tinted.
+  Live check on two empty APPDATA folders: with the user's taskbar pins → Explorer, Discord, VS Code, Firefox in
+  taskbar order; with nothing → Explorer alone. Runtime unchanged (first run only). 245 dock tests.

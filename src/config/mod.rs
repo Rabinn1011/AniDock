@@ -4,8 +4,8 @@
 //! the Rust structs below (and back): `#[derive(Serialize, Deserialize)]` writes that
 //! conversion code for us at compile time.
 //!
-//! First run (no file yet): the user's Windows taskbar pins are imported and the file is
-//! written. A file that fails to parse is never overwritten — we log why and run without it,
+//! First run (no file yet): the first-install defaults (first.rs) plus the user's Windows
+//! taskbar pins, and the file is written. A file that fails to parse is never overwritten — we log why and run without it,
 //! so a typo can't wipe the user's config.
 
 use std::path::PathBuf;
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::apps::pins;
 
+mod first;
 mod reload;
 pub use reload::{Reload, Watch, reload};
 
@@ -522,12 +523,10 @@ pub fn load_or_create() -> (Config, Option<Problem>) {
                 (with_sections(Config::default()), Some(problem))
             }
         },
-        // Missing file = first run. (Any other read error: don't touch the file.)
+        // Missing file = first run: the first-install defaults (8.11) plus the user's Windows
+        // pins. (Any other read error: don't touch the file.)
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let config = Config {
-                sections: vec![Section::apps(pins::import_windows_pins())],
-                ..Default::default() // `..` = "every other field from this value"
-            };
+            let config = first::first_install(pins::import_windows_pins());
             if let Err(e) = save(&config) {
                 eprintln!("couldn't write {}: {e}", path.display());
             }
