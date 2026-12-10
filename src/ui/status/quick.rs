@@ -5,8 +5,8 @@
 //!    (what's read then, and the re-checks after plugging in: battery.rs);
 //!  - volume: Core Audio calls our COM callback on volume/mute changes, and another one when the
 //!    default output device changes (new headphones);
-//!  - network: IP Helper calls us when interfaces or routes change; the WLAN service when the
-//!    Wi-Fi signal or connection changes.
+//!  - network: IP Helper calls us when interfaces or routes change; the WLAN service when
+//!    Wi-Fi connects or disconnects (not on signal changes: those need location access).
 //!
 //! Those callbacks run on Windows' threads, so they only post `QUICK_MSG` to the dock window
 //! (coalesced: a burst of events — dragging the volume slider — costs one re-read on the UI
@@ -154,15 +154,13 @@ impl Watchers {
             }
         }
         let wlan = open_wlan().inspect(|&h| unsafe {
-            // Since Windows 11 24H2 the MSM source (signal + connection events) needs location
-            // access: with "Let desktop apps access your location" off the whole call fails.
-            // Then take the ACM source alone (connect / disconnect), which needs no consent —
-            // the IP Helper watches above still catch most changes.
-            let sources = WLAN_NOTIFICATION_SOURCE_ACM | WLAN_NOTIFICATION_SOURCE_MSM;
-            if WlanRegisterNotification(h, sources, true, Some(on_wlan), None, None, None) != 0 {
-                let acm = WLAN_NOTIFICATION_SOURCE_ACM;
-                WlanRegisterNotification(h, acm, true, Some(on_wlan), None, None, None);
-            }
+            // The ACM source only (connect / disconnect / adapter added or removed). The MSM
+            // source (signal changes) needs location access since Windows 11 24H2 — asking
+            // for it shows Windows' location prompt, and a dock wanting your location looks
+            // wrong (user, 8.14). So the bars refresh on connection changes, not as the
+            // signal drifts.
+            let acm = WLAN_NOTIFICATION_SOURCE_ACM;
+            WlanRegisterNotification(h, acm, true, Some(on_wlan), None, None, None);
         });
         let mut watchers = Self {
             hwnd,
@@ -450,24 +448,14 @@ unsafe extern "system" fn on_wlan(data: *mut L2_NOTIFICATION_DATA, _ctx: *mut co
         return;
     };
     let code = data.NotificationCode as i32;
-    let relevant = if data.NotificationSource == WLAN_NOTIFICATION_SOURCE_ACM {
-        [
+    let relevant = data.NotificationSource == WLAN_NOTIFICATION_SOURCE_ACM
+        && [
             wlan_notification_acm_connection_complete.0,
             wlan_notification_acm_disconnected.0,
             wlan_notification_acm_interface_arrival.0,
             wlan_notification_acm_interface_removal.0,
         ]
-        .contains(&code)
-    } else if data.NotificationSource == WLAN_NOTIFICATION_SOURCE_MSM {
-        [
-            wlan_notification_msm_connected.0,
-            wlan_notification_msm_disconnected.0,
-            wlan_notification_msm_signal_quality_change.0,
-        ]
-        .contains(&code)
-    } else {
-        false
-    };
+        .contains(&code);
     if relevant {
         post_change();
     }
@@ -495,7 +483,7 @@ fn read_net(wlan: Option<HANDLE>) -> Link {
         // The Wi-Fi service says it isn't connected: no network. (Until 3.7 this fell back to
         // "full signal" — switching Wi-Fi off kept showing 4 bars; found by the user.)
         Some(Signal::NotConnected) => Link::None,
-        // No Wi-Fi service to ask (it's stopped), or it won't tell us: the link is up and
+        // No Wi-Fi service to ask (it's stopped), or no signal reading: the link is up and
         // carries the internet (checked above), so it's connected — assume a good signal.
         Some(Signal::Unknown) | None => Link::Wifi(100),
     }
@@ -507,7 +495,7 @@ enum Signal {
     /// Connected, signal quality 0..=100.
     Connected(u8),
     NotConnected,
-    /// It refused to say (see `wifi_signal`).
+    /// No signal reading (see `wifi_signal`).
     Unknown,
 }
 
@@ -540,36 +528,19 @@ fn open_wlan() -> Option<HANDLE> {
 
 /// Connection state and signal quality of the Wi-Fi interface `guid`.
 ///
-/// The full connection query (network name, access point, quality) needs location access
-/// since Windows 11 24H2: with "Let desktop apps access your location" off it fails with
-/// ERROR_ACCESS_DENIED even while connected — that showed "no network" on a friend's PC
-/// (1.0.2). The interface state and the RSSI need no consent, so they stand in.
+/// Until 1.0.2 this was the full connection query (`current_connection`: network name,
+/// access point, quality). Since Windows 11 24H2 that needs location access: it shows
+/// Windows' location prompt, and once denied it fails even while connected — a friend's PC
+/// showed "no network" (8.14). The interface state and the RSSI need no consent, and the
+/// RSSI gives the same quality Windows computes.
 fn wifi_signal(wlan: HANDLE, guid: &GUID) -> Signal {
-    let full = if cfg!(debug_assertions) && std::env::var_os("ANIDOCK_WLAN_DENIED").is_some() {
-        Err(5) // debug builds: pretend location access is off (ERROR_ACCESS_DENIED)
-    } else {
-        query_wlan::<WLAN_CONNECTION_ATTRIBUTES>(wlan, guid, wlan_intf_opcode_current_connection)
-    };
-    match full {
-        Ok(attrs) if attrs.isState == wlan_interface_state_connected => {
-            let quality = attrs.wlanAssociationAttributes.wlanSignalQuality.min(100) as u8;
-            Signal::Connected(quality)
-        }
-        Ok(_) => Signal::NotConnected,
-        Err(err) => {
-            if cfg!(debug_assertions) {
-                eprintln!("quick: Wi-Fi connection query refused ({err}), using state + RSSI");
-            }
-            let state =
-                query_wlan::<WLAN_INTERFACE_STATE>(wlan, guid, wlan_intf_opcode_interface_state);
-            if state.is_ok_and(|s| s != wlan_interface_state_connected) {
-                return Signal::NotConnected;
-            }
-            match query_wlan::<i32>(wlan, guid, wlan_intf_opcode_rssi) {
-                Ok(dbm) => Signal::Connected(rssi_quality(dbm)),
-                Err(_) => Signal::Unknown,
-            }
-        }
+    let state = query_wlan::<WLAN_INTERFACE_STATE>(wlan, guid, wlan_intf_opcode_interface_state);
+    if state.is_ok_and(|s| s != wlan_interface_state_connected) {
+        return Signal::NotConnected;
+    }
+    match query_wlan::<i32>(wlan, guid, wlan_intf_opcode_rssi) {
+        Ok(dbm) => Signal::Connected(rssi_quality(dbm)),
+        Err(_) => Signal::Unknown,
     }
 }
 
