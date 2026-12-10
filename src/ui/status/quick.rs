@@ -154,8 +154,15 @@ impl Watchers {
             }
         }
         let wlan = open_wlan().inspect(|&h| unsafe {
+            // Since Windows 11 24H2 the MSM source (signal + connection events) needs location
+            // access: with "Let desktop apps access your location" off the whole call fails.
+            // Then take the ACM source alone (connect / disconnect), which needs no consent —
+            // the IP Helper watches above still catch most changes.
             let sources = WLAN_NOTIFICATION_SOURCE_ACM | WLAN_NOTIFICATION_SOURCE_MSM;
-            WlanRegisterNotification(h, sources, true, Some(on_wlan), None, None, None);
+            if WlanRegisterNotification(h, sources, true, Some(on_wlan), None, None, None) != 0 {
+                let acm = WLAN_NOTIFICATION_SOURCE_ACM;
+                WlanRegisterNotification(h, acm, true, Some(on_wlan), None, None, None);
+            }
         });
         let mut watchers = Self {
             hwnd,
@@ -483,13 +490,25 @@ fn read_net(wlan: Option<HANDLE>) -> Link {
     if row.Type != IF_TYPE_IEEE80211 {
         return Link::Wired;
     }
-    match wlan {
+    match wlan.map(|h| wifi_signal(h, &row.InterfaceGuid)) {
+        Some(Signal::Connected(quality)) => Link::Wifi(quality),
         // The Wi-Fi service says it isn't connected: no network. (Until 3.7 this fell back to
         // "full signal" — switching Wi-Fi off kept showing 4 bars; found by the user.)
-        Some(h) => wifi_signal(h, &row.InterfaceGuid).map_or(Link::None, Link::Wifi),
-        // No Wi-Fi service to ask (it's stopped): the link is up, assume a good signal.
-        None => Link::Wifi(100),
+        Some(Signal::NotConnected) => Link::None,
+        // No Wi-Fi service to ask (it's stopped), or it won't tell us: the link is up and
+        // carries the internet (checked above), so it's connected — assume a good signal.
+        Some(Signal::Unknown) | None => Link::Wifi(100),
     }
+}
+
+/// What the Wi-Fi service says about one Wi-Fi interface.
+#[derive(Debug, PartialEq)]
+enum Signal {
+    /// Connected, signal quality 0..=100.
+    Connected(u8),
+    NotConnected,
+    /// It refused to say (see `wifi_signal`).
+    Unknown,
 }
 
 /// Signal quality → 1..=4 bars, with some stickiness: the quality Windows reports jumps around
@@ -519,29 +538,66 @@ fn open_wlan() -> Option<HANDLE> {
     (unsafe { WlanOpenHandle(2, None, &mut version, &mut handle) } == 0).then_some(handle)
 }
 
-/// Signal quality (0..=100) of the Wi-Fi interface `guid`, if it's connected.
-fn wifi_signal(wlan: HANDLE, guid: &GUID) -> Option<u8> {
+/// Connection state and signal quality of the Wi-Fi interface `guid`.
+///
+/// The full connection query (network name, access point, quality) needs location access
+/// since Windows 11 24H2: with "Let desktop apps access your location" off it fails with
+/// ERROR_ACCESS_DENIED even while connected — that showed "no network" on a friend's PC
+/// (1.0.2). The interface state and the RSSI need no consent, so they stand in.
+fn wifi_signal(wlan: HANDLE, guid: &GUID) -> Signal {
+    let full = if cfg!(debug_assertions) && std::env::var_os("ANIDOCK_WLAN_DENIED").is_some() {
+        Err(5) // debug builds: pretend location access is off (ERROR_ACCESS_DENIED)
+    } else {
+        query_wlan::<WLAN_CONNECTION_ATTRIBUTES>(wlan, guid, wlan_intf_opcode_current_connection)
+    };
+    match full {
+        Ok(attrs) if attrs.isState == wlan_interface_state_connected => {
+            let quality = attrs.wlanAssociationAttributes.wlanSignalQuality.min(100) as u8;
+            Signal::Connected(quality)
+        }
+        Ok(_) => Signal::NotConnected,
+        Err(err) => {
+            if cfg!(debug_assertions) {
+                eprintln!("quick: Wi-Fi connection query refused ({err}), using state + RSSI");
+            }
+            let state =
+                query_wlan::<WLAN_INTERFACE_STATE>(wlan, guid, wlan_intf_opcode_interface_state);
+            if state.is_ok_and(|s| s != wlan_interface_state_connected) {
+                return Signal::NotConnected;
+            }
+            match query_wlan::<i32>(wlan, guid, wlan_intf_opcode_rssi) {
+                Ok(dbm) => Signal::Connected(rssi_quality(dbm)),
+                Err(_) => Signal::Unknown,
+            }
+        }
+    }
+}
+
+/// One `WlanQueryInterface` answer, copied out (the service's buffer is freed here). Err =
+/// the Win32 error code.
+fn query_wlan<T>(
+    wlan: HANDLE,
+    guid: &GUID,
+    opcode: WLAN_INTF_OPCODE,
+) -> std::result::Result<T, u32> {
     unsafe {
         let mut size = 0u32;
         let mut data: *mut core::ffi::c_void = std::ptr::null_mut();
-        let err = WlanQueryInterface(
-            wlan,
-            guid,
-            wlan_intf_opcode_current_connection,
-            None,
-            &mut size,
-            &mut data,
-            None,
-        );
+        let err = WlanQueryInterface(wlan, guid, opcode, None, &mut size, &mut data, None);
         if err != 0 || data.is_null() {
-            return None;
+            return Err(if err != 0 { err } else { 13 }); // 13 = ERROR_INVALID_DATA
         }
-        let attrs = &*(data as *const WLAN_CONNECTION_ATTRIBUTES);
-        let quality = (attrs.isState == wlan_interface_state_connected)
-            .then_some(attrs.wlanAssociationAttributes.wlanSignalQuality.min(100) as u8);
+        let value = (size as usize >= std::mem::size_of::<T>())
+            .then(|| std::ptr::read_unaligned(data as *const T));
         WlanFreeMemory(data);
-        quality
+        value.ok_or(13)
     }
+}
+
+/// RSSI (dBm) → the 0..=100 quality Windows reports: linear from −100 dBm (0) to −50 dBm (100),
+/// the mapping the WLAN service documents for `wlanSignalQuality`.
+fn rssi_quality(dbm: i32) -> u8 {
+    ((dbm + 100) * 2).clamp(0, 100) as u8
 }
 
 #[cfg(test)]
@@ -564,5 +620,14 @@ mod tests {
         // ...until clearly past it.
         assert_eq!(wifi_bars(44, 4), 3);
         assert_eq!(wifi_bars(56, 3), 4);
+    }
+
+    #[test]
+    fn rssi_maps_like_windows_quality() {
+        assert_eq!(rssi_quality(-100), 0);
+        assert_eq!(rssi_quality(-120), 0);
+        assert_eq!(rssi_quality(-75), 50);
+        assert_eq!(rssi_quality(-50), 100);
+        assert_eq!(rssi_quality(-30), 100);
     }
 }

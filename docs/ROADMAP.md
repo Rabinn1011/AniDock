@@ -261,6 +261,8 @@ Repo stays **private** until this milestone is done.
 - ✅ 8.13 v1.0.1 fixes (user, the day after release, from a fresh install): Dodge also slides away for a restored
   window reaching more than 12 px into the dock (a restored Discord sat ~40 px under it, message box covered);
   Win+Shift+D always sends it away in Dodge, until brought back; opening the app again while it runs opens Settings
+- ◐ 8.14 v1.0.2 fix (user, from a friend's desktop on Wi-Fi): the Wi-Fi icon showed "not connected" (red ×) while
+  online — Windows 11 24H2 refuses the Wi-Fi connection query without location access; now state + RSSI stand in
 - Budget check (2026-12-04, 8.6 audit, release 82756ec, user's config: Dodge + keep up, Default, Acrylic, manga,
   top bar with 6 widgets): idle **26.5 MB** after ~40 min incl. 30 min of real use (19.9–20.6 MB fresh) + **1.4 MB**
   watchdog, idle CPU 0.01–0.09%, GPU 0.03–0.05% ✅; hover sweeps (warm) dock 1.54–2.00%, left island 1.51–1.61%,
@@ -1477,3 +1479,12 @@ Repo stays **private** until this milestone is done.
   start while the dock runs (Start menu, search) opens Settings (`open_settings_and_quit`, started directly: the
   launch thread would die with the quitting copy); not on every start, since autostart runs the same exe. Live on
   the 1.0.1 build with the user's windows minimized (user OK): 42 px away, 8 px up, hotkey away and stays, again up.
+- 2026-12-10 — 8.14 (v1.0.2): a friend's desktop (Wi-Fi card) showed the network icon dim with the red × while
+  online. Cause: since Windows 11 24H2, `WlanQueryInterface(current_connection)` returns ERROR_ACCESS_DENIED unless
+  "Let desktop apps access your location" is on (Microsoft: "Wi-Fi access and location changes"), and we read any
+  failure as "not connected". Also `WlanRegisterNotification` with the MSM source fails the same way, so no Wi-Fi
+  events at all. Fix (`ui/status/quick.rs`): on a refused query, `wlan_intf_opcode_interface_state` (not connected
+  → none, the 3.7a guard) + `wlan_intf_opcode_rssi` → quality (−100..−50 dBm → 0..100); if those fail too, the link
+  is up and carries the internet → 4 bars. Registration falls back to ACM only. Tested here (location allowed):
+  both queries answer (state connected, −62 dBm); a debug build with `ANIDOCK_WLAN_DENIED=1` takes the fallback and
+  shows Wifi(4). Not yet verified with location really off, or on the friend's PC.
