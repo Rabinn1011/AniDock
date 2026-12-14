@@ -261,7 +261,7 @@ Repo stays **private** until this milestone is done.
 - ✅ 8.13 v1.0.1 fixes (user, the day after release, from a fresh install): Dodge also slides away for a restored
   window reaching more than 12 px into the dock (a restored Discord sat ~40 px under it, message box covered);
   Win+Shift+D always sends it away in Dodge, until brought back; opening the app again while it runs opens Settings
-- ◐ 8.14 v1.0.2 fix (user, from a friend's desktop on Wi-Fi): the Wi-Fi icon showed "not connected" (red ×) while
+- ✅ 8.14 v1.0.2 fix (user, from a friend's desktop on Wi-Fi): the Wi-Fi icon showed "not connected" (red ×) while
   online — Windows 11 24H2 refuses the Wi-Fi connection query without location access. User: AniDock should never
   ask for location → only the interface state + RSSI (no consent needed); bars refresh on connection changes only
 - Budget check (2026-12-04, 8.6 audit, release 82756ec, user's config: Dodge + keep up, Default, Acrylic, manga,
@@ -1493,3 +1493,8 @@ Repo stays **private** until this milestone is done.
   `current_connection` call. User picked "never ask for location": `current_connection` and the MSM source are
   gone; `wifi_signal` = interface state (not connected → none) + RSSI, ACM events only. Cost: the bars no longer
   follow signal drift between connection changes (also fewer wake-ups). Live: Wifi(4) from the RSSI here.
+- 2026-12-14 — 8.14 verified with location really off. Writing the ConsentStore registry values (NonPackaged or the
+  per-user master) does NOT engage the gate — `current_connection` still answered; only the Settings toggle does. With
+  the user switching Location services off: `current_connection` → ACCESS_DENIED, `netsh wlan show interfaces` refused
+  ("needs location permission"), interface_state + RSSI still answer (−60 dBm); debug dock on the user's config →
+  `Wifi(4)`. AniDock never appears in the location usage list. ✅
