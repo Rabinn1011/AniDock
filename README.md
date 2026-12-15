@@ -27,7 +27,7 @@ you rest the mouse on the bottom edge, and slides away again when you leave it.
 
 ![Dodge mode: launching an app from the dock, maximizing it, the dock sliding away, brought back from the bottom edge, and back for good when the window is restored](docs/screenshots/dodge.gif)
 
-**Status:** v1.0, used daily on Windows 11. [Download it](#install) from the Releases page.
+**Status:** v1.1, used daily on Windows 11. [Download it](#install) from the Releases page.
 
 ## What it does
 
