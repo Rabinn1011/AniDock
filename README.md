@@ -40,6 +40,8 @@ you rest the mouse on the bottom edge, and slides away again when you leave it.
   levels, from none to manga.
 - **Sections** you arrange yourself, holding apps and **widgets**: CPU, RAM, network, disk,
   media, volume, mic, brightness, Bluetooth, keep-awake.
+- **Volume mixer**: click the volume widget for each app's volume and mute, and to switch
+  between speakers and headphones.
 - **Top bar** (optional): the app in front with an app switcher, a clock, and one-line widgets.
 - **Three dock modes**: *Reserve* (windows stop above the dock), *Dodge* (the dock slides away
   from a window that covers it) and *Auto-hide*.
@@ -63,6 +65,7 @@ Click any picture for the full size.
 - **Shift + left-click** an app: open another window of it.
 - **Right-click** anywhere on the dock: widgets, sections, appearance, theme, dock mode and more.
 - **Drag** a pin or widget **up off the dock** to remove it.
+- **Left-click the volume widget**: a volume for each app, and your output device.
 - **Scroll** over the volume or brightness widget to change it.
 - **Left-click the app name** in the top bar: the app switcher.
 - Dock hidden? **Rest the mouse on the bottom edge**, or press **Win + Shift + D** (it hides
