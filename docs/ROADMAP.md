@@ -264,6 +264,8 @@ Repo stays **private** until this milestone is done.
 - ✅ 8.14 v1.0.2 fix (user, from a friend's desktop on Wi-Fi): the Wi-Fi icon showed "not connected" (red ×) while
   online — Windows 11 24H2 refuses the Wi-Fi connection query without location access. User: AniDock should never
   ask for location → only the interface state + RSSI (no consent needed); bars refresh on connection changes only
+  + (2026-12-15, user's cold boot) the network icon showed "wired" with Wi-Fi not connected: Radmin VPN's
+  virtual adapter carries a fallback route → only real network hardware counts now
 - Budget check (2026-12-04, 8.6 audit, release 82756ec, user's config: Dodge + keep up, Default, Acrylic, manga,
   top bar with 6 widgets): idle **26.5 MB** after ~40 min incl. 30 min of real use (19.9–20.6 MB fresh) + **1.4 MB**
   watchdog, idle CPU 0.01–0.09%, GPU 0.03–0.05% ✅; hover sweeps (warm) dock 1.54–2.00%, left island 1.51–1.61%,
@@ -1501,3 +1503,10 @@ Repo stays **private** until this milestone is done.
   the user switching Location services off: `current_connection` → ACCESS_DENIED, `netsh wlan show interfaces` refused
   ("needs location permission"), interface_state + RSSI still answer (−60 dBm); debug dock on the user's config →
   `Wifi(4)`. AniDock never appears in the location usage list. ✅
+- 2026-12-15 — 8.14 follow-up: after a cold boot with Wi-Fi not yet connected, the network icon showed the wired
+  (monitor) glyph. Cause: Radmin VPN adds a default route (metric 9256) through its virtual adapter, which is
+  always "up"; `GetBestInterface(8.8.8.8)` fell back to it and anything not Wi-Fi read as wired (also fed the
+  net speed widget). Fix (`shell/network.rs`): only interfaces with the HardwareInterface flag count; a route
+  through a virtual one (VPN, Docker/WSL switches, tunnels) → the real link that's up (Ethernet before Wi-Fi),
+  none → not connected. Live: Wi-Fi connected still `Wifi(4)`; Radmin VPN reads as not hardware. The
+  disconnected case is covered by tests (cutting the network here would cut the session) — user to confirm.
