@@ -4,7 +4,7 @@
 //! closed panel costs nothing — no callbacks, no handles kept.
 //!
 //! **Apps** are Windows' audio sessions (what Windows' own Volume mixer lists): each app that
-//! has opened sound on the default output device, playing now or paused. One app can have
+//! has opened sound on any output device, playing now or paused. One app can have
 //! several sessions (a browser's tabs, a game's music and voice); like the mixer, we show it
 //! once, keyed by its program file, and a change goes to all of its sessions. Windows' own
 //! "System sounds" session is left out (user, 2026-12-14).
@@ -94,16 +94,21 @@ pub fn read() -> Snapshot {
     let list = output_devices(&devices);
     let default = unsafe { devices.GetDefaultAudioEndpoint(eRender, eConsole) }.ok();
     let default_id = default.as_ref().and_then(device_id);
-    let apps = default.as_ref().map(apps_on).unwrap_or_default();
+    let default = list.iter().position(|(d, _)| Some(&d.id) == default_id.as_ref());
+    let mut apps: Vec<App> = Vec::new();
+    for (i, (_, device)) in list.iter().enumerate() {
+        add_apps_on(device, default == Some(i), &mut apps);
+    }
+    sort(&mut apps);
     Snapshot {
-        default: list.iter().position(|d| Some(&d.id) == default_id.as_ref()),
-        devices: list,
+        default,
+        devices: list.into_iter().map(|(d, _)| d).collect(),
         apps,
     }
 }
 
 /// The output devices that are plugged in and enabled, in Windows' order.
-fn output_devices(devices: &IMMDeviceEnumerator) -> Vec<Device> {
+fn output_devices(devices: &IMMDeviceEnumerator) -> Vec<(Device, IMMDevice)> {
     let mut out = Vec::new();
     unsafe {
         let Ok(all) = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else {
@@ -115,7 +120,7 @@ fn output_devices(devices: &IMMDeviceEnumerator) -> Vec<Device> {
                 continue;
             };
             let name = device_name(&device).unwrap_or_else(|| "Output device".into());
-            out.push(Device { id, name });
+            out.push((Device { id, name }, device));
         }
     }
     out
@@ -145,15 +150,19 @@ fn device_name(device: &IMMDevice) -> Option<String> {
     }
 }
 
-/// The apps with sound on `device`, grouped by program, playing ones first, then by name.
-fn apps_on(device: &IMMDevice) -> Vec<App> {
-    let mut apps: Vec<App> = Vec::new();
+/// Add the apps with sound on `device` to `apps`, grouped by program. Every output device is
+/// read, not just the default one (found by the user, 2026-12-15): an app's session lives on the
+/// device it opened sound on — Firefox paused on the speakers had none on the headphones just
+/// picked, so the list came up empty, while Windows' mixer lists it. A change goes to all its
+/// sessions, so its volume holds whichever device it plays on; the level shown is the one on
+/// the default device when it has a session there.
+fn add_apps_on(device: &IMMDevice, is_default: bool, apps: &mut Vec<App>) {
     unsafe {
         let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
-            return apps;
+            return;
         };
         let Ok(sessions) = manager.GetSessionEnumerator() else {
-            return apps;
+            return;
         };
         for i in 0..sessions.GetCount().unwrap_or(0) {
             let Ok(session) = sessions.GetSession(i) else {
@@ -185,6 +194,9 @@ fn apps_on(device: &IMMDevice) -> Vec<App> {
                 Some(app) => {
                     app.muted &= muted;
                     app.playing |= playing;
+                    if is_default {
+                        app.level = level;
+                    }
                     app.volumes.push(volume);
                 }
                 None => apps.push(App {
@@ -199,8 +211,6 @@ fn apps_on(device: &IMMDevice) -> Vec<App> {
             }
         }
     }
-    sort(&mut apps);
-    apps
 }
 
 /// Playing first, then by name — so a row only moves when its app starts or stops.

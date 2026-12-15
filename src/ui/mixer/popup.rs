@@ -45,13 +45,11 @@ impl Popup {
                 open: false,
                 surface: None,
                 fonts,
-                tone: None,
                 snap: audio::Snapshot::default(),
                 master: None,
                 pixels: HashMap::new(),
                 icons: HashMap::new(),
                 list_open: false,
-                caption_w: 0.0,
                 layout: Layout::default(),
                 drag: None,
                 hot: None,
@@ -99,7 +97,6 @@ impl Popup {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }
         self.surface = None;
-        self.tone = None;
         self.icons.clear();
         self.pixels.clear();
         self.snap = audio::Snapshot::default();
@@ -156,10 +153,6 @@ impl Popup {
     /// and draw.
     fn relayout(&mut self) -> Result<()> {
         let k = self.scale;
-        let name = wide(&self.device_name());
-        let text_w = paint::text_width(&self.fonts, &name, &self.fonts.caption).unwrap_or(150.0);
-        // Icon, gap, name, gap, chevron, each side's inset.
-        self.caption_w = INSET + 16.0 + 8.0 + text_w + 8.0 + 12.0 + INSET;
 
         let (mon_left, mon_top, mon_right, mon_bottom) =
             monitor_rect(self.request.x, self.request.edge);
@@ -170,28 +163,26 @@ impl Popup {
         } else {
             (self.request.edge - gap) - (mon_top + margin)
         };
-        let room = room_px as f32 / k - SHADOW;
+        let room = room_px as f32 / k;
         let devices = self.snap.devices.len();
         let mut n = self.snap.apps.len();
-        let mut l = layout(self.caption_w, devices, self.list_open, n);
+        let mut l = layout(devices, self.list_open, n);
         while l.h > room && n > 1 {
             n -= 1;
-            l = layout(self.caption_w, devices, self.list_open, n);
+            l = layout(devices, self.list_open, n);
         }
         self.layout = l;
 
         let (w, h) = (
-            ((W + SHADOW) * k).ceil() as i32,
-            ((self.layout.h + SHADOW) * k).ceil() as i32,
+            (W * k).ceil() as i32,
+            (self.layout.h * k).ceil() as i32,
         );
-        let panel_w = (W * k) as i32;
-        let left = (self.request.x - panel_w / 2)
+        let left = (self.request.x - w / 2)
             .clamp(mon_left + margin, (mon_right - margin - w).max(mon_left));
-        let panel_h = (self.layout.h * k).round() as i32;
         let top = if self.request.below {
             self.request.edge + gap
         } else {
-            (self.request.edge - gap - panel_h).max(mon_top + margin)
+            (self.request.edge - gap - h).max(mon_top + margin)
         };
         self.at = (left, top);
         if self
@@ -200,7 +191,6 @@ impl Popup {
             .is_none_or(|s| s.width != w || s.height != h)
         {
             self.surface = Some(Surface::new(w, h, self.request.dpi)?);
-            self.tone = None;
             self.icons.clear();
         }
         self.paint()
@@ -422,15 +412,15 @@ fn make_fonts() -> Result<Fonts> {
         };
         Ok(Fonts {
             dwrite: dwrite.clone(),
-            caption: font(ui, 13.0, DWRITE_FONT_WEIGHT_BOLD, false)?,
-            label: font(ui, 12.0, DWRITE_FONT_WEIGHT_BOLD, false)?,
-            name: font(ui, 13.0, DWRITE_FONT_WEIGHT_BOLD, false)?,
+            caption: font(ui, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?,
+            label: font(ui, 12.0, DWRITE_FONT_WEIGHT_NORMAL, false)?,
+            name: font(ui, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?,
             small: font(ui, 11.0, DWRITE_FONT_WEIGHT_NORMAL, false)?,
-            number: right(font(ui, 13.0, DWRITE_FONT_WEIGHT_EXTRA_BOLD, true)?)?,
-            big_number: right(font(ui, 20.0, DWRITE_FONT_WEIGHT_EXTRA_BOLD, true)?)?,
+            number: right(font(ui, 12.0, DWRITE_FONT_WEIGHT_NORMAL, false)?)?,
+            big_number: right(font(ui, 15.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?)?,
             icon: centred(font(icons, 16.0, DWRITE_FONT_WEIGHT_NORMAL, false)?)?,
-            big_icon: centred(font(icons, 20.0, DWRITE_FONT_WEIGHT_NORMAL, false)?)?,
-            note: centred(font(ui, 11.0, DWRITE_FONT_WEIGHT_EXTRA_BOLD, false)?)?,
+            big_icon: centred(font(icons, 18.0, DWRITE_FONT_WEIGHT_NORMAL, false)?)?,
+            letter: centred(font(ui, 14.0, DWRITE_FONT_WEIGHT_BOLD, false)?)?,
         })
     }
 }

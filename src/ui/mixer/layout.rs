@@ -1,41 +1,41 @@
 //! Where everything in the panel goes (logical px, the panel's top-left = 0,0), and what's
 //! under the mouse. Plain arithmetic, so it's tested (tests.rs).
+//!
+//! Look "A · Mixer list" with B's striped sliders (user, 2026-12-15, after trying B: B's boxed
+//! rows were too heavy, and the panel too wide at 340 px).
 
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-/// The panel's width; its edge to its contents; between boxes.
-pub const W: f32 = 340.0;
+/// The panel's width; its edge to its contents.
+pub const W: f32 = 288.0;
 pub const PAD: f32 = 12.0;
-pub const GAP: f32 = 8.0;
-/// The panel's ink edge, and the boxes'.
-pub const EDGE: f32 = 3.0;
-pub const BOX_EDGE: f32 = 2.5;
-/// The hard shadow down-right of the panel (the window is this much bigger).
-pub const SHADOW: f32 = 6.0;
-/// The narration box (device), and a row of the device list under it.
-pub const CAPTION_H: f32 = 30.0;
+/// The device row, and a row of the device list under it.
+pub const CAPTION_H: f32 = 34.0;
 pub const DEVICE_ROW: f32 = 30.0;
-/// The master box and its mute button.
-pub const MASTER_H: f32 = 64.0;
-pub const MASTER_BUTTON: f32 = 40.0;
-/// An app's row, its icon and its mute button.
-pub const ROW_H: f32 = 54.0;
-pub const ICON: f32 = 30.0;
-pub const BUTTON: f32 = 34.0;
-/// Box edge to its contents.
+/// The master row, and an app's row.
+pub const MASTER_H: f32 = 44.0;
+pub const ROW_H: f32 = 40.0;
+/// Between app rows.
+pub const ROW_GAP: f32 = 8.0;
+/// App icons and the (round-cornered, borderless) mute buttons.
+pub const ICON: f32 = 32.0;
+pub const BUTTON: f32 = 32.0;
+/// Icon or button to the text and slider beside it.
 pub const INSET: f32 = 10.0;
-/// A slider's track: height, and room for the percentage beside the master's.
-pub const TRACK_H: f32 = 12.0;
-pub const MASTER_NUMBER_W: f32 = 52.0;
-/// The line shown when no app has sound.
-pub const EMPTY_H: f32 = 30.0;
+/// A slider's track height (room for the stripes).
+pub const TRACK_H: f32 = 8.0;
+/// The master's percentage column.
+pub const MASTER_NUMBER_W: f32 = 42.0;
+/// The "APPS" heading, and the line shown when no app has sound.
+pub const HEADING_H: f32 = 14.0;
+pub const EMPTY_H: f32 = 28.0;
 /// A slider takes presses this far around its track.
 const GRAB: f32 = 9.0;
 
 /// What's at a point.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Hit {
-    /// The narration box (opens the device list).
+    /// The device row (opens the device list).
     Caption,
     Device(usize),
     MasterMute,
@@ -44,7 +44,7 @@ pub enum Hit {
     AppSlider(usize),
     /// Anywhere else on app row `i` (the wheel turns its volume).
     AppRow(usize),
-    /// Anywhere else on the master box.
+    /// Anywhere else on the master row.
     Master,
 }
 
@@ -53,7 +53,7 @@ pub enum Hit {
 pub struct Row {
     pub rect: D2D_RECT_F,
     pub icon: D2D_RECT_F,
-    /// The name line (name, "playing", the percentage at its right end).
+    /// The name line (name, a dot while playing, "paused", the percentage at its right end).
     pub text: D2D_RECT_F,
     pub track: D2D_RECT_F,
     pub mute: D2D_RECT_F,
@@ -64,14 +64,16 @@ pub struct Layout {
     pub w: f32,
     pub h: f32,
     pub caption: D2D_RECT_F,
-    /// The dropped-down list's box, and its rows (empty when closed).
-    pub list: Option<D2D_RECT_F>,
+    /// The dropped-down list's rows (empty when closed).
     pub devices: Vec<D2D_RECT_F>,
     pub master: D2D_RECT_F,
     pub master_mute: D2D_RECT_F,
     pub master_label: D2D_RECT_F,
     pub master_track: D2D_RECT_F,
     pub master_number: D2D_RECT_F,
+    /// The thin line under the master row, and the "APPS" heading.
+    pub divider: f32,
+    pub heading: D2D_RECT_F,
     pub rows: Vec<Row>,
     /// "No apps are playing sound", when there are none.
     pub empty: Option<D2D_RECT_F>,
@@ -94,89 +96,72 @@ fn grown(r: &D2D_RECT_F, dx: f32, dy: f32) -> D2D_RECT_F {
     rect(r.left - dx, r.top - dy, r.right + dx, r.bottom + dy)
 }
 
-/// Lay the panel out: the caption box `caption_w` wide (fits the device's name), `devices`
-/// listed under it if `list_open`, then the master box and `apps` rows.
-pub fn layout(caption_w: f32, devices: usize, list_open: bool, apps: usize) -> Layout {
+/// A square of `size` at the left (or right) end of `row`, centred on it vertically.
+fn square_at(row: &D2D_RECT_F, size: f32, right_end: bool) -> D2D_RECT_F {
+    let mid = (row.top + row.bottom) / 2.0;
+    let left = if right_end {
+        row.right - size
+    } else {
+        row.left
+    };
+    rect(left, mid - size / 2.0, left + size, mid + size / 2.0)
+}
+
+/// Lay the panel out: the device row, `devices` listed under it if `list_open`, the master
+/// row, a line, "APPS", then `apps` rows.
+pub fn layout(devices: usize, list_open: bool, apps: usize) -> Layout {
     let (left, right) = (PAD, W - PAD);
     let mut y = PAD;
-    let caption = rect(left, y, (left + caption_w).min(right), y + CAPTION_H);
-    y = caption.bottom + GAP;
-    let mut list = None;
-    let mut rows_of_list = Vec::new();
-    if list_open && devices > 0 {
-        let bx = rect(
-            left,
-            y - GAP / 2.0,
-            right,
-            y - GAP / 2.0 + devices as f32 * DEVICE_ROW + 2.0 * BOX_EDGE,
-        );
+    let caption = rect(left, y, right, y + CAPTION_H);
+    y = caption.bottom + 8.0;
+    let mut list = Vec::new();
+    if list_open {
         for i in 0..devices {
-            let top = bx.top + BOX_EDGE + i as f32 * DEVICE_ROW;
-            rows_of_list.push(rect(
-                bx.left + BOX_EDGE,
-                top,
-                bx.right - BOX_EDGE,
-                top + DEVICE_ROW,
-            ));
+            let top = y - 4.0 + i as f32 * DEVICE_ROW;
+            list.push(rect(left, top, right, top + DEVICE_ROW));
         }
-        y = bx.bottom + GAP;
-        list = Some(bx);
+        if devices > 0 {
+            y += devices as f32 * DEVICE_ROW + 4.0;
+        }
     }
 
     let master = rect(left, y, right, y + MASTER_H);
-    let mid = (master.top + master.bottom) / 2.0;
-    let master_mute = rect(
-        master.left + INSET,
-        mid - MASTER_BUTTON / 2.0,
-        master.left + INSET + MASTER_BUTTON,
-        mid + MASTER_BUTTON / 2.0,
-    );
-    let master_number = rect(
-        master.right - INSET - MASTER_NUMBER_W,
-        master.top,
-        master.right - INSET,
-        master.bottom,
-    );
-    let track_left = master_mute.right + INSET;
-    let track_right = master_number.left - 6.0;
-    let master_label = rect(track_left, master.top + 10.0, track_right, master.top + 28.0);
+    let master_mute = square_at(&master, BUTTON, false);
+    let master_number = rect(right - MASTER_NUMBER_W, master.top, right, master.bottom);
+    let (inner_left, inner_right) = (master_mute.right + INSET, master_number.left - 8.0);
+    let master_label = rect(inner_left, master.top + 3.0, inner_right, master.top + 21.0);
     let master_track = rect(
-        track_left,
-        master.top + 36.0,
-        track_right,
-        master.top + 36.0 + TRACK_H,
+        inner_left,
+        master.top + 27.0,
+        inner_right,
+        master.top + 27.0 + TRACK_H,
     );
-    y = master.bottom;
+    y = master.bottom + 10.0;
+    let divider = y;
+    y += 10.0;
+    let heading = rect(left, y, right, y + HEADING_H);
+    y = heading.bottom + 6.0;
 
     let mut rows = Vec::with_capacity(apps);
-    for _ in 0..apps {
-        y += GAP;
+    for i in 0..apps {
+        if i > 0 {
+            y += ROW_GAP;
+        }
         let r = rect(left, y, right, y + ROW_H);
-        let mid = (r.top + r.bottom) / 2.0;
-        let icon = rect(
-            r.left + INSET,
-            mid - ICON / 2.0,
-            r.left + INSET + ICON,
-            mid + ICON / 2.0,
-        );
-        let mute = rect(
-            r.right - INSET - BUTTON,
-            mid - BUTTON / 2.0,
-            r.right - INSET,
-            mid + BUTTON / 2.0,
-        );
-        let inner = (icon.right + INSET, mute.left - INSET);
+        let icon = square_at(&r, ICON, false);
+        let mute = square_at(&r, BUTTON, true);
+        let (inner_left, inner_right) = (icon.right + INSET, mute.left - 8.0);
         rows.push(Row {
             rect: r,
             icon,
-            text: rect(inner.0, r.top + 7.0, inner.1, r.top + 25.0),
-            track: rect(inner.0, r.top + 31.0, inner.1, r.top + 31.0 + TRACK_H),
+            text: rect(inner_left, r.top + 1.0, inner_right, r.top + 20.0),
+            track: rect(inner_left, r.top + 26.0, inner_right, r.top + 26.0 + TRACK_H),
             mute,
         });
         y = r.bottom;
     }
     let empty = (apps == 0).then(|| {
-        let r = rect(left, y + GAP, right, y + GAP + EMPTY_H);
+        let r = rect(left, y, right, y + EMPTY_H);
         y = r.bottom;
         r
     });
@@ -184,13 +169,14 @@ pub fn layout(caption_w: f32, devices: usize, list_open: bool, apps: usize) -> L
         w: W,
         h: y + PAD,
         caption,
-        list,
-        devices: rows_of_list,
+        devices: list,
         master,
         master_mute,
         master_label,
         master_track,
         master_number,
+        divider,
+        heading,
         rows,
         empty,
     }

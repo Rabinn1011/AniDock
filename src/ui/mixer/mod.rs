@@ -1,20 +1,21 @@
-//! The volume mixer (A.1; the user picked "B · Manga panels" from a canvas of three): click the
-//! volume widget, in the dock or the top bar, and a panel opens next to it — the output device
-//! in a narration box, the master volume, then one inked panel per app with sound, each with
-//! its own slider and mute button, on screentone.
+//! The volume mixer (A.1): click the volume widget, in the dock or the top bar, and a panel
+//! opens next to it — the output device (click: pick another), the master volume, then one row
+//! per app with sound, each with its own slider and mute button.
+//!
+//! The look: "A · Mixer list" from a canvas of three, with B's speed-line stripes in the sliders
+//! (user, 2026-12-15 — they first picked B, then found its inked boxes too heavy and the panel
+//! too wide).
 //!
 //! ```text
-//!   ┌──────────────────────────────────┐
-//!   │ [▯ Speakers (Realtek Audio) ˅]   │  click: the devices drop down, click one to switch
-//!   │ ┌──────────────────────────────┐ │
-//!   │ │ (🔊) VOLUME            45%   │ │  the default device's volume and mute
-//!   │ │      [////////|          ]   │ │
-//!   │ └──────────────────────────────┘ │
-//!  ♪│ ┌──────────────────────────────┐ │
-//!   │ │ [F] Firefox  playing     80% │ │  playing apps first (♪), then paused ones
-//!   │ │     [/////////////|    ] (🔊)│ │
-//!   │ └──────────────────────────────┘ │
-//!   └──────────────────────────────────┘
+//!   ┌──────────────────────────────┐
+//!   │ [▯ Speakers (Realtek…)    ˅] │  click: the devices drop down, click one to switch
+//!   │ (🔊) Volume             45%  │  the default device's volume and mute
+//!   │      [////////o         ]    │
+//!   │ ──────────────────────────── │
+//!   │ APPS                         │
+//!   │ [F] Firefox •          80% (🔊)│  playing apps first (green dot), then paused ones
+//!   │     [/////////////o   ]      │
+//!   └──────────────────────────────┘
 //! ```
 //!
 //! Sliders: press and drag, or the scroll wheel over a row (2 % a notch). Esc, a click
@@ -65,22 +66,22 @@ pub struct Request {
 }
 
 // Colours: the panel is dark in every theme (like the switcher and the previews), so its text
-// stays readable over any wallpaper; the accent and the "muted" red come from the theme.
+// stays readable over any wallpaper; the accent, the "playing" dot and the "muted" red come from
+// the theme.
 const PANEL: u32 = 0x14121F;
-const ROW: u32 = 0x1C1929;
-const ROW_MUTED: u32 = 0x16141F;
-const BUTTON: u32 = 0x1C1929;
-const BUTTON_HOT: u32 = 0x2A2443;
-const TRACK: u32 = 0x0A0912;
+/// The device row, and what's under the mouse.
+const SURFACE: u32 = 0x1C1929;
+const SURFACE_HOT: u32 = 0x221E33;
+const BUTTON_HOT: u32 = 0x2A2640;
+const TRACK: u32 = 0x2A2640;
+const LINE: u32 = 0x2A2640;
+/// The panel's ink edge (the theme's manga outline).
 const INK: u32 = 0x05040A;
 const TEXT: u32 = 0xF4F1FF;
+const SOFT: u32 = 0xC9C3E0;
 const DIM: u32 = 0xA9A3C4;
-/// The narration box: dark text on paper.
-const PAPER: u32 = 0xF4F1FF;
-const PAPER_HOT: u32 = 0xFFFFFF;
-const PAPER_TEXT: u32 = 0x120F1C;
 /// A muted app's row is drawn at this strength.
-const FADED: f32 = 0.5;
+const FADED: f32 = 0.55;
 
 /// Re-read the apps this often while open.
 const REFRESH: Duration = Duration::from_secs(1);
@@ -167,8 +168,6 @@ struct Popup {
     open: bool,
     surface: Option<Surface>,
     fonts: Fonts,
-    /// The screentone dots, as a brush (made with the surface).
-    tone: Option<ID2D1BitmapBrush>,
     snap: audio::Snapshot,
     /// The master volume (0..1, muted); `None` = no output device.
     master: Option<(f32, bool)>,
@@ -177,8 +176,6 @@ struct Popup {
     icons: HashMap<String, ID2D1Bitmap>,
     /// The device list is dropped down.
     list_open: bool,
-    /// The caption box's width (measured: it fits the device's name).
-    caption_w: f32,
     layout: Layout,
     /// The slider being dragged, and what's under the mouse (drawn lighter).
     drag: Option<Hit>,
@@ -200,5 +197,6 @@ struct Fonts {
     big_number: IDWriteTextFormat,
     icon: IDWriteTextFormat,
     big_icon: IDWriteTextFormat,
-    note: IDWriteTextFormat,
+    /// An app's first letter, on its tile when it has no icon.
+    letter: IDWriteTextFormat,
 }
