@@ -1,6 +1,7 @@
 //! Volume (5.7): a speaker in a ring that fills with the volume, and "45%" beside it (level.rs).
-//! Scroll on it = volume up / down 2 % a notch, click = mute / unmute, hover = "Volume 45% ·
-//! scroll to change". Muted: a crossed-out speaker, and the number and ring go dim.
+//! Scroll on it = volume up / down 2 % a notch, click = the volume mixer (A.1: per-app volume,
+//! the output device, mute — ui/mixer), hover = "Volume 45% · click for apps, scroll to change".
+//! Muted: a crossed-out speaker, and the number and ring go dim.
 //!
 //! The same volume as the status island's speaker (ui/status/quick.rs owns the device and
 //! does the changing); Windows tells us when it changes — from here, the island, the keyboard
@@ -11,9 +12,12 @@ use std::time::Duration;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use super::level::WIDTH;
-use super::{Canvas, SCROLL_HINT, Widget};
+use super::{Canvas, Widget};
 use crate::apps::winops::Action;
 use crate::ui::status::quick;
+
+/// The hover label's hint: what a click and the wheel do.
+const HINT: &str = " · click for apps, scroll to change";
 
 /// Speaker icons from Windows' icon font: muted, and by level (0, low, mid, high).
 const MUTED: &str = "\u{E74F}";
@@ -61,11 +65,9 @@ impl Widget for Volume {
         canvas.level(icon(percent, muted), shown, muted, rect);
     }
 
-    /// Mutes itself (a call into Windows that returns at once) rather than returning an
-    /// `Action`; Windows then reports the change and the widget redraws.
+    /// Opens the mixer (A.1, user: mute moved into it); the caller places it by the widget.
     fn click(&self, _x: f32) -> Option<Action> {
-        quick::toggle_mute();
-        None
+        Some(Action::Mixer)
     }
 
     /// The speaker and the number, dim while muted (no level ring in the bar).
@@ -92,7 +94,7 @@ impl Widget for Volume {
     fn hover(&self) -> Option<String> {
         let volume = self.shown.map(|(p, muted)| (p as f32 / 100.0, muted));
         let hint = if self.shown.is_some() {
-            SCROLL_HINT
+            HINT
         } else {
             ""
         };
@@ -118,11 +120,11 @@ mod tests {
         let v = |shown| Volume { shown }.hover();
         assert_eq!(
             v(Some((45, false))).as_deref(),
-            Some("Volume 45% · scroll to change")
+            Some("Volume 45% · click for apps, scroll to change")
         );
         assert_eq!(
             v(Some((45, true))).as_deref(),
-            Some("Muted (45%) · scroll to change")
+            Some("Muted (45%) · click for apps, scroll to change")
         );
         assert_eq!(v(None).as_deref(), Some("No audio device"));
     }

@@ -285,8 +285,12 @@ Repo stays **private** until this milestone is done.
   target/ was 6.4 GB → cleaned and rebuilt
 
 ## After v1.0 — nice to have
-- ☐ A.1 Per-app volume popup (user, 5.7): a panel above the speaker — master slider, then one row per app
-  playing sound (icon + slider + mute); exists only while open
+- ✅ A.1 Per-app volume popup (user, 5.7): a panel above the speaker — master slider, then one row per app
+  playing sound (icon + slider + mute); exists only while open. User (2026-12-14): a click on the volume
+  widget (dock or top bar) opens it, mute moves into the panel, scroll still changes the volume; the status
+  speaker keeps opening Quick Settings; rows like Windows' mixer (every app with a sound session, playing
+  first); an output device picker on top; look "B · Manga panels" from a canvas of three — then, after
+  trying it, A's list look with B's striped sliders, 288 px wide (user, 2026-12-15)
 - ☐ A.2 Todo / quick notes popup panel (user, 2026-11-28; was 5.8)
 - ☐ A.3 Pomodoro timer (user, 2026-11-28; was 5.9)
 - ☐ A.4 Weather (Open-Meteo, location from config) (user, 2026-11-28; was 5.10)
@@ -1507,3 +1511,18 @@ Repo stays **private** until this milestone is done.
   through a virtual one (VPN, Docker/WSL switches, tunnels) → the real link that's up (Ethernet before Wi-Fi),
   none → not connected. Live: Wi-Fi connected still `Wifi(4)`; Radmin VPN reads as not hardware. The
   disconnected case is covered by tests (cutting the network here would cut the session) — user to confirm.
+- 2026-12-15 — A.1 volume mixer (`ui/mixer/`, built like the app switcher: a CPU-drawn layered window that takes
+  the focus while open). A click on a Volume widget (dock or top bar) returns `Action::Mixer`; `app::open_mixer`
+  places it where the widget's hover label goes (above in the dock, below in the top bar), clicked again =
+  close. Contents: the default output device (click → list of active outputs → switch via `IPolicyConfig`,
+  undocumented but what Windows' Settings and EarTrumpet use, all three roles), the master row (slider, mute),
+  then one row per app with a sound session (playing first, green dot; paused ones say so), slider + mute;
+  drag a slider, or the wheel over a row (2 %). Sessions grouped by program file; read from EVERY active
+  output (user found: Firefox paused on the speakers had no row with the headphones picked — a session lives
+  on the device it opened sound on); a change goes to all of an app's sessions. System sounds left out.
+  Look: tried B (inked boxes on screentone, 340 px) → user: too heavy and wide → A's list + B's speed-line
+  sliders, 288 px. Volume widget hover now "· click for apps, scroll to change"; Tips + README updated.
+  Cost (release, user's config): never opened 0.05% CPU / 20.3 MB (unchanged: no timer, no audio handles
+  while closed); open and untouched ~0.1% (one app re-read a second, redraw only on change), 29 MB; ten
+  open/close rounds: 25–26 MB after each close, no growth, settled 25.1 MB (+4.5 MB once: the audio-session
+  and icon code), handles 747 → 771, threads back to 27. 254 + 19 tests.

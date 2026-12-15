@@ -285,6 +285,22 @@ pub(super) fn set_pointer_or(x: Option<f32>, other: Option<&str>) {
 }
 
 /// The hover preview asks what's at an icon (see ui/preview). `None` = busy right now.
+/// Open the volume mixer (A.1) by the widget `key` — a dock tile's id, or a top bar widget's
+/// `WIDGET_KEY` + index — where its hover label would go: above it in the dock, below it in the
+/// top bar. Clicked again while open: close it.
+pub(super) fn open_mixer(key: &str) {
+    let Some(Some(f)) = preview_facts(key) else {
+        return;
+    };
+    preview::hide();
+    crate::ui::mixer::toggle(crate::ui::mixer::Request {
+        x: f.x,
+        edge: f.bottom,
+        below: f.below,
+        dpi: f.dpi,
+    });
+}
+
 pub(super) fn preview_facts(app_id: &str) -> Option<Option<preview::Facts>> {
     let facts = if app_id == BATTERY_KEY {
         // The battery's label: read now, so the time left is fresh.

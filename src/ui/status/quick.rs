@@ -346,6 +346,21 @@ pub fn step_volume(notches: i32) {
     });
 }
 
+/// Set the volume to `level` (0..1), unmuting — the mixer's master slider (A.1).
+pub fn set_volume(level: f32) {
+    ENDPOINT.with(|e| {
+        let Some(endpoint) = e.borrow().clone() else {
+            return;
+        };
+        unsafe {
+            let _ = endpoint.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null());
+            if read_volume(&endpoint).is_some_and(|(_, muted)| muted) {
+                let _ = endpoint.SetMute(false, std::ptr::null());
+            }
+        }
+    });
+}
+
 /// `level` moved by `notches` steps, rounded to a whole percent (so 37 % + one notch = 39 %,
 /// like the volume keys) and staying in 0..1.
 pub(super) fn stepped(level: f32, notches: i32) -> f32 {
