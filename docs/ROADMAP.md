@@ -283,8 +283,11 @@ Repo stays **private** until this milestone is done.
   target/ was 6.4 GB → cleaned and rebuilt
 
 ## After v1.0 — nice to have
-- ☐ A.1 Per-app volume popup (user, 5.7): a panel above the speaker — master slider, then one row per app
-  playing sound (icon + slider + mute); exists only while open
+- ◐ A.1 Per-app volume popup (user, 5.7): a panel above the speaker — master slider, then one row per app
+  playing sound (icon + slider + mute); exists only while open. User (2026-12-14): a click on the volume
+  widget (dock or top bar) opens it, mute moves into the panel, scroll still changes the volume; the status
+  speaker keeps opening Quick Settings; rows like Windows' mixer (every app with a sound session, playing
+  first); an output device picker on top; look "B · Manga panels" from a canvas of three
 - ☐ A.2 Todo / quick notes popup panel (user, 2026-11-28; was 5.8)
 - ☐ A.3 Pomodoro timer (user, 2026-11-28; was 5.9)
 - ☐ A.4 Weather (Open-Meteo, location from config) (user, 2026-11-28; was 5.10)

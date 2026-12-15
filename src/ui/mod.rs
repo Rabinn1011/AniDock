@@ -12,4 +12,5 @@ pub mod menu;
 pub mod namebox;
 pub mod preview;
 pub mod status;
+pub mod mixer;
 pub mod switcher;

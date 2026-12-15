@@ -36,6 +36,9 @@ pub enum Action {
     Activate(HWND),
     Minimize(HWND),
     Launch { target: String, args: String },
+    /// Open the volume mixer (A.1) next to the widget clicked — the caller knows where that is,
+    /// so it opens it itself (app::open_mixer); `perform` does nothing with it.
+    Mixer,
 }
 
 pub fn perform(action: Action) {
@@ -43,6 +46,7 @@ pub fn perform(action: Action) {
         Action::Activate(hwnd) => activate(hwnd),
         Action::Minimize(hwnd) => minimize(hwnd),
         Action::Launch { target, args } => launch(&target, &args),
+        Action::Mixer => {}
     }
 }
 

@@ -69,6 +69,11 @@ impl Dock {
     }
 
     /// Is the tile at `index` a widget?
+    /// The id of the tile at `index` (an app's, or a widget's key).
+    pub fn tile_id(&self, index: usize) -> Option<String> {
+        self.tiles.get(index).map(|t| t.app_id.clone())
+    }
+
     pub fn is_widget(&self, index: usize) -> bool {
         self.tiles.get(index).is_some_and(|t| t.widget.is_some())
     }

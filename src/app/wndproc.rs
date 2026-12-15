@@ -578,6 +578,13 @@ pub(super) extern "system" fn wndproc(
                         }
                         _ => {}
                     }
+                    // The volume widget (A.1): the mixer, by the tile.
+                    if matches!(action, Some(winops::Action::Mixer)) {
+                        if let Some(key) = DOCK.with(|d| d.try_borrow().ok()?.tile_id(i)) {
+                            open_mixer(&key);
+                        }
+                        return LRESULT(0);
+                    }
                     if let Some(action) = action {
                         // Launching: start the icon's bounce first (the launch itself can
                         // re-enter wndproc, see 1.8).

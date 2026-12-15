@@ -334,6 +334,14 @@ pub fn rgb(role: Role) -> u32 {
     side[role as usize]
 }
 
+/// The colour for `role` over a dark or a light backdrop, whatever the dock is over now — for
+/// panels that are always dark (the mixer, A.1), with a paper box on them.
+pub fn rgb_over(role: Role, dark_backdrop: bool) -> u32 {
+    let p = palette();
+    let side = if dark_backdrop { p.dark } else { p.light };
+    side[role as usize]
+}
+
 /// Corner radius of the bar and the status island (logical px).
 pub fn bar_radius() -> f32 {
     palette().bar_radius

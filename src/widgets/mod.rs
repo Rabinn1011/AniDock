@@ -418,7 +418,7 @@ impl Fonts {
 }
 
 /// Whether the system has the font `family` installed.
-fn has_font(dwrite: &IDWriteFactory, family: PCWSTR) -> bool {
+pub(crate) fn has_font(dwrite: &IDWriteFactory, family: PCWSTR) -> bool {
     unsafe {
         let mut fonts = None;
         if dwrite.GetSystemFontCollection(&mut fonts, false).is_err() {

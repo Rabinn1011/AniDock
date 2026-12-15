@@ -1134,8 +1134,11 @@ extern "system" fn top_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
                     if let Some((_, dx)) = at {
                         play_bar_fx(BAR_WIDGETS.with(|b| b.try_borrow().ok()?.centre(i)));
                         let action = BAR_WIDGETS.with(|b| b.try_borrow().ok()?.click(i, dx));
-                        if let Some(action) = action {
-                            winops::perform(action);
+                        match action {
+                            // The volume widget (A.1): the mixer, under it.
+                            Some(winops::Action::Mixer) => open_mixer(&format!("{WIDGET_KEY}{i}")),
+                            Some(action) => winops::perform(action),
+                            None => {}
                         }
                         request_top_frame();
                         preview::refresh(); // its label shows the new state (muted, ...)
